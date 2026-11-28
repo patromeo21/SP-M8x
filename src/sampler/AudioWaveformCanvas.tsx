@@ -8,7 +8,6 @@ import {
   startDemandGatedRender,
   type Waveform2DContext,
   type WaveformCanvasLayout,
-  type WaveformMipmapLevel,
 } from './waveformCanvasRendering';
 
 export interface AudioWaveformCanvasProps {
@@ -42,6 +41,7 @@ export interface AudioWaveformCanvasProps {
 }
 
 const clampNorm = (value: number): number => Math.max(0, Math.min(1, value));
+const MIN_SLICE_GAP = 1e-4;
 
 export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
   audioBuffer,
@@ -193,9 +193,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
   const pointerToNorm = (clientX: number): number => {
     const rect = canvasRef.current?.getBoundingClientRect() ?? hostRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return safeViewStart;
-    return clampNorm(
-      pointerXToNormalized(clientX, rect, safeViewStart, safeViewEnd),
-    );
+    return clampNorm(pointerXToNormalized(clientX, rect, safeViewStart, safeViewEnd));
   };
 
   const beginHandleDrag = (
@@ -228,22 +226,25 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
     const nextNorm = pointerToNorm(event.clientX);
 
     if (active.kind === 'start') {
-      const clampedStart = Math.max(0, Math.min(nextNorm, active.endNorm - 1e-4));
+      const clampedStart = Math.max(0, Math.min(nextNorm, active.endNorm - MIN_SLICE_GAP));
       active.startNorm = clampedStart;
       setDragStartNorm(clampedStart);
       setDragEndNorm(active.endNorm);
     } else if (active.kind === 'end') {
-      const clampedEnd = Math.max(active.startNorm + 1e-4, Math.min(1, nextNorm));
+      const clampedEnd = Math.max(active.startNorm + MIN_SLICE_GAP, Math.min(1, nextNorm));
       active.endNorm = clampedEnd;
       setDragStartNorm(active.startNorm);
       setDragEndNorm(clampedEnd);
     } else if (active.kind === 'sliceStart' && active.markerIndex >= 0) {
-      const prevBound = active.markerIndex === 0 ? active.startNorm : active.markers[active.markerIndex - 1];
+      const prevBound =
+        active.markerIndex === 0 ? active.startNorm : active.markers[active.markerIndex - 1];
       const nextBound =
         active.markerIndex === active.markers.length - 1
           ? active.endNorm
           : active.markers[active.markerIndex + 1];
-      const clampedMarker = Math.max(prevBound + 1e-4, Math.min(nextBound - 1e-4, nextNorm));
+      const minAllowed = Math.min(prevBound + MIN_SLICE_GAP, nextBound);
+      const maxAllowed = Math.max(minAllowed, nextBound - MIN_SLICE_GAP);
+      const clampedMarker = Math.max(minAllowed, Math.min(maxAllowed, nextNorm));
       const nextMarkers = [...active.markers];
       nextMarkers[active.markerIndex] = clampedMarker;
       active.markers = nextMarkers;
