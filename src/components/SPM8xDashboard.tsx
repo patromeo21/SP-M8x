@@ -31,6 +31,7 @@ import {
   resolveAdsrOnPadEvent,
   setEraseHold,
   setLiveEraseTargetPad,
+  setPadHold,
   syncLiveEraseTransport,
   type LivePadEraseState,
   type SequencerStepRecord,
@@ -211,16 +212,16 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   }, [padBank.selectedPadId]);
 
   useEffect(() => {
-    setLiveEraseState((prev) =>
-      syncLiveEraseTransport(prev, {
-        isRecording: recordingRef.current,
-        activeBus: resolveActiveBus(),
-      }),
-    );
+    projectController.syncLiveEraseTransport({
+      isRecording: recordingRef.current,
+      activeBus: resolveActiveBus(),
+    });
+    setLiveEraseState(projectController.getLiveEraseState());
   }, [armed, playing, resolveActiveBus]);
 
   useEffect(() => {
-    setLiveEraseState((prev) => setLiveEraseTargetPad(prev, padBank.selectedPadId));
+    projectController.setLiveEraseTargetPad(padBank.selectedPadId);
+    setLiveEraseState(projectController.getLiveEraseState());
   }, [padBank.selectedPadId]);
 
   const resetPadAdsrToDefault = useCallback(
@@ -340,7 +341,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
 
       if (!isEditable && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === 'Backspace') {
         event.preventDefault();
-        setLiveEraseState((prev) => setEraseHold(prev, true, padBank.selectedPadId));
+        setLiveEraseState(projectController.setLiveEraseHold(true, padBank.selectedPadId));
         return;
       }
 
@@ -359,7 +360,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
 
     const handleKeyUp = (event: KeyboardEvent) => {
       if (event.key === 'Backspace') {
-        setLiveEraseState((prev) => setEraseHold(prev, false));
+        setLiveEraseState(projectController.setLiveEraseHold(false));
       }
     };
 
@@ -588,18 +589,23 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     const captureTime = context && pointerTime !== undefined && Number.isFinite(pointerTime)
       ? context.currentTime + (pointerTime - performance.now()) / 1000 : undefined;
 
-    const eraseCandidate: LivePadEraseState = {
-      ...liveEraseState,
+    const syncedErase = projectController.syncLiveEraseTransport({
       isRecording: recordingRef.current,
       activeBus: resolveActiveBus(),
-      targetPadId: padId,
-    };
+    });
+    const eraseCandidate: LivePadEraseState = syncedErase.isEraseHeld
+      ? setPadHold({ ...syncedErase, targetPadId: padId }, true, padId)
+      : { ...syncedErase, targetPadId: padId };
     if (eraseCandidate.isEraseHeld) {
+      projectController.setLiveErasePadHold(true, padId);
+      setLiveEraseState(projectController.getLiveEraseState());
       if (!canLiveErasePad(eraseCandidate)) {
         if (eraseCandidate.isRecording && eraseCandidate.activeBus === 'MST') {
           setTransportMessage('Live erase blocked while recording on MST bus.');
         }
-        return () => {};
+        return () => {
+          setLiveEraseState(projectController.setLiveErasePadHold(false));
+        };
       }
       const state = projectController.getState();
       const patternIndex = state.settings.activePatternIndex;
@@ -608,20 +614,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         const trackIndex = projectController.getSelectedTrackIndex();
         const pos = trackerEngine.recordPosition(captureTime ?? context?.currentTime ?? 0);
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
-        const records = toSequencerStepRecords(pattern, trackIndex);
-        const erased = erasePadAtStepAndSubtick(eraseCandidate, records, stepIdx);
-        setLiveEraseState(erased.state);
-        if (erased.didErase) {
-          applyClearedStepRecords(
-            patternIndex,
-            trackIndex,
-            pattern.tracks[trackIndex]?.steps ?? [],
-            erased.steps,
-          );
+        const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
+        setLiveEraseState(projectController.getLiveEraseState());
+        if (didErase) {
           setTransportMessage(`ERASED ${padId} AT STEP ${stepIdx}`);
         }
       }
-      return () => {};
+      return () => {
+        setLiveEraseState(projectController.setLiveErasePadHold(false));
+      };
     }
 
     let captured: { patternIndex: number; track: number; instrumentId: number; generation: number } | null = null;
@@ -841,14 +842,30 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <button
             type="button"
             aria-pressed={liveEraseState.isEraseHeld}
-            onPointerDown={() => setLiveEraseState((prev) => setEraseHold(prev, true, padBank.selectedPadId))}
-            onPointerUp={() => setLiveEraseState((prev) => setEraseHold(prev, false))}
-            onPointerCancel={() => setLiveEraseState((prev) => setEraseHold(prev, false))}
-            onBlur={() => setLiveEraseState((prev) => setEraseHold(prev, false))}
+            onPointerDown={() => setLiveEraseState(projectController.setLiveEraseHold(true, padBank.selectedPadId))}
+            onPointerUp={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
+            onPointerCancel={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
+            onBlur={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
             className={`transport-control ${liveEraseState.isEraseHeld ? 'text-amber-300' : 'text-zinc-400'}`}
           >
             ERASE
           </button>
+          {liveEraseState.isEraseHeld && (
+            <span
+              role="status"
+              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${
+                liveEraseState.isRecording && liveEraseState.activeBus === 'MST'
+                  ? 'border-zinc-700 text-zinc-500'
+                  : liveEraseState.isPadHeld && liveEraseState.targetPadId
+                    ? 'border-rose-400/70 bg-rose-950/50 text-rose-200'
+                    : 'border-amber-400/70 bg-amber-950/40 text-amber-300'
+              }`}
+            >
+              {liveEraseState.isPadHeld && liveEraseState.targetPadId
+                ? `PAD LOCK · ${liveEraseState.targetPadId}`
+                : 'ERASE ARM · --'}
+            </span>
+          )}
           <label className="flex items-center gap-1">
             <input aria-label="One bar count-in" type="checkbox" checked={countInEnabled}
               onChange={(event) => setCountInEnabled(event.target.checked)} />

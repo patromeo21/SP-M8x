@@ -120,6 +120,9 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
         setLocalEraseHeld(held);
       }
       projectController.setLiveEraseHold(held, targetPadId ?? null);
+      if (!held) {
+        projectController.setLiveErasePadHold(false);
+      }
     },
     [onToggleEraseHold],
   );
@@ -487,6 +490,26 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
             <button
               key={padId}
               type="button"
+              onPointerDown={() => {
+                if (effectiveEraseHeld) {
+                  projectController.setLiveErasePadHold(true, padId);
+                }
+              }}
+              onPointerUp={() => {
+                if (projectController.getLiveEraseState().isPadHeld) {
+                  projectController.setLiveErasePadHold(false);
+                }
+              }}
+              onPointerCancel={() => {
+                if (projectController.getLiveEraseState().isPadHeld) {
+                  projectController.setLiveErasePadHold(false);
+                }
+              }}
+              onPointerLeave={() => {
+                if (projectController.getLiveEraseState().isPadHeld) {
+                  projectController.setLiveErasePadHold(false);
+                }
+              }}
               onClick={() => handlePadPress(padId, padIndex)}
               aria-label={`Pad ${padId}`}
               className={`pad-tile rounded border p-2 text-left font-mono transition ${

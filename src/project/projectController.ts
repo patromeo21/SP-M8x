@@ -923,13 +923,7 @@ class ProjectController {
         stepData.instrumentId !== undefined ||
         stepData.subTickOffset !== undefined ||
         stepData.velocity !== undefined ||
-        stepData.sliceIndex !== undefined ||
-        stepData.fx !== undefined ||
-        stepData.fxValue !== undefined ||
-        stepData.fx2 !== undefined ||
-        stepData.fx2Value !== undefined ||
-        stepData.fx3 !== undefined ||
-        stepData.fx3Value !== undefined);
+        stepData.sliceIndex !== undefined);
     const updated = {
       ...previous,
       ...(previous.sliceIndex !== undefined &&
