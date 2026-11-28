@@ -16,6 +16,7 @@ import {
   resolveAdsrOnPadEvent,
   setEraseHold,
   setLiveEraseTargetPad,
+  setPadHold,
   syncLiveEraseTransport,
   type AdsrEnvelopeDefaults,
   type LivePadEraseState,
@@ -627,16 +628,25 @@ class ProjectController {
 
   public setLiveEraseHold(isEraseHeld: boolean, targetPadId?: string | null): LivePadEraseState {
     this.liveEraseState = setEraseHold(this.liveEraseState, isEraseHeld, targetPadId);
+    this.notifyListeners();
+    return { ...this.liveEraseState };
+  }
+
+  public setLiveErasePadHold(isPadHeld: boolean, targetPadId?: string | null): LivePadEraseState {
+    this.liveEraseState = setPadHold(this.liveEraseState, isPadHeld, targetPadId);
+    this.notifyListeners();
     return { ...this.liveEraseState };
   }
 
   public setLiveEraseTargetPad(targetPadId: string | null): LivePadEraseState {
     this.liveEraseState = setLiveEraseTargetPad(this.liveEraseState, targetPadId);
+    this.notifyListeners();
     return { ...this.liveEraseState };
   }
 
   public syncLiveEraseTransport(params: { isRecording?: boolean; activeBus?: FxBus }): LivePadEraseState {
     this.liveEraseState = syncLiveEraseTransport(this.liveEraseState, params);
+    this.notifyListeners();
     return { ...this.liveEraseState };
   }
 
@@ -979,23 +989,28 @@ class ProjectController {
         padId: instrumentIdToPadId(step.instrumentId),
         instrumentId: step.instrumentId !== null ? String(step.instrumentId) : null,
         note: step.note,
+        events: step.events,
       },
     ];
     const eraseState: LivePadEraseState = {
       ...this.liveEraseState,
       isEraseHeld: true,
+      isPadHeld: true,
       targetPadId: padId,
+      targetInstrumentId,
     };
     const res = erasePadAtStepAndSubtick(eraseState, records, stepIndex, subtickIndex);
-    this.liveEraseState = res.state;
+    this.liveEraseState = {
+      ...res.state,
+      isEraseHeld: this.liveEraseState.isEraseHeld,
+      isPadHeld: this.liveEraseState.isPadHeld,
+      targetPadId: this.liveEraseState.targetPadId,
+      targetInstrumentId: this.liveEraseState.targetInstrumentId,
+    };
     if (!res.didErase) return false;
 
     const updatedRecord = res.steps[0];
-    const remainingEvents =
-      subtickIndex !== undefined && Array.isArray(step.events)
-        ? step.events.filter((ev, idx) => idx !== subtickIndex || ev.padId !== targetInstrumentId)
-        : step.events?.filter((ev) => ev.padId !== targetInstrumentId);
-
+    const remainingEvents = updatedRecord.events ? [...updatedRecord.events] : undefined;
     const stillHasEvents = Boolean(remainingEvents && remainingEvents.length > 0);
     track.steps[stepIndex] = {
       ...step,
@@ -1031,6 +1046,7 @@ class ProjectController {
         padId: instrumentIdToPadId(step.instrumentId),
         instrumentId: step.instrumentId !== null ? String(step.instrumentId) : null,
         note: step.note,
+        events: step.events,
       }));
       const cleared = clearPadScope(records, padId);
       totalCleared += cleared.clearedCount;
@@ -1076,6 +1092,7 @@ class ProjectController {
       fx1: step.fx ?? null,
       fx2: step.fx2 ?? null,
       fx3: step.fx3 ?? null,
+      events: step.events,
     }));
     const result = clearTrackScope(records, trackIndex);
     if (result.clearedCount > 0) {
