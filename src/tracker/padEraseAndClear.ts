@@ -1,37 +1,47 @@
 /**
  * SP-M8x Hybrid Music Production Suite
- * tracker/padEraseAndClear.ts — SP-404mkII-style live Pad + Erase recording
- * and Track / Table / Pad clear helpers with ADSR reset signaling
+ * tracker/padEraseAndClear.ts — Reconciled live (Hold Erase + Hold Pad)
+ * stacked StepEvent erasure and Pad / Track / Table clear helpers
+ * with strict 0..7 subtick validation and conditional ADSR reset signaling.
  */
 
 import type { FxBus } from '../fx/fxEngine';
+import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
+import type { StepEvent } from '../project/stepModel';
 import { DEFAULT_HARDWARE_ADSR, normalizeAdsrEnvelope, type AdsrEnvelope } from '../types';
 
 export type ClearScope = 'pad' | 'track' | 'table';
-
-export interface SubtickEntry {
-  subtickIndex: number;
-  padId?: string | null;
-  instrumentId?: string | null;
-  value?: number;
-}
 
 export interface SequencerStepRecord {
   stepIndex: number;
   trackIndex?: number;
   padId?: string | null;
-  instrumentId?: string | null;
+  instrumentId?: number | null;
   note?: string | null;
-  fx1?: string | null;
-  fx2?: string | null;
-  fx3?: string | null;
-  subticks?: SubtickEntry[];
+  subTickOffset?: number;
+  velocity?: number;
+  sliceIndex?: number;
+  /** Shared step/track FX fields — preserved unless explicitly cleared at step/track scope */
+  fx?: string;
+  fxValue?: number;
+  fx2?: string;
+  fx2Value?: number;
+  fx3?: string;
+  fx3Value?: number;
+  events?: readonly StepEvent[];
 }
 
 export interface TableRowRecord {
   tableStep: number;
-  padId?: string | null;
-  subticks?: SubtickEntry[];
+  padId?: number | string | null;
+  pitch?: number | null;
+  volume?: number | null;
+  reset?: boolean;
+  fx?: string | null;
+  fx2?: string | null;
+  fx3?: string | null;
+  subTickOffset?: number;
+  events?: readonly StepEvent[];
 }
 
 export interface AdsrEnvelopeDefaults {
@@ -52,11 +62,13 @@ export const DEFAULT_ADSR_ENVELOPE: Readonly<AdsrEnvelopeDefaults> = Object.free
 
 export interface LivePadEraseState {
   isEraseHeld: boolean;
+  isPadHeld: boolean;
   isRecording: boolean;
   activeBus: FxBus;
   targetPadId: string | null;
+  targetInstrumentId: number | null;
+  erasedEventCount: number;
   erasedStepCount: number;
-  erasedSubtickCount: number;
   adsrResetRequired: boolean;
 }
 
@@ -72,11 +84,13 @@ export function createInitialLivePadEraseState(
 ): LivePadEraseState {
   return {
     isEraseHeld: false,
+    isPadHeld: false,
     isRecording: false,
     activeBus,
     targetPadId: null,
+    targetInstrumentId: null,
+    erasedEventCount: 0,
     erasedStepCount: 0,
-    erasedSubtickCount: 0,
     adsrResetRequired: false,
   };
 }
@@ -84,17 +98,81 @@ export function createInitialLivePadEraseState(
 export function normalizePadId(padId: string | null | undefined): string | null {
   if (typeof padId !== 'string') return null;
   const trimmed = padId.trim().toUpperCase();
-  return trimmed.length > 0 ? trimmed : null;
+  if (trimmed.length === 0) return null;
+  return padIdToInstrumentId(trimmed) !== null ? trimmed : null;
+}
+
+export function isValidSubtickIndex(subtickIndex: unknown): subtickIndex is number {
+  return typeof subtickIndex === 'number' && Number.isInteger(subtickIndex) && subtickIndex >= 0 && subtickIndex <= 7;
+}
+
+function resolveNumericPadIds(padIds: readonly string[]): Set<number> {
+  const ids = new Set<number>();
+  for (const rawId of padIds) {
+    const normalized = normalizePadId(rawId);
+    if (!normalized) continue;
+    const numeric = padIdToInstrumentId(normalized);
+    if (numeric !== null && numeric >= 0 && numeric <= 63) {
+      ids.add(numeric);
+    }
+  }
+  return ids;
+}
+
+function eventMatchesNumericPad(event: StepEvent, targetPadNums: ReadonlySet<number>): boolean {
+  if (targetPadNums.has(event.padId)) return true;
+  if (typeof event.instrumentId === 'number' && targetPadNums.has(event.instrumentId)) return true;
+  return false;
+}
+
+function eventMatchesSubtick(event: StepEvent, subtickIndex: number): boolean {
+  const rawOffset = typeof event.subTickOffset === 'number' ? event.subTickOffset : 0;
+  const wrappedSubtick = ((rawOffset % 8) + 8) % 8;
+  return wrappedSubtick === subtickIndex;
+}
+
+function syncTopLevelFromEvents(
+  step: SequencerStepRecord,
+  remainingEvents: StepEvent[],
+): SequencerStepRecord {
+  if (remainingEvents.length > 0) {
+    const head = remainingEvents[remainingEvents.length - 1];
+    return {
+      ...step,
+      note: head.note,
+      instrumentId: head.instrumentId ?? head.padId,
+      padId: instrumentIdToPadId(head.instrumentId ?? head.padId),
+      subTickOffset: head.subTickOffset,
+      velocity: head.velocity,
+      events: remainingEvents,
+    };
+  }
+
+  return {
+    ...step,
+    note: '---',
+    instrumentId: null,
+    padId: null,
+    subTickOffset: 0,
+    velocity: undefined,
+    sliceIndex: undefined,
+    events: undefined,
+  };
 }
 
 /**
- * Determines whether live Pad + Erase should mutate sequencer/subtick records.
- * Respects MST live-only guard when actively recording into sequence steps.
+ * Determines whether live (Hold Erase + Hold Pad) may mutate sequencer events.
+ * Strictly gated off during MST live-only recording or when either hold control is released.
  */
 export function canLiveErasePad(state: LivePadEraseState): boolean {
-  const padId = normalizePadId(state.targetPadId);
-  if (!state.isEraseHeld || !padId) return false;
-  if (state.isRecording && state.activeBus === 'MST') return false;
+  const normalized = normalizePadId(state.targetPadId);
+  const instId = normalized ? padIdToInstrumentId(normalized) : null;
+  if (!state.isEraseHeld || !state.isPadHeld || !normalized || instId === null) {
+    return false;
+  }
+  if (state.isRecording && state.activeBus === 'MST') {
+    return false;
+  }
   return true;
 }
 
@@ -103,12 +181,57 @@ export function setEraseHold(
   isEraseHeld: boolean,
   targetPadId?: string | null,
 ): LivePadEraseState {
-  const nextPadId = targetPadId !== undefined ? normalizePadId(targetPadId) : state.targetPadId;
+  const held = Boolean(isEraseHeld);
+  if (!held) {
+    return {
+      ...state,
+      isEraseHeld: false,
+      isPadHeld: false,
+      targetPadId: null,
+      targetInstrumentId: null,
+      adsrResetRequired: false,
+    };
+  }
+
+  const nextPad =
+    targetPadId !== undefined ? normalizePadId(targetPadId) : normalizePadId(state.targetPadId);
+  const nextInst = nextPad ? padIdToInstrumentId(nextPad) : null;
+  const padChanged = nextPad !== state.targetPadId;
+
   return {
     ...state,
-    isEraseHeld: Boolean(isEraseHeld),
-    targetPadId: nextPadId,
+    isEraseHeld: true,
+    targetPadId: nextPad,
+    targetInstrumentId: nextInst,
+    isPadHeld: padChanged ? false : state.isPadHeld && nextPad !== null,
     adsrResetRequired: false,
+  };
+}
+
+export function setPadHold(
+  state: LivePadEraseState,
+  isPadHeld: boolean,
+  targetPadId?: string | null,
+): LivePadEraseState {
+  const held = Boolean(isPadHeld);
+  if (!held) {
+    return {
+      ...state,
+      isPadHeld: false,
+      targetPadId: null,
+      targetInstrumentId: null,
+    };
+  }
+
+  const nextPad =
+    targetPadId !== undefined ? normalizePadId(targetPadId) : normalizePadId(state.targetPadId);
+  const nextInst = nextPad ? padIdToInstrumentId(nextPad) : null;
+
+  return {
+    ...state,
+    isPadHeld: nextPad !== null && nextInst !== null,
+    targetPadId: nextPad,
+    targetInstrumentId: nextInst,
   };
 }
 
@@ -116,9 +239,15 @@ export function setLiveEraseTargetPad(
   state: LivePadEraseState,
   targetPadId: string | null,
 ): LivePadEraseState {
+  const normalized = normalizePadId(targetPadId);
+  const instId = normalized ? padIdToInstrumentId(normalized) : null;
+  const changed = normalized !== state.targetPadId;
+
   return {
     ...state,
-    targetPadId: normalizePadId(targetPadId),
+    targetPadId: normalized,
+    targetInstrumentId: instId,
+    isPadHeld: changed ? false : state.isPadHeld && normalized !== null,
   };
 }
 
@@ -126,89 +255,112 @@ export function syncLiveEraseTransport(
   state: LivePadEraseState,
   params: { isRecording?: boolean; activeBus?: FxBus },
 ): LivePadEraseState {
+  const nextRecording =
+    params.isRecording !== undefined ? Boolean(params.isRecording) : state.isRecording;
+  const nextBus = params.activeBus ?? state.activeBus;
+  const blockedByMst = nextRecording && nextBus === 'MST';
+
   return {
     ...state,
-    isRecording: params.isRecording !== undefined ? Boolean(params.isRecording) : state.isRecording,
-    activeBus: params.activeBus ?? state.activeBus,
+    isRecording: nextRecording,
+    activeBus: nextBus,
+    isPadHeld: blockedByMst ? false : state.isPadHeld,
   };
 }
 
 /**
- * Erases individual pad steps and matching subtick entries during live recording/playback
- * without altering unrelated pads or other tracks' data.
+ * Erases matching StepEvent entries for the held target pad on `targetStepIndex`
+ * while preserving unrelated stacked events and shared step/track FX fields.
+ * Rejects invalid subtick indices (must be integer 0..7 when provided).
  */
 export function erasePadAtStepAndSubtick(
   state: LivePadEraseState,
   steps: readonly SequencerStepRecord[],
   targetStepIndex: number,
   targetSubtickIndex?: number,
-): { state: LivePadEraseState; steps: SequencerStepRecord[]; didErase: boolean } {
-  const padId = normalizePadId(state.targetPadId);
-  if (!canLiveErasePad(state) || !padId) {
-    return { state, steps: steps.slice(), didErase: false };
+): { state: LivePadEraseState; steps: SequencerStepRecord[]; didErase: boolean; reason?: 'invalid-subtick' | 'not-armed' } {
+  if (targetSubtickIndex !== undefined && !isValidSubtickIndex(targetSubtickIndex)) {
+    return { state, steps: steps.slice(), didErase: false, reason: 'invalid-subtick' };
   }
 
+  if (!canLiveErasePad(state) || !state.targetPadId) {
+    return { state, steps: steps.slice(), didErase: false, reason: 'not-armed' };
+  }
+
+  const targetNums = resolveNumericPadIds([state.targetPadId]);
+  if (targetNums.size === 0) {
+    return { state, steps: steps.slice(), didErase: false, reason: 'not-armed' };
+  }
+
+  let erasedEvents = 0;
   let erasedSteps = 0;
-  let erasedSubticks = 0;
 
   const nextSteps = steps.map((step) => {
     if (step.stepIndex !== targetStepIndex) return step;
 
-    const existingSubticks = Array.isArray(step.subticks) ? step.subticks : [];
-    const remainingSubticks = existingSubticks.filter((sub) => {
-      const subPadMatches = normalizePadId(sub.padId) === padId;
-      const subIndexMatches =
-        targetSubtickIndex === undefined || sub.subtickIndex === targetSubtickIndex;
-      if (subPadMatches && subIndexMatches) {
-        erasedSubticks++;
+    const existingEvents = Array.isArray(step.events) ? [...step.events] : [];
+    let removedInStep = 0;
+
+    const remainingEvents = existingEvents.filter((ev) => {
+      const padMatch = eventMatchesNumericPad(ev, targetNums);
+      const subMatch =
+        targetSubtickIndex === undefined || eventMatchesSubtick(ev, targetSubtickIndex);
+      if (padMatch && subMatch) {
+        removedInStep++;
         return false;
       }
       return true;
     });
 
-    const stepPadMatches = normalizePadId(step.padId) === padId;
-    if (stepPadMatches && targetSubtickIndex === undefined) {
+    const topLevelPadId =
+      typeof step.instrumentId === 'number'
+        ? step.instrumentId
+        : typeof step.padId === 'string'
+          ? padIdToInstrumentId(step.padId)
+          : null;
+    const topLevelMatches =
+      topLevelPadId !== null &&
+      targetNums.has(topLevelPadId) &&
+      targetSubtickIndex === undefined;
+
+    if (removedInStep === 0 && !topLevelMatches) {
+      return step;
+    }
+
+    erasedEvents += removedInStep > 0 ? removedInStep : 1;
+    if (remainingEvents.length === 0) {
       erasedSteps++;
-      return {
-        ...step,
-        padId: null,
-        instrumentId: null,
-        note: '---',
-        subticks: remainingSubticks,
-      };
     }
 
-    if (remainingSubticks.length !== existingSubticks.length) {
-      return {
-        ...step,
-        subticks: remainingSubticks,
-      };
-    }
-
-    return step;
+    // Shared step/track FX (fx, fx2, fx3, fxValue, fx2Value, fx3Value) are preserved intentionally.
+    return syncTopLevelFromEvents(step, remainingEvents);
   });
 
-  const didErase = erasedSteps > 0 || erasedSubticks > 0;
+  const didErase = erasedEvents > 0 || erasedSteps > 0;
   return {
     didErase,
     steps: nextSteps,
     state: {
       ...state,
+      erasedEventCount: state.erasedEventCount + erasedEvents,
       erasedStepCount: state.erasedStepCount + erasedSteps,
-      erasedSubtickCount: state.erasedSubtickCount + erasedSubticks,
     },
   };
 }
 
 /**
- * Clears all steps and subtick entries for a specific pad and signals ADSR reset to default.
+ * Clears all stacked StepEvent entries and top-level triggers for one or more pads
+ * while keeping unrelated pad events and shared step/track FX intact.
+ * Signals ADSR reset only when at least one event/step was actually removed.
  */
 export function clearPadScope(
   steps: readonly SequencerStepRecord[],
-  padId: string,
+  padIdOrIds: string | readonly string[],
 ): ClearOperationResult<SequencerStepRecord[]> {
-  const normalized = normalizePadId(padId);
-  if (!normalized) {
+  const padList = Array.isArray(padIdOrIds) ? padIdOrIds : [padIdOrIds as string];
+  const targetNums = resolveNumericPadIds(padList);
+
+  if (targetNums.size === 0) {
     return {
       items: steps.slice(),
       clearedCount: 0,
@@ -218,52 +370,66 @@ export function clearPadScope(
   }
 
   let clearedCount = 0;
+
   const nextSteps = steps.map((step) => {
-    const stepMatches = normalizePadId(step.padId) === normalized;
-    const subticks = Array.isArray(step.subticks) ? step.subticks : [];
-    const filteredSubticks = subticks.filter((s) => {
-      const match = normalizePadId(s.padId) === normalized;
+    const existingEvents = Array.isArray(step.events) ? [...step.events] : [];
+    const remainingEvents = existingEvents.filter((ev) => {
+      const match = eventMatchesNumericPad(ev, targetNums);
       if (match) clearedCount++;
       return !match;
     });
 
-    if (stepMatches) {
+    const topLevelPadId =
+      typeof step.instrumentId === 'number'
+        ? step.instrumentId
+        : typeof step.padId === 'string'
+          ? padIdToInstrumentId(step.padId)
+          : null;
+    const topLevelMatch = topLevelPadId !== null && targetNums.has(topLevelPadId);
+
+    if (existingEvents.length === 0 && topLevelMatch) {
       clearedCount++;
-      return {
-        ...step,
-        padId: null,
-        instrumentId: null,
-        note: '---',
-        subticks: filteredSubticks,
-      };
     }
 
-    if (filteredSubticks.length !== subticks.length) {
-      return {
-        ...step,
-        subticks: filteredSubticks,
-      };
+    if (remainingEvents.length === existingEvents.length && !topLevelMatch) {
+      return step;
     }
 
-    return step;
+    return syncTopLevelFromEvents(step, remainingEvents);
   });
 
   return {
     items: nextSteps,
     clearedCount,
-    adsrResetRequired: true,
+    adsrResetRequired: clearedCount > 0,
     adsrDefaults: { ...DEFAULT_ADSR_ENVELOPE },
   };
 }
 
+function stepHasAnyData(step: SequencerStepRecord): boolean {
+  const hasEvents = Array.isArray(step.events) && step.events.length > 0;
+  const hasPadOrInst =
+    (step.instrumentId !== null && step.instrumentId !== undefined) ||
+    Boolean(normalizePadId(step.padId));
+  const hasNote = Boolean(step.note && step.note !== '---');
+  const hasFx = Boolean(
+    (step.fx && step.fx !== 'OFF') ||
+      (step.fx2 && step.fx2 !== 'OFF') ||
+      (step.fx3 && step.fx3 !== 'OFF'),
+  );
+  return hasEvents || hasPadOrInst || hasNote || hasFx;
+}
+
 /**
- * Clears step events for a specific track index without altering other tracks.
+ * Clears steps for `trackIndex` (optionally scoped to `padFilterIds`).
+ * Counts actual removed events/steps and avoids mutating already-empty steps.
  */
 export function clearTrackScope(
   steps: readonly SequencerStepRecord[],
   trackIndex: number,
+  padFilterIds?: readonly string[],
 ): ClearOperationResult<SequencerStepRecord[]> {
-  if (!Number.isFinite(trackIndex)) {
+  if (!Number.isInteger(trackIndex) || trackIndex < 0) {
     return {
       items: steps.slice(),
       clearedCount: 0,
@@ -272,21 +438,60 @@ export function clearTrackScope(
     };
   }
 
-  const targetTrack = Math.trunc(trackIndex);
+  const padFilter =
+    padFilterIds && padFilterIds.length > 0 ? resolveNumericPadIds(padFilterIds) : null;
   let clearedCount = 0;
 
   const nextSteps = steps.map((step) => {
-    if (step.trackIndex !== targetTrack) return step;
-    clearedCount++;
+    if (step.trackIndex !== trackIndex) return step;
+
+    if (padFilter) {
+      const existingEvents = Array.isArray(step.events) ? [...step.events] : [];
+      let removedEvents = 0;
+      const remainingEvents = existingEvents.filter((ev) => {
+        const match = eventMatchesNumericPad(ev, padFilter);
+        if (match) removedEvents++;
+        return !match;
+      });
+
+      const topLevelPadId =
+        typeof step.instrumentId === 'number'
+          ? step.instrumentId
+          : typeof step.padId === 'string'
+            ? padIdToInstrumentId(step.padId)
+            : null;
+      const topLevelMatch = topLevelPadId !== null && padFilter.has(topLevelPadId);
+
+      if (removedEvents === 0 && !topLevelMatch) {
+        return step;
+      }
+
+      clearedCount += removedEvents > 0 ? removedEvents : 1;
+      return syncTopLevelFromEvents(step, remainingEvents);
+    }
+
+    if (!stepHasAnyData(step)) {
+      return step;
+    }
+
+    const eventCount = Array.isArray(step.events) ? step.events.length : 0;
+    clearedCount += eventCount > 0 ? eventCount : 1;
+
     return {
       ...step,
       padId: null,
       instrumentId: null,
       note: '---',
-      fx1: null,
-      fx2: null,
-      fx3: null,
-      subticks: [],
+      subTickOffset: 0,
+      velocity: undefined,
+      sliceIndex: undefined,
+      fx: undefined,
+      fxValue: undefined,
+      fx2: undefined,
+      fx2Value: undefined,
+      fx3: undefined,
+      fx3Value: undefined,
+      events: undefined,
     };
   });
 
@@ -298,22 +503,78 @@ export function clearTrackScope(
   };
 }
 
+function rowHasModulation(row: TableRowRecord): boolean {
+  return Boolean(
+    (row.pitch !== null && row.pitch !== undefined) ||
+      row.reset ||
+      (row.fx && row.fx !== 'OFF') ||
+      (row.fx2 && row.fx2 !== 'OFF') ||
+      (row.fx3 && row.fx3 !== 'OFF') ||
+      (row.subTickOffset !== undefined && row.subTickOffset !== 0) ||
+      (Array.isArray(row.events) && row.events.length > 0),
+  );
+}
+
 /**
- * Clears all rows/subticks in a Table cleanly.
+ * Clears modulation/event entries across Table rows (or matching optional pad IDs)
+ * while preserving row `tableStep` and `volume` values and counting actual cleared rows/events.
  */
 export function clearTableScope(
   rows: readonly TableRowRecord[],
+  padFilterIds?: readonly string[],
 ): ClearOperationResult<TableRowRecord[]> {
+  const padFilter =
+    padFilterIds && padFilterIds.length > 0 ? resolveNumericPadIds(padFilterIds) : null;
   let clearedCount = 0;
-  const nextRows = rows.map((row) => {
-    const subCount = Array.isArray(row.subticks) ? row.subticks.length : 0;
-    if (row.padId || subCount > 0) {
-      clearedCount += 1 + subCount;
+
+  const nextRows = rows.map((row): TableRowRecord => {
+    if (padFilter) {
+      const existingEvents = Array.isArray(row.events) ? [...row.events] : [];
+      let removedEvents = 0;
+      const remainingEvents = existingEvents.filter((ev) => {
+        const match = eventMatchesNumericPad(ev, padFilter);
+        if (match) removedEvents++;
+        return !match;
+      });
+
+      const numericRowPad =
+        typeof row.padId === 'number'
+          ? row.padId
+          : typeof row.padId === 'string'
+            ? padIdToInstrumentId(row.padId)
+            : null;
+      const rowPadMatch = numericRowPad !== null && padFilter.has(numericRowPad);
+
+      if (removedEvents === 0 && !rowPadMatch) {
+        return row;
+      }
+
+      clearedCount += removedEvents > 0 ? removedEvents : 1;
+      return {
+        ...row,
+        ...(rowPadMatch ? { padId: null } : {}),
+        events: remainingEvents.length > 0 ? remainingEvents : undefined,
+      };
     }
+
+    if (!rowHasModulation(row)) {
+      return row;
+    }
+
+    const eventCount = Array.isArray(row.events) ? row.events.length : 0;
+    clearedCount += eventCount > 0 ? eventCount : 1;
+
     return {
-      ...row,
+      tableStep: row.tableStep,
       padId: null,
-      subticks: [],
+      pitch: null,
+      volume: row.volume ?? null,
+      reset: false,
+      fx: undefined,
+      fx2: undefined,
+      fx3: undefined,
+      subTickOffset: undefined,
+      events: undefined,
     };
   });
 
