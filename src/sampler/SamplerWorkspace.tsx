@@ -166,11 +166,79 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     [padBank],
   );
 
+  const [lpfCutoff, setLpfCutoff] = useState(20000);
+  const [hpfCutoff, setHpfCutoff] = useState(20);
+
+  const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
+  const effectiveSliActive =
+    selectedPadSliEnabled &&
+    activePadSlot.sliceMarkers.length >= 2 &&
+    padBank.padPlayMode === 'BANK_64';
+
+  const handleSetSliActive = useCallback(
+    (active: boolean) => {
+      projectController.updatePadMetadata(selectedPadId, { sliActive: active });
+      if (active && activePadSlot.sliceMarkers.length < 2 && activePadSlot.buffer) {
+        padBank.generateSliceMarkers?.(selectedPadId, 16);
+      }
+      if (active && padBank.padPlayMode !== 'BANK_64') {
+        padBank.setPadPlayMode('BANK_64');
+      }
+    },
+    [activePadSlot.buffer, activePadSlot.sliceMarkers.length, padBank, selectedPadId],
+  );
+
+  const applySampleFiltersToEngine = useCallback(
+    (padId: string, lowpassHz: number, highpassHz: number) => {
+      const clampedLpf = Math.max(80, Math.min(20000, Math.round(lowpassHz)));
+      const clampedHpf = Math.max(20, Math.min(8000, Math.round(highpassHz)));
+      const engine = audioEngine as unknown as {
+        setPadLowpass?: (id: string, hz: number) => void;
+        setPadHighpass?: (id: string, hz: number) => void;
+        setSampleFilter?: (id: string, opts: { lpfHz: number; hpfHz: number }) => void;
+      };
+      engine.setPadLowpass?.(padId, clampedLpf);
+      engine.setPadHighpass?.(padId, clampedHpf);
+      engine.setSampleFilter?.(padId, { lpfHz: clampedLpf, hpfHz: clampedHpf });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    applySampleFiltersToEngine(selectedPadId, lpfCutoff, hpfCutoff);
+  }, [applySampleFiltersToEngine, hpfCutoff, lpfCutoff, selectedPadId]);
+
   const handleTriggerPad = useCallback<PadBankApi['triggerPad']>(
     (padId, onTriggered, semitoneOffset, pointerTime, sliceIndex, playThrough) => {
       const padEnvelope = normalizeAHDSR(projectController.getPadAdsr(padId));
       applyPadAdsrToEngine(padId, padEnvelope);
-      const release = triggerPad(padId, onTriggered, semitoneOffset, pointerTime, sliceIndex, playThrough);
+      applySampleFiltersToEngine(padId, lpfCutoff, hpfCutoff);
+      const padMeta = projectController.getState().sampler.pads[padId];
+      const padSlot = padBank.slots[padId];
+      const bankIdx = padId.charCodeAt(0) - 65;
+      const padNum = Number(padId.slice(1));
+      const padIndex =
+        bankIdx >= 0 && bankIdx < 4 && Number.isInteger(padNum) && padNum >= 1 && padNum <= 16
+          ? bankIdx * 16 + (padNum - 1)
+          : 0;
+      const sliEnabledForPad =
+        Boolean(padMeta?.sliActive) &&
+        (padSlot?.sliceMarkers?.length ?? 0) >= 2 &&
+        padBank.padPlayMode === 'BANK_64';
+      const resolvedSliceIndex =
+        sliceIndex !== undefined
+          ? sliceIndex
+          : sliEnabledForPad
+            ? padIndex % (padSlot?.sliceMarkers?.length ?? 1)
+            : undefined;
+      const release = triggerPad(
+        padId,
+        onTriggered,
+        semitoneOffset,
+        pointerTime,
+        resolvedSliceIndex,
+        playThrough,
+      );
       const context = audioEngine.getContext();
       if (context && context.state === 'running') {
         const buffer = padBank.slots[padId]?.buffer as AudioBuffer | undefined;
@@ -180,7 +248,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       }
       return release;
     },
-    [applyPadAdsrToEngine, padBank.slots, triggerPad],
+    [applyPadAdsrToEngine, applySampleFiltersToEngine, hpfCutoff, lpfCutoff, padBank.padPlayMode, padBank.slots, triggerPad],
   );
 
   const renderWaveform = useCallback(
@@ -280,6 +348,34 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
         </div>
         {compact && <PerformanceDeckControls />}
         <FxStrip />
+        {!compact && (
+          <div className="sample-filter-strip flex flex-wrap items-center gap-3 px-2 py-1 rounded border border-zinc-800 bg-zinc-950/80 text-[10px]">
+            <label className="flex items-center gap-2">
+              <span className="text-zinc-400">LPF {lpfCutoff >= 1000 ? `${(lpfCutoff / 1000).toFixed(1)}kHz` : `${lpfCutoff}Hz`}</span>
+              <input
+                aria-label="Sample low-pass filter cutoff"
+                type="range"
+                min="80"
+                max="20000"
+                step="10"
+                value={lpfCutoff}
+                onChange={(event) => setLpfCutoff(Number(event.target.value))}
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="text-zinc-400">HPF {hpfCutoff >= 1000 ? `${(hpfCutoff / 1000).toFixed(1)}kHz` : `${hpfCutoff}Hz`}</span>
+              <input
+                aria-label="Sample high-pass filter cutoff"
+                type="range"
+                min="20"
+                max="8000"
+                step="5"
+                value={hpfCutoff}
+                onChange={(event) => setHpfCutoff(Number(event.target.value))}
+              />
+            </label>
+          </div>
+        )}
         {volumeOpen && (
           <div className="volume-drawer">
             <label>
@@ -408,14 +504,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           updatePad={padBank.updatePad}
           onClearPad={handleClearPad}
           onCropPad={handleCropPad}
-          sliActive={
-            Boolean(selectedPad?.sliActive) &&
-            activePadSlot.sliceMarkers.length >= 2 &&
-            padBank.padPlayMode === 'BANK_64'
-          }
-          setSliActive={(active) =>
-            projectController.updatePadMetadata(selectedPadId, { sliActive: active })
-          }
+          sliActive={effectiveSliActive || selectedPadSliEnabled}
+          setSliActive={handleSetSliActive}
         />
       </div>
       {!compact && (
