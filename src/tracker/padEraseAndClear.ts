@@ -16,18 +16,20 @@ export interface SequencerStepRecord {
   stepIndex: number;
   trackIndex?: number;
   padId?: string | null;
-  instrumentId?: number | null;
+  instrumentId?: number | string | null;
   note?: string | null;
   subTickOffset?: number;
   velocity?: number;
   sliceIndex?: number;
   /** Shared step/track FX fields — preserved unless explicitly cleared at step/track scope */
-  fx?: string;
+  fx?: string | null;
   fxValue?: number;
-  fx2?: string;
+  fx2?: string | null;
   fx2Value?: number;
-  fx3?: string;
+  fx3?: string | null;
   fx3Value?: number;
+  fx1?: string | null;
+  subticks?: readonly unknown[];
   events?: readonly StepEvent[];
 }
 
@@ -102,8 +104,37 @@ export function normalizePadId(padId: string | null | undefined): string | null 
   return padIdToInstrumentId(trimmed) !== null ? trimmed : null;
 }
 
+function resolveInstrumentIndex(
+  instrumentId: number | string | null | undefined,
+  padId?: string | null,
+): number | null {
+  if (typeof instrumentId === 'number') {
+    return Number.isInteger(instrumentId) && instrumentId >= 0 && instrumentId <= 63
+      ? instrumentId
+      : null;
+  }
+  if (typeof instrumentId === 'string') {
+    const trimmed = instrumentId.trim();
+    if (trimmed.length > 0) {
+      const parsed = Number(trimmed);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 63) {
+        return parsed;
+      }
+      const fromPadCode = padIdToInstrumentId(trimmed.toUpperCase());
+      if (fromPadCode !== null) return fromPadCode;
+    }
+  }
+  const normalizedPad = normalizePadId(padId);
+  return normalizedPad ? padIdToInstrumentId(normalizedPad) : null;
+}
+
 export function isValidSubtickIndex(subtickIndex: unknown): subtickIndex is number {
-  return typeof subtickIndex === 'number' && Number.isInteger(subtickIndex) && subtickIndex >= 0 && subtickIndex <= 7;
+  return (
+    typeof subtickIndex === 'number' &&
+    Number.isInteger(subtickIndex) &&
+    subtickIndex >= 0 &&
+    subtickIndex <= 7
+  );
 }
 
 function resolveNumericPadIds(padIds: readonly string[]): Set<number> {
@@ -137,11 +168,12 @@ function syncTopLevelFromEvents(
 ): SequencerStepRecord {
   if (remainingEvents.length > 0) {
     const head = remainingEvents[remainingEvents.length - 1];
+    const resolvedInst = head.instrumentId ?? head.padId;
     return {
       ...step,
       note: head.note,
-      instrumentId: head.instrumentId ?? head.padId,
-      padId: instrumentIdToPadId(head.instrumentId ?? head.padId),
+      instrumentId: resolvedInst,
+      padId: instrumentIdToPadId(resolvedInst),
       subTickOffset: head.subTickOffset,
       velocity: head.velocity,
       events: remainingEvents,
@@ -278,7 +310,12 @@ export function erasePadAtStepAndSubtick(
   steps: readonly SequencerStepRecord[],
   targetStepIndex: number,
   targetSubtickIndex?: number,
-): { state: LivePadEraseState; steps: SequencerStepRecord[]; didErase: boolean; reason?: 'invalid-subtick' | 'not-armed' } {
+): {
+  state: LivePadEraseState;
+  steps: SequencerStepRecord[];
+  didErase: boolean;
+  reason?: 'invalid-subtick' | 'not-armed';
+} {
   if (targetSubtickIndex !== undefined && !isValidSubtickIndex(targetSubtickIndex)) {
     return { state, steps: steps.slice(), didErase: false, reason: 'invalid-subtick' };
   }
@@ -312,12 +349,7 @@ export function erasePadAtStepAndSubtick(
       return true;
     });
 
-    const topLevelPadId =
-      typeof step.instrumentId === 'number'
-        ? step.instrumentId
-        : typeof step.padId === 'string'
-          ? padIdToInstrumentId(step.padId)
-          : null;
+    const topLevelPadId = resolveInstrumentIndex(step.instrumentId, step.padId);
     const topLevelMatches =
       topLevelPadId !== null &&
       targetNums.has(topLevelPadId) &&
@@ -332,7 +364,7 @@ export function erasePadAtStepAndSubtick(
       erasedSteps++;
     }
 
-    // Shared step/track FX (fx, fx2, fx3, fxValue, fx2Value, fx3Value) are preserved intentionally.
+    // Shared step/track FX (fx, fx1, fx2, fx3, fxValue, fx2Value, fx3Value) are preserved intentionally.
     return syncTopLevelFromEvents(step, remainingEvents);
   });
 
@@ -379,12 +411,7 @@ export function clearPadScope(
       return !match;
     });
 
-    const topLevelPadId =
-      typeof step.instrumentId === 'number'
-        ? step.instrumentId
-        : typeof step.padId === 'string'
-          ? padIdToInstrumentId(step.padId)
-          : null;
+    const topLevelPadId = resolveInstrumentIndex(step.instrumentId, step.padId);
     const topLevelMatch = topLevelPadId !== null && targetNums.has(topLevelPadId);
 
     if (existingEvents.length === 0 && topLevelMatch) {
@@ -409,11 +436,11 @@ export function clearPadScope(
 function stepHasAnyData(step: SequencerStepRecord): boolean {
   const hasEvents = Array.isArray(step.events) && step.events.length > 0;
   const hasPadOrInst =
-    (step.instrumentId !== null && step.instrumentId !== undefined) ||
-    Boolean(normalizePadId(step.padId));
+    resolveInstrumentIndex(step.instrumentId, step.padId) !== null;
   const hasNote = Boolean(step.note && step.note !== '---');
   const hasFx = Boolean(
     (step.fx && step.fx !== 'OFF') ||
+      (step.fx1 && step.fx1 !== 'OFF') ||
       (step.fx2 && step.fx2 !== 'OFF') ||
       (step.fx3 && step.fx3 !== 'OFF'),
   );
@@ -454,12 +481,7 @@ export function clearTrackScope(
         return !match;
       });
 
-      const topLevelPadId =
-        typeof step.instrumentId === 'number'
-          ? step.instrumentId
-          : typeof step.padId === 'string'
-            ? padIdToInstrumentId(step.padId)
-            : null;
+      const topLevelPadId = resolveInstrumentIndex(step.instrumentId, step.padId);
       const topLevelMatch = topLevelPadId !== null && padFilter.has(topLevelPadId);
 
       if (removedEvents === 0 && !topLevelMatch) {
@@ -487,6 +509,7 @@ export function clearTrackScope(
       sliceIndex: undefined,
       fx: undefined,
       fxValue: undefined,
+      fx1: undefined,
       fx2: undefined,
       fx2Value: undefined,
       fx3: undefined,
@@ -537,12 +560,9 @@ export function clearTableScope(
         return !match;
       });
 
-      const numericRowPad =
-        typeof row.padId === 'number'
-          ? row.padId
-          : typeof row.padId === 'string'
-            ? padIdToInstrumentId(row.padId)
-            : null;
+      const numericRowPad = resolveInstrumentIndex(
+        typeof row.padId === 'number' || typeof row.padId === 'string' ? row.padId : null,
+      );
       const rowPadMatch = numericRowPad !== null && padFilter.has(numericRowPad);
 
       if (removedEvents === 0 && !rowPadMatch) {
