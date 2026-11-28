@@ -1,8 +1,9 @@
 /**
  * SP-M8x Hybrid Music Production Suite
  * table/tableWindowState.ts — 128-step Table windowing (16 rows/page),
- * trigger/pause/transport-following 8-tick cursor highlight window,
- * and independent vertical scroll-stop tick snap/latch helpers.
+ * exact trigger/pause/transport-latched tick resolution with an 8-tick
+ * framing highlight window and distinct exact-latched-tick marker,
+ * plus independent scroll-settle tick snap helpers.
  * (Subtick magnifier retired per Section 4.)
  */
 
@@ -13,18 +14,28 @@ export const FOCUSED_EIGHT_TICK_SPAN = 8;
 export const MIN_MICRO_STEP_OFFSET = -8;
 export const MAX_MICRO_STEP_OFFSET = 8;
 
-export type EightTickHighlightSource = 'none' | 'phrase-focus' | 'paused-trigger' | 'playback-trigger' | 'transport-cursor';
+export type EightTickHighlightSource =
+  | 'none'
+  | 'phrase-focus'
+  | 'paused-trigger'
+  | 'playback-trigger'
+  | 'transport-cursor';
 
 export interface LatchedMicroOffsetIndicator {
   phraseStepIndex: number;
+  subTick: number; // 0..7
   microOffset: number; // Clamped to [-8, +8]
-  latchedTableStep: number; // Clamped to [0, 127]
+  exactLatchedTick: number; // Clamped to [0, 127] — exact target tick
+  latchedTableStep: number; // Clamped to [0, 127] — exact target tick alias for compatibility
   latchedPageIndex: number; // Clamped to [0, 7]
 }
 
 export interface FocusedEightTickWindow {
-  startTick: number; // 0..120
-  endTick: number; // 7..127
+  /** Exact latched tick (0..127) corresponding to stepIndex * 8 + subTick + microOffset */
+  exactLatchedTick: number;
+  /** Framing 8-tick window bounds (0..127) around the exact latched tick */
+  startTick: number;
+  endTick: number;
   source: EightTickHighlightSource;
 }
 
@@ -35,7 +46,7 @@ export interface TableWindowState {
   /** Independent vertical-scroll / row-selection snap state across the 128-tick table */
   anchorTableStep: number | null; // 0..127
   latchedStep: number | null; // 0..127
-  /** Trigger/pause/playback/transport-driven 8-tick cursor highlight window */
+  /** Trigger/pause/playback/transport-driven 8-tick framing window + exact latched tick */
   focusedEightWindow: FocusedEightTickWindow | null;
   latchedIndicator: LatchedMicroOffsetIndicator | null;
 }
@@ -43,6 +54,11 @@ export interface TableWindowState {
 export function clampTableStep(step: number): number {
   if (!Number.isFinite(step)) return 0;
   return Math.max(0, Math.min(TABLE_TOTAL_STEPS - 1, Math.trunc(step)));
+}
+
+export function clampSubTick(subTick: number): number {
+  if (!Number.isFinite(subTick)) return 0;
+  return Math.max(0, Math.min(7, Math.trunc(subTick)));
 }
 
 export function clampTablePageIndex(pageIndex: number): number {
@@ -72,42 +88,61 @@ export function getPageSlice<T>(items: readonly T[], pageIndex: number): T[] {
 }
 
 /**
- * Computes where a Phrase step + micro-step offset (-8..+8) lands on the 128-step Table
- * without mutating underlying audio clock/scheduling math.
+ * Exact target math:
+ *   clamp(stepIndex * stepsPerPhraseStep + subTick + microOffset, 0, 127)
+ * Example: stepIndex = 8 (9th step), subTick = 0, microOffset = -3, scale = 8
+ *   -> clamp(64 + 0 - 3, 0, 127) = 61 (0-based tick 61 -> row "062").
  */
 export function computeLatchedTableStep(
   phraseStepIndex: number,
   microOffset: number,
   stepsPerPhraseStep: number = 8,
+  subTick: number = 0,
 ): number {
   const safePhraseStep = Math.max(0, Number.isFinite(phraseStepIndex) ? Math.trunc(phraseStepIndex) : 0);
+  const safeSubTick = clampSubTick(subTick);
   const safeOffset = clampMicroStepOffset(microOffset);
   const safeScale = Math.max(1, Number.isFinite(stepsPerPhraseStep) ? Math.trunc(stepsPerPhraseStep) : 8);
-  const baseTableStep = safePhraseStep * safeScale;
-  return clampTableStep(baseTableStep + safeOffset);
+  const exactTick = safePhraseStep * safeScale + safeSubTick + safeOffset;
+  return clampTableStep(exactTick);
 }
 
 /**
- * Computes an 8-tick highlight window anchored at `anchorTick` plus any
- * -8..+8 micro-step offset shift.
+ * Computes an 8-tick highlight window framing `exactTick` (0..127) while
+ * preserving `exactLatchedTick` so the exact triggered/offset tick can be
+ * marked distinctly inside the 8-tick window.
  */
 export function computeFocusedEightTickWindow(
-  anchorTick: number | null,
+  exactTick: number | null,
   microOffset: number = 0,
   source: EightTickHighlightSource = 'phrase-focus',
+  rawBaseTick?: number,
 ): FocusedEightTickWindow | null {
-  if (anchorTick === null || !Number.isFinite(anchorTick)) {
+  if (exactTick === null || !Number.isFinite(exactTick)) {
     return null;
   }
-  const safeAnchor = clampTableStep(anchorTick);
   const safeOffset = clampMicroStepOffset(microOffset);
-  const shiftedTick = clampTableStep(safeAnchor + safeOffset);
+  const resolvedExactTick =
+    typeof rawBaseTick === 'number' && Number.isFinite(rawBaseTick)
+      ? clampTableStep(Math.trunc(rawBaseTick) + safeOffset)
+      : clampTableStep(exactTick);
+
+  // Frame the 8-tick window around the exact latched tick while staying inside [0, 127]
   const startTick = Math.max(
     0,
-    Math.min(TABLE_TOTAL_STEPS - FOCUSED_EIGHT_TICK_SPAN, shiftedTick),
+    Math.min(
+      TABLE_TOTAL_STEPS - FOCUSED_EIGHT_TICK_SPAN,
+      resolvedExactTick - Math.floor(FOCUSED_EIGHT_TICK_SPAN / 2),
+    ),
   );
   const endTick = Math.min(TABLE_TOTAL_STEPS - 1, startTick + FOCUSED_EIGHT_TICK_SPAN - 1);
-  return { startTick, endTick, source };
+
+  return {
+    exactLatchedTick: resolvedExactTick,
+    startTick,
+    endTick,
+    source,
+  };
 }
 
 export function createInitialTableWindowState(tableId: string | null = null): TableWindowState {
@@ -132,8 +167,9 @@ export function setTablePage(state: TableWindowState, nextPageIndex: number): Ta
 }
 
 /**
- * Updates the 8-tick cursor highlight window for pause, playback trigger snap,
- * or transport cursor fallback without disturbing independent scroll-snap state.
+ * Updates the 8-tick framing window + exact latched tick for pause, playback
+ * trigger snap, or transport cursor fallback without disturbing independent
+ * scroll-snap state.
  */
 export function syncEightTickCursorHighlight(
   state: TableWindowState,
@@ -157,32 +193,52 @@ export function syncEightTickCursorHighlight(
     params.triggeredStepIndex >= 0;
 
   let nextWindow: FocusedEightTickWindow | null = null;
-  let nextSource: EightTickHighlightSource = 'transport-cursor';
+  let nextIndicator: LatchedMicroOffsetIndicator | null = null;
 
   if (hasTriggeredStep) {
-    const subTick =
-      typeof params.triggeredSubTick === 'number' && Number.isFinite(params.triggeredSubTick)
-        ? Math.max(0, Math.min(7, Math.trunc(params.triggeredSubTick)))
-        : 0;
-    const baseTick = clampTableStep(Math.trunc(params.triggeredStepIndex!) * FOCUSED_EIGHT_TICK_SPAN + subTick);
-    nextSource = params.isPaused ? 'paused-trigger' : 'playback-trigger';
-    nextWindow = computeFocusedEightTickWindow(baseTick, params.triggeredMicroOffset ?? 0, nextSource);
-  } else if (typeof params.transportTick === 'number' && Number.isFinite(params.transportTick) && params.transportTick >= 0) {
+    const safeStep = Math.max(0, Math.trunc(params.triggeredStepIndex!));
+    const safeSubTick = clampSubTick(params.triggeredSubTick ?? 0);
+    const safeOffset = clampMicroStepOffset(params.triggeredMicroOffset ?? 0);
+    const exactTick = computeLatchedTableStep(safeStep, safeOffset, FOCUSED_EIGHT_TICK_SPAN, safeSubTick);
+    const nextSource: EightTickHighlightSource = params.isPaused ? 'paused-trigger' : 'playback-trigger';
+    nextWindow = computeFocusedEightTickWindow(exactTick, 0, nextSource);
+    const latchedPageIndex = Math.floor(exactTick / TABLE_PAGE_SIZE);
+    nextIndicator = {
+      phraseStepIndex: safeStep,
+      subTick: safeSubTick,
+      microOffset: safeOffset,
+      exactLatchedTick: exactTick,
+      latchedTableStep: exactTick,
+      latchedPageIndex,
+    };
+  } else if (
+    typeof params.transportTick === 'number' &&
+    Number.isFinite(params.transportTick) &&
+    params.transportTick >= 0
+  ) {
     const cursorTick = clampTableStep(params.transportTick);
-    nextSource = 'transport-cursor';
-    nextWindow = computeFocusedEightTickWindow(cursorTick, 0, nextSource);
+    nextWindow = computeFocusedEightTickWindow(cursorTick, 0, 'transport-cursor');
+    nextIndicator = null;
   }
 
   if (!nextWindow) return state;
 
-  const targetPage = params.syncPage && state.followPlayhead
-    ? clampTablePageIndex(Math.floor(nextWindow.startTick / TABLE_PAGE_SIZE))
-    : state.pageIndex;
+  const targetPage =
+    params.syncPage && state.followPlayhead
+      ? clampTablePageIndex(Math.floor(nextWindow.exactLatchedTick / TABLE_PAGE_SIZE))
+      : state.pageIndex;
 
+  const prevWin = state.focusedEightWindow;
+  const prevInd = state.latchedIndicator;
   const unchanged =
-    state.focusedEightWindow?.startTick === nextWindow.startTick &&
-    state.focusedEightWindow?.endTick === nextWindow.endTick &&
-    state.focusedEightWindow?.source === nextWindow.source &&
+    prevWin?.exactLatchedTick === nextWindow.exactLatchedTick &&
+    prevWin?.startTick === nextWindow.startTick &&
+    prevWin?.endTick === nextWindow.endTick &&
+    prevWin?.source === nextWindow.source &&
+    prevInd?.phraseStepIndex === nextIndicator?.phraseStepIndex &&
+    prevInd?.subTick === nextIndicator?.subTick &&
+    prevInd?.microOffset === nextIndicator?.microOffset &&
+    prevInd?.exactLatchedTick === nextIndicator?.exactLatchedTick &&
     state.pageIndex === targetPage;
 
   if (unchanged) return state;
@@ -191,6 +247,7 @@ export function syncEightTickCursorHighlight(
     ...state,
     pageIndex: targetPage,
     focusedEightWindow: nextWindow,
+    latchedIndicator: nextIndicator,
   };
 }
 
@@ -206,6 +263,7 @@ export function syncPlayheadToTableWindow(
 
   if (
     targetPage === state.pageIndex &&
+    state.focusedEightWindow?.exactLatchedTick === cursorWindow?.exactLatchedTick &&
     state.focusedEightWindow?.startTick === cursorWindow?.startTick &&
     state.focusedEightWindow?.endTick === cursorWindow?.endTick &&
     state.focusedEightWindow?.source === 'transport-cursor'
@@ -221,38 +279,47 @@ export function syncPlayheadToTableWindow(
 }
 
 /**
- * Latches a Table row/window to a Phrase step + micro-step offset (-8..+8),
- * updates the 8-tick highlight window to follow the offset, and brings the
- * target 16-row page into view unless `options.preservePage` is set.
+ * Latches a Table row/window to a Phrase step + subtick (0..7) + micro-step
+ * offset (-8..+8) using `clamp(stepIndex * 8 + subTick + microOffset, 0, 127)`,
+ * frames it with an 8-tick window, and brings the target 16-row page into view
+ * unless `options.preservePage` is set.
  */
 export function latchTableRowToMicroOffset(
   state: TableWindowState,
   phraseStepIndex: number,
   microOffset: number,
   stepsPerPhraseStep: number = 8,
-  options: { preservePage?: boolean } = {},
+  options: { preservePage?: boolean; subTick?: number } = {},
 ): TableWindowState {
   const safePhraseStep = Math.max(0, Number.isFinite(phraseStepIndex) ? Math.trunc(phraseStepIndex) : 0);
+  const safeSubTick = clampSubTick(options.subTick ?? 0);
   const safeOffset = clampMicroStepOffset(microOffset);
-  const safeScale = Math.max(1, Number.isFinite(stepsPerPhraseStep) ? Math.trunc(stepsPerPhraseStep) : 8);
-  const anchorTableStep = clampTableStep(safePhraseStep * safeScale);
-  const focusedEightWindow = computeFocusedEightTickWindow(anchorTableStep, safeOffset, 'phrase-focus');
-  const latchedTableStep = focusedEightWindow
-    ? focusedEightWindow.startTick
-    : computeLatchedTableStep(safePhraseStep, safeOffset, safeScale);
-  const latchedPageIndex = Math.floor(latchedTableStep / TABLE_PAGE_SIZE);
+  const exactLatchedTick = computeLatchedTableStep(
+    safePhraseStep,
+    safeOffset,
+    stepsPerPhraseStep,
+    safeSubTick,
+  );
+  const focusedEightWindow = computeFocusedEightTickWindow(
+    exactLatchedTick,
+    0,
+    'phrase-focus',
+  );
+  const latchedPageIndex = Math.floor(exactLatchedTick / TABLE_PAGE_SIZE);
 
   return {
     ...state,
     pageIndex: options.preservePage ? state.pageIndex : latchedPageIndex,
     followPlayhead: false,
-    anchorTableStep,
-    latchedStep: latchedTableStep,
+    anchorTableStep: exactLatchedTick,
+    latchedStep: exactLatchedTick,
     focusedEightWindow,
     latchedIndicator: {
       phraseStepIndex: safePhraseStep,
+      subTick: safeSubTick,
       microOffset: safeOffset,
-      latchedTableStep,
+      exactLatchedTick,
+      latchedTableStep: exactLatchedTick,
       latchedPageIndex,
     },
   };
@@ -261,7 +328,7 @@ export function latchTableRowToMicroOffset(
 /**
  * Snaps/latches to the nearest tick row when vertical scrolling or cascade
  * movement settles across the 128-tick table, independently of the 8-tick
- * trigger/transport cursor highlight window.
+ * trigger/transport framing window.
  */
 export function snapTableWindowToTick(
   state: TableWindowState,
@@ -280,6 +347,7 @@ export function snapTableWindowToTick(
     latchedIndicator: state.latchedIndicator
       ? {
           ...state.latchedIndicator,
+          exactLatchedTick: safeTick,
           latchedTableStep: safeTick,
           latchedPageIndex: clampTablePageIndex(nextPage),
         }
