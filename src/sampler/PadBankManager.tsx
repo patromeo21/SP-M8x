@@ -284,12 +284,26 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
         return;
       }
 
+      const activeSliceCount =
+        selectedSlot?.sliceMarkers && selectedSlot.sliceMarkers.length >= 2
+          ? selectedSlot.sliceMarkers.length - 1
+          : 0;
+      const canPlayActivePadSlices =
+        sliActive &&
+        effectivePlayMode === 'BANK_64' &&
+        activeSliceCount >= 1 &&
+        Boolean(selectedSlot?.buffer);
+      const targetPadId = canPlayActivePadSlices && selectedPadId ? selectedPadId : padId;
+      const resolvedSliceIndex = canPlayActivePadSlices
+        ? ((padIndex - 1) % activeSliceCount) + 1
+        : undefined;
+
       void triggerPad(
-        padId,
+        targetPadId,
         undefined,
         semitoneOffset,
         undefined,
-        sliActive ? padIndex : undefined,
+        resolvedSliceIndex,
         false,
       );
     },
@@ -304,6 +318,9 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       effectivePlayMode,
       isRecording,
       isTransportPlaying,
+      selectedPadId,
+      selectedSlot?.buffer,
+      selectedSlot?.sliceMarkers,
       sliActive,
       toggleCopyTarget,
       toggleDeleteSelection,
@@ -444,7 +461,12 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
             <button
               key={mode}
               type="button"
-              onClick={() => setPadPlayMode(mode)}
+              onClick={() => {
+                if (mode === 'CHROMATIC_16' && sliActive) {
+                  setSliActive(false);
+                }
+                setPadPlayMode(mode);
+              }}
               className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
                 effectivePlayMode === mode ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-900 text-zinc-400'
               }`}
@@ -529,7 +551,11 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 <span>
                   {effectivePlayMode === 'CHROMATIC_16'
                     ? formatSemitoneLabel(chromaticRootOffset + idx)
-                    : ''}
+                    : sliActive &&
+                        selectedSlot?.sliceMarkers &&
+                        selectedSlot.sliceMarkers.length >= 2
+                      ? `S${String((idx % (selectedSlot.sliceMarkers.length - 1)) + 1).padStart(2, '0')}`
+                      : ''}
                 </span>
               </div>
               <div className="truncate text-[9px] mt-0.5">

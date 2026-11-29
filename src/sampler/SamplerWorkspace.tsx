@@ -24,6 +24,19 @@ export interface SamplerWorkspaceProps {
   pad?: PadSlot;
 }
 
+function getSliceCountFromMarkers(markers: readonly number[] | undefined): number {
+  if (!Array.isArray(markers) || markers.length < 2) return 0;
+  return markers.length - 1;
+}
+
+function resolveOneBasedSliceIndex(padId: string, markers: readonly number[] | undefined): number | undefined {
+  const sliceCount = getSliceCountFromMarkers(markers);
+  if (sliceCount < 1) return undefined;
+  const padNum = Number(padId.slice(1));
+  const zeroBasedPadSlot = Number.isInteger(padNum) && padNum >= 1 && padNum <= 16 ? padNum - 1 : 0;
+  return (zeroBasedPadSlot % sliceCount) + 1;
+}
+
 export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   padBank,
   recorder,
@@ -44,6 +57,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const project = projectController.getState();
   const selectedPadId = padBank.selectedPadId;
   const selectedPad = project.sampler.pads[selectedPadId];
+  const selectedPadSlot = padBank.slots[selectedPadId];
   const activePadSlot = pad ?? padBank.selectedPad;
   const trackVolume = project.settings.trackVolumes?.[selectedPad?.targetTrack ?? 0] ?? 1;
   const activeAhdsr: AHDSRParams = normalizeAHDSR(
@@ -172,20 +186,20 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
   const effectiveSliActive =
     selectedPadSliEnabled &&
-    activePadSlot.sliceMarkers.length >= 2 &&
+    getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers) >= 1 &&
     padBank.padPlayMode === 'BANK_64';
 
   const handleSetSliActive = useCallback(
     (active: boolean) => {
       projectController.updatePadMetadata(selectedPadId, { sliActive: active });
-      if (active && activePadSlot.sliceMarkers.length < 2 && activePadSlot.buffer) {
+      if (active && getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers) < 1 && selectedPadSlot?.buffer) {
         padBank.generateSliceMarkers?.(selectedPadId, 16);
       }
       if (active && padBank.padPlayMode !== 'BANK_64') {
         padBank.setPadPlayMode('BANK_64');
       }
     },
-    [activePadSlot.buffer, activePadSlot.sliceMarkers.length, padBank, selectedPadId],
+    [padBank, selectedPadId, selectedPadSlot?.buffer, selectedPadSlot?.sliceMarkers],
   );
 
   const applySampleFiltersToEngine = useCallback(
@@ -210,29 +224,30 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
 
   const handleTriggerPad = useCallback<PadBankApi['triggerPad']>(
     (padId, onTriggered, semitoneOffset, pointerTime, sliceIndex, playThrough) => {
-      const padEnvelope = normalizeAHDSR(projectController.getPadAdsr(padId));
-      applyPadAdsrToEngine(padId, padEnvelope);
-      applySampleFiltersToEngine(padId, lpfCutoff, hpfCutoff);
-      const padMeta = projectController.getState().sampler.pads[padId];
-      const padSlot = padBank.slots[padId];
-      const bankIdx = padId.charCodeAt(0) - 65;
-      const padNum = Number(padId.slice(1));
-      const padIndex =
-        bankIdx >= 0 && bankIdx < 4 && Number.isInteger(padNum) && padNum >= 1 && padNum <= 16
-          ? bankIdx * 16 + (padNum - 1)
-          : 0;
-      const sliEnabledForPad =
-        Boolean(padMeta?.sliActive) &&
-        (padSlot?.sliceMarkers?.length ?? 0) >= 2 &&
+      const sourcePadMeta = projectController.getState().sampler.pads[selectedPadId];
+      const sourcePadSlot = padBank.slots[selectedPadId];
+      const sourceMarkers = sourcePadSlot?.sliceMarkers;
+      const sourceSliceCount = getSliceCountFromMarkers(sourceMarkers);
+      const canRouteSourceSlices =
+        Boolean(sourcePadMeta?.sliActive) &&
+        sourceSliceCount >= 1 &&
+        Boolean(sourcePadSlot?.buffer) &&
         padBank.padPlayMode === 'BANK_64';
+
+      const targetPadId = canRouteSourceSlices ? selectedPadId : padId;
       const resolvedSliceIndex =
         sliceIndex !== undefined
           ? sliceIndex
-          : sliEnabledForPad
-            ? padIndex % (padSlot?.sliceMarkers?.length ?? 1)
+          : canRouteSourceSlices
+            ? resolveOneBasedSliceIndex(padId, sourceMarkers)
             : undefined;
+
+      const padEnvelope = normalizeAHDSR(projectController.getPadAdsr(targetPadId));
+      applyPadAdsrToEngine(targetPadId, padEnvelope);
+      applySampleFiltersToEngine(targetPadId, lpfCutoff, hpfCutoff);
+
       const release = triggerPad(
-        padId,
+        targetPadId,
         onTriggered,
         semitoneOffset,
         pointerTime,
@@ -241,14 +256,23 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       );
       const context = audioEngine.getContext();
       if (context && context.state === 'running') {
-        const buffer = padBank.slots[padId]?.buffer as AudioBuffer | undefined;
+        const buffer = padBank.slots[targetPadId]?.buffer as AudioBuffer | undefined;
         if (buffer) {
-          audioEngine.getPadPlaybackPosition(padId, buffer);
+          audioEngine.getPadPlaybackPosition(targetPadId, buffer);
         }
       }
       return release;
     },
-    [applyPadAdsrToEngine, applySampleFiltersToEngine, hpfCutoff, lpfCutoff, padBank.padPlayMode, padBank.slots, triggerPad],
+    [
+      applyPadAdsrToEngine,
+      applySampleFiltersToEngine,
+      hpfCutoff,
+      lpfCutoff,
+      padBank.padPlayMode,
+      padBank.slots,
+      selectedPadId,
+      triggerPad,
+    ],
   );
 
   const renderWaveform = useCallback(
