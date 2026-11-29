@@ -12,6 +12,7 @@ import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import { gridSliceMarkers, sliceRange } from './gridSlices';
 import { PerformanceDeckControls } from '../fx/PerformanceDeckControls';
 import { FxStrip } from '../fx/FxStrip';
 import { AudioWaveformCanvas, type AudioWaveformCanvasProps } from './AudioWaveformCanvas';
@@ -32,8 +33,9 @@ function getSliceCountFromMarkers(markers: readonly number[] | undefined): numbe
 function resolveOneBasedSliceIndex(padId: string, markers: readonly number[] | undefined): number | undefined {
   const sliceCount = getSliceCountFromMarkers(markers);
   if (sliceCount < 1) return undefined;
-  const padNum = Number(padId.slice(1));
-  const zeroBasedPadSlot = Number.isInteger(padNum) && padNum >= 1 && padNum <= 16 ? padNum - 1 : 0;
+  const parsedNum = Number(padId.replace(/^[A-Za-z]+/, ''));
+  const zeroBasedPadSlot =
+    Number.isInteger(parsedNum) && parsedNum >= 1 ? (parsedNum - 1) % 16 : 0;
   return (zeroBasedPadSlot % sliceCount) + 1;
 }
 
@@ -184,22 +186,51 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const [hpfCutoff, setHpfCutoff] = useState(20);
 
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
+  const selectedPadSliceCount = getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers);
   const effectiveSliActive =
     selectedPadSliEnabled &&
-    getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers) >= 1 &&
+    selectedPadSliceCount >= 1 &&
+    Boolean(selectedPadSlot?.buffer) &&
     padBank.padPlayMode === 'BANK_64';
 
   const handleSetSliActive = useCallback(
     (active: boolean) => {
       projectController.updatePadMetadata(selectedPadId, { sliActive: active });
-      if (active && getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers) < 1 && selectedPadSlot?.buffer) {
-        padBank.generateSliceMarkers?.(selectedPadId, 16);
-      }
-      if (active && padBank.padPlayMode !== 'BANK_64') {
-        padBank.setPadPlayMode('BANK_64');
+      if (active) {
+        if (padBank.padPlayMode !== 'BANK_64') {
+          padBank.setPadPlayMode('BANK_64');
+        }
+        const currentMarkers = selectedPadSlot?.sliceMarkers ?? [];
+        const bufferLength = selectedPadSlot?.buffer?.length ?? 0;
+        if (getSliceCountFromMarkers(currentMarkers) < 1 && bufferLength > 0) {
+          if (typeof padBank.generateSliceMarkers === 'function') {
+            void padBank.generateSliceMarkers(selectedPadId, 16);
+          } else {
+            const generated = gridSliceMarkers(0, bufferLength, 16, bufferLength);
+            (padBank.updatePad as (id: string, patch: Record<string, unknown>) => void)(
+              selectedPadId,
+              { sliceMarkers: generated },
+            );
+          }
+        }
       }
     },
-    [padBank, selectedPadId, selectedPadSlot?.buffer, selectedPadSlot?.sliceMarkers],
+    [
+      padBank,
+      selectedPadId,
+      selectedPadSlot?.buffer?.length,
+      selectedPadSlot?.sliceMarkers,
+    ],
+  );
+
+  const handleSetPadPlayMode = useCallback(
+    (mode: typeof padBank.padPlayMode) => {
+      if (mode === 'CHROMATIC_16' && selectedPadSliEnabled) {
+        projectController.updatePadMetadata(selectedPadId, { sliActive: false });
+      }
+      padBank.setPadPlayMode(mode);
+    },
+    [padBank, selectedPadId, selectedPadSliEnabled],
   );
 
   const applySampleFiltersToEngine = useCallback(
@@ -223,7 +254,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   }, [applySampleFiltersToEngine, hpfCutoff, lpfCutoff, selectedPadId]);
 
   const handleTriggerPad = useCallback<PadBankApi['triggerPad']>(
-    (padId, onTriggered, semitoneOffset, pointerTime, sliceIndex, playThrough) => {
+    (triggerKeyPadId, onTriggered, semitoneOffset = 0, pointerTime, sliceIndex, playThrough = false) => {
+      // Keep physical trigger-key identity distinct from the source pad/sample identity when SLI is active.
       const sourcePadMeta = projectController.getState().sampler.pads[selectedPadId];
       const sourcePadSlot = padBank.slots[selectedPadId];
       const sourceMarkers = sourcePadSlot?.sliceMarkers;
@@ -234,14 +266,39 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
         Boolean(sourcePadSlot?.buffer) &&
         padBank.padPlayMode === 'BANK_64';
 
-      const targetPadId = canRouteSourceSlices ? selectedPadId : padId;
-      const resolvedSliceIndex =
+      const targetPadId = canRouteSourceSlices ? selectedPadId : triggerKeyPadId;
+      const targetSlot = padBank.slots[targetPadId];
+      const targetMarkers = targetSlot?.sliceMarkers;
+      const targetSliceCount = getSliceCountFromMarkers(targetMarkers);
+
+      let resolvedSliceIndex =
         sliceIndex !== undefined
           ? sliceIndex
           : canRouteSourceSlices
-            ? resolveOneBasedSliceIndex(padId, sourceMarkers)
+            ? resolveOneBasedSliceIndex(triggerKeyPadId, sourceMarkers)
             : undefined;
 
+      if (
+        resolvedSliceIndex !== undefined &&
+        targetSliceCount >= 1 &&
+        (!Number.isInteger(resolvedSliceIndex) ||
+          resolvedSliceIndex < 1 ||
+          resolvedSliceIndex > targetSliceCount)
+      ) {
+        resolvedSliceIndex =
+          ((Math.max(1, Math.floor(resolvedSliceIndex)) - 1) % targetSliceCount) + 1;
+      }
+
+      if (
+        resolvedSliceIndex !== undefined &&
+        targetMarkers &&
+        targetSlot?.buffer &&
+        sliceRange(targetMarkers, resolvedSliceIndex, targetSlot.buffer.length) === null
+      ) {
+        resolvedSliceIndex = undefined;
+      }
+
+      const effectiveSemitoneOffset = canRouteSourceSlices ? 0 : semitoneOffset;
       const padEnvelope = normalizeAHDSR(projectController.getPadAdsr(targetPadId));
       applyPadAdsrToEngine(targetPadId, padEnvelope);
       applySampleFiltersToEngine(targetPadId, lpfCutoff, hpfCutoff);
@@ -249,14 +306,14 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       const release = triggerPad(
         targetPadId,
         onTriggered,
-        semitoneOffset,
+        effectiveSemitoneOffset,
         pointerTime,
         resolvedSliceIndex,
         playThrough,
       );
       const context = audioEngine.getContext();
       if (context && context.state === 'running') {
-        const buffer = padBank.slots[targetPadId]?.buffer as AudioBuffer | undefined;
+        const buffer = targetSlot?.buffer as AudioBuffer | undefined;
         if (buffer) {
           audioEngine.getPadPlaybackPosition(targetPadId, buffer);
         }
@@ -519,7 +576,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           selectedPadId={selectedPadId}
           padPlayMode={padBank.padPlayMode}
           chromaticRootOffset={padBank.chromaticRootOffset}
-          setPadPlayMode={padBank.setPadPlayMode}
+          setPadPlayMode={handleSetPadPlayMode}
           setChromaticRootOffset={padBank.setChromaticRootOffset}
           triggerPad={handleTriggerPad}
           deletePads={handleDeletePads}
