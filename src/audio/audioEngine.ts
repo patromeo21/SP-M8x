@@ -8,7 +8,7 @@ import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } fr
 import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
 import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
-import { scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
+import { createDefaultAHDSRParams, normalizeAHDSR, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
 import { DEFAULT_HARDWARE_ADSR, normalizeAdsrEnvelope, type AdsrEnvelope } from '../types';
 import type { PunchInSlotFxCode } from '../project/projectController';
 
@@ -104,6 +104,10 @@ class AudioEngine {
   private slotOwners = new Map<VoiceFxSlot, string>();
   private trackVolumes = Array.from({ length: 8 }, () => 1);
   private padEnvelopes = new Map<string, AdsrEnvelope>();
+  private padAhdsrEnvelopes = new Map<string, AHDSRParams>();
+  private padLowpassHz = new Map<string, number>();
+  private padHighpassHz = new Map<string, number>();
+  private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode }>();
 
   /** Lazily create the one app AudioContext and request resume after user interaction. */
   public async initialize(): Promise<AudioContext> {
@@ -224,8 +228,83 @@ class AudioEngine {
     return this.padEnvelopes.get(normalizePadKey(padId)) ?? { ...DEFAULT_HARDWARE_ADSR };
   }
 
-  public setPadAdsr(padId: string | number, envelope: Partial<AdsrEnvelope> | null): void {
-    this.padEnvelopes.set(normalizePadKey(padId), normalizeAdsrEnvelope(envelope));
+  public getPadAhdsr(padId: string | number): AHDSRParams {
+    return this.padAhdsrEnvelopes.get(normalizePadKey(padId)) ?? createDefaultAHDSRParams();
+  }
+
+  public setPadAdsr(
+    padId: string | number,
+    envelope: Partial<AdsrEnvelope> | Partial<AHDSRParams> | null,
+  ): void {
+    const key = normalizePadKey(padId);
+    if (envelope && ('attackTime' in envelope || 'holdTime' in envelope || 'sustainLevel' in envelope)) {
+      const normalizedAhdsr = normalizeAHDSR(envelope as Partial<AHDSRParams>);
+      this.padAhdsrEnvelopes.set(key, normalizedAhdsr);
+      this.padEnvelopes.set(
+        key,
+        normalizeAdsrEnvelope({
+          attackMs: normalizedAhdsr.attackTime * 1000,
+          decayMs: (normalizedAhdsr.holdTime + normalizedAhdsr.decayTime) * 1000,
+          sustain: normalizedAhdsr.sustainLevel,
+          releaseMs: normalizedAhdsr.releaseTime * 1000,
+        }),
+      );
+      return;
+    }
+    const normalizedAdsr = normalizeAdsrEnvelope(envelope as Partial<AdsrEnvelope> | null);
+    this.padEnvelopes.set(key, normalizedAdsr);
+    this.padAhdsrEnvelopes.set(
+      key,
+      normalizeAHDSR({
+        attackTime: normalizedAdsr.attackMs / 1000,
+        holdTime: 0,
+        decayTime: normalizedAdsr.decayMs / 1000,
+        sustainLevel: normalizedAdsr.sustain,
+        releaseTime: normalizedAdsr.releaseMs / 1000,
+      }),
+    );
+  }
+
+  public setPadEnvelope(padId: string | number, params: Partial<AHDSRParams> | null): void {
+    const key = normalizePadKey(padId);
+    this.padAhdsrEnvelopes.set(key, normalizeAHDSR(params));
+  }
+
+  public setPadLowpass(padId: string | number, hz: number): void {
+    const key = normalizePadKey(padId);
+    const clampedHz = clamp(hz, 80, 20000);
+    this.padLowpassHz.set(key, clampedHz);
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return;
+    for (const [voiceId, voice] of this.activeVoices) {
+      if (voice.padId !== key) continue;
+      const pair = this.voiceFilters.get(voiceId);
+      if (pair) {
+        holdAudioParam(pair.lpf.frequency, now);
+        pair.lpf.frequency.setTargetAtTime(clampedHz, now, 0.01);
+      }
+    }
+  }
+
+  public setPadHighpass(padId: string | number, hz: number): void {
+    const key = normalizePadKey(padId);
+    const clampedHz = clamp(hz, 20, 8000);
+    this.padHighpassHz.set(key, clampedHz);
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return;
+    for (const [voiceId, voice] of this.activeVoices) {
+      if (voice.padId !== key) continue;
+      const pair = this.voiceFilters.get(voiceId);
+      if (pair) {
+        holdAudioParam(pair.hpf.frequency, now);
+        pair.hpf.frequency.setTargetAtTime(clampedHz, now, 0.01);
+      }
+    }
+  }
+
+  public setSampleFilter(padId: string | number, opts: { lpfHz?: number; hpfHz?: number }): void {
+    if (opts.lpfHz !== undefined) this.setPadLowpass(padId, opts.lpfHz);
+    if (opts.hpfHz !== undefined) this.setPadHighpass(padId, opts.hpfHz);
   }
 
   public scheduleMetronomeClick(time: number, volume: number, downbeat = false): void {
@@ -515,13 +594,17 @@ class AudioEngine {
     const baseRate = Math.pow(2, semitones / 12);
     source.playbackRate.value = baseRate;
 
+    const padKey = normalizePadKey(padId);
     const voiceGain = slot.voiceGain;
     const volume = clamp(options.volume ?? 1, 0, 1);
+    const ahdsrEnvelope: AHDSRParams | undefined = options.envelope
+      ? normalizeAHDSR(options.envelope)
+      : this.padAhdsrEnvelopes.get(padKey);
     const adsr = normalizeAdsrEnvelope(options.adsr ?? this.getPadAdsr(padId));
     const gainChanges = [{ time: targetGainTime, gain: volume }];
-    if (options.envelope) {
-      validateAHDSR(options.envelope);
-      scheduleAHDSR(voiceGain.gain, targetGainTime, volume, options.envelope);
+    if (ahdsrEnvelope) {
+      validateAHDSR(ahdsrEnvelope);
+      scheduleAHDSR(voiceGain.gain, targetGainTime, volume, ahdsrEnvelope);
     } else {
       scheduleAdsr(voiceGain.gain, targetGainTime, volume, adsr);
     }
@@ -584,11 +667,24 @@ class AudioEngine {
       }
     }
 
-    source.connect(voiceGain);
+    const hpfNode = context.createBiquadFilter();
+    hpfNode.type = 'highpass';
+    hpfNode.frequency.setValueAtTime(clamp(this.padHighpassHz.get(padKey) ?? 20, 20, 8000), targetGainTime);
+    hpfNode.Q.setValueAtTime(0.707, targetGainTime);
+
+    const lpfNode = context.createBiquadFilter();
+    lpfNode.type = 'lowpass';
+    lpfNode.frequency.setValueAtTime(clamp(this.padLowpassHz.get(padKey) ?? 20000, 80, 20000), targetGainTime);
+    lpfNode.Q.setValueAtTime(0.707, targetGainTime);
+
+    source.connect(hpfNode);
+    hpfNode.connect(lpfNode);
+    lpfNode.connect(voiceGain);
+
     const voiceId = this.startVoice(
       source,
       voiceGain,
-      normalizePadKey(padId),
+      padKey,
       playbackStart,
       duration,
       source.loop,
@@ -602,12 +698,18 @@ class AudioEngine {
       options.gated ?? false,
       chokeGroup,
     );
-    if (voiceId && options.envelope) {
+    if (voiceId) {
+      this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
       const voice = this.activeVoices.get(voiceId);
-      if (voice) voice.envelope = options.envelope;
-    } else if (voiceId) {
-      const voice = this.activeVoices.get(voiceId);
-      if (voice) voice.adsr = adsr;
+      if (voice && ahdsrEnvelope) {
+        voice.envelope = ahdsrEnvelope;
+      } else if (voice) {
+        voice.adsr = adsr;
+      }
+    } else {
+      source.disconnect();
+      hpfNode.disconnect();
+      lpfNode.disconnect();
     }
     return voiceId;
   }
@@ -877,6 +979,12 @@ class AudioEngine {
 
     source.onended = () => {
       source.disconnect();
+      const filterPair = this.voiceFilters.get(voiceId);
+      if (filterPair) {
+        filterPair.hpf.disconnect();
+        filterPair.lpf.disconnect();
+        this.voiceFilters.delete(voiceId);
+      }
       if (slot.generationId === voice.generationId && this.slotOwners.get(slot) === voiceId) {
         this.slotOwners.delete(slot);
         slot.padId = null;
