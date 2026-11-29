@@ -658,13 +658,17 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         sliceEndFrame: playThrough && resolvedSlice !== undefined ? buffer.length : range.end,
         isReversed: false,
       });
-      const track = projectController.recordLiveHit(position.patternIndex, position.step, {
-        note: recordedEvent.note,
-        instrumentId,
-        subTickOffset: position.subTickOffset,
-        velocity: recordedEvent.velocity,
-        ...(sliceIndex === undefined ? {} : { sliceIndex }),
-      }, recordedEvent);
+      const isPolyphonicPad = projectController.isPadPolyphonic(padId);
+      const track = isPolyphonicPad
+        ? (projectController.recordPadHit(position.patternIndex, position.step, projectController.getSelectedTrackIndex(), recordedEvent) ??
+            projectController.getSelectedTrackIndex())
+        : projectController.recordLiveHit(position.patternIndex, position.step, {
+            note: recordedEvent.note,
+            instrumentId,
+            subTickOffset: position.subTickOffset,
+            velocity: recordedEvent.velocity,
+            ...(sliceIndex === undefined ? {} : { sliceIndex }),
+          }, recordedEvent);
       setTransportMessage('');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
       return track;

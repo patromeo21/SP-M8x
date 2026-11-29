@@ -299,7 +299,7 @@ class TrackerBridge {
       volume: velocity,
       loop: playbackMode === 'loop',
       reverse,
-      gated: playbackMode === 'gate',
+      gated: playbackMode === 'gate' && padMetadata?.isPolyphonic === false,
       padVolume: padMetadata?.volume ?? 1,
       chokeGroup: padMetadata?.chokeGroup ?? null,
       chokeTrackRange: rmxScope,
