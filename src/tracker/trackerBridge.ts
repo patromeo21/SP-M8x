@@ -165,6 +165,7 @@ export class TrackerBridge {
     const endFrame = Math.max(startFrame + 1, Math.min(buffer.length, range.end));
     const frameCount = endFrame - startFrame;
     const sampleRate = buffer.sampleRate || ctx.sampleRate || 44100;
+    const offsetSec = startFrame / sampleRate;
     const durationSec = Math.max(0.001, frameCount / (sampleRate * Math.max(0.05, playbackRate)));
     const when = Math.max(ctx.currentTime, Number.isFinite(time) ? time : ctx.currentTime);
 
@@ -212,6 +213,7 @@ export class TrackerBridge {
     if (playMode === 'gate') {
       this.activeGateVoices.set(gateKey, stopFn);
     }
+    void offsetSec;
   }
 
   stopGateVoice(key: string): void {
@@ -226,6 +228,19 @@ export class TrackerBridge {
       stop();
     }
     this.activeGateVoices.clear();
+  }
+
+  cancelPending(): void {
+    this.stopAllGateVoices();
+  }
+
+  scheduleStep(
+    step: TrackerStepItem,
+    time: number,
+    trackIndex = 0,
+    event?: BridgeStepEvent,
+  ): void {
+    this.triggerEvent(step, time, trackIndex, event);
   }
 }
 
