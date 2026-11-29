@@ -598,9 +598,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       : { ...syncedErase, targetPadId: padId };
     if (eraseCandidate.isEraseHeld) {
       projectController.setLiveErasePadHold(true, padId);
-      setLiveEraseState(projectController.getLiveEraseState());
-      if (!canLiveErasePad(eraseCandidate)) {
-        if (eraseCandidate.isRecording && eraseCandidate.activeBus === 'MST') {
+      const liveAfterHold = projectController.getLiveEraseState();
+      setLiveEraseState(liveAfterHold);
+      if (!canLiveErasePad(liveAfterHold)) {
+        if (liveAfterHold.isRecording && liveAfterHold.activeBus === 'MST') {
           setTransportMessage('Live erase blocked while recording on MST bus.');
         }
         return () => {

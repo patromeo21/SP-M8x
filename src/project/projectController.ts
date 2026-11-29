@@ -988,8 +988,6 @@ class ProjectController {
     ];
     const eraseState: LivePadEraseState = {
       ...this.liveEraseState,
-      isEraseHeld: true,
-      isPadHeld: true,
       targetPadId: padId,
       targetInstrumentId,
     };
