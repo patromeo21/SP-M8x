@@ -2,9 +2,16 @@ import { audioEngine } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
+import { projectController } from '../project/projectController';
 import type { TrackerStepItem } from '../project/projectController';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
+
+export interface RmxScope {
+  stepIndex: number;
+  firstTrack: number;
+  lastTrack: number;
+}
 
 export interface BridgeStepEvent {
   note?: string;
@@ -92,8 +99,10 @@ function resolveEventRange(
   if (sliceIndex !== undefined && Array.isArray(settings.sliceMarkers)) {
     return sliceRange(settings.sliceMarkers, sliceIndex, buffer.length);
   }
-  const startPct = typeof settings.startPct === 'number' && Number.isFinite(settings.startPct) ? settings.startPct : 0;
-  const endPct = typeof settings.endPct === 'number' && Number.isFinite(settings.endPct) ? settings.endPct : 100;
+  const startPct =
+    typeof settings.startPct === 'number' && Number.isFinite(settings.startPct) ? settings.startPct : 0;
+  const endPct =
+    typeof settings.endPct === 'number' && Number.isFinite(settings.endPct) ? settings.endPct : 100;
   return rangeFromPercent(startPct, endPct, buffer.length);
 }
 
@@ -233,50 +242,41 @@ export class TrackerBridge {
   }
 
   scheduleStep(
-    stepOrIndex: TrackerStepItem | number,
-    timeOrStep: number | TrackerStepItem,
-    trackIndexOrTime = 0,
-    eventOrTrackIndex?: BridgeStepEvent | number,
-    stepIndexOrEvent?: number | BridgeStepEvent,
-    subTickOrStepIndex?: number,
-    subTickOffset?: number,
+    stepIndex: number,
+    stepTime: number,
+    _duration: number,
+    rmxScope: RmxScope | undefined,
+    patternIndex: number,
+    _boundary: boolean,
+    allowedTracks: ReadonlySet<number>,
   ): void {
-    let step: TrackerStepItem;
-    let time: number;
-    let trackIndex: number;
-    let event: BridgeStepEvent | undefined;
-    let resolvedOffset: number | undefined = subTickOffset;
+    const state = projectController.getState();
+    const pattern =
+      state.tracker.patterns[patternIndex] ?? state.tracker.patterns[state.settings.activePatternIndex];
+    if (!pattern) return;
 
-    if (typeof stepOrIndex === 'number') {
-      // Overload when trackerEngine passes (stepIndex, step, time, trackIndex, subTick, subTickOffset, event?)
-      step = timeOrStep as TrackerStepItem;
-      time = typeof trackIndexOrTime === 'number' ? trackIndexOrTime : 0;
-      trackIndex = typeof eventOrTrackIndex === 'number' ? eventOrTrackIndex : 0;
-      if (typeof stepIndexOrEvent === 'object' && stepIndexOrEvent !== null) {
-        event = stepIndexOrEvent;
-      }
-      if (typeof subTickOrStepIndex === 'number' && resolvedOffset === undefined) {
-        resolvedOffset = subTickOrStepIndex;
-      }
-    } else {
-      step = stepOrIndex;
-      time = typeof timeOrStep === 'number' ? timeOrStep : 0;
-      trackIndex = typeof trackIndexOrTime === 'number' ? trackIndexOrTime : 0;
-      event = typeof eventOrTrackIndex === 'object' ? eventOrTrackIndex : undefined;
-      if (typeof stepIndexOrEvent === 'object' && stepIndexOrEvent !== null && !event) {
-        event = stepIndexOrEvent;
+    for (let trackIdx = 0; trackIdx < pattern.tracks.length; trackIdx++) {
+      const track = pattern.tracks[trackIdx];
+      if (!track || !allowedTracks.has(track.id)) continue;
+
+      const inRmxRange =
+        rmxScope !== undefined &&
+        track.id >= rmxScope.firstTrack &&
+        track.id <= rmxScope.lastTrack;
+      const effectiveStepIdx = inRmxRange ? rmxScope.stepIndex : stepIndex;
+      const steps = track.steps;
+      if (!steps || steps.length === 0) continue;
+      const step = steps[effectiveStepIdx % steps.length];
+      if (!step) continue;
+
+      if (Array.isArray(step.events) && step.events.length > 0) {
+        for (const ev of step.events) {
+          this.triggerEvent(step, stepTime, track.id, ev as BridgeStepEvent);
+        }
+      } else {
+        this.triggerEvent(step, stepTime, track.id);
       }
     }
-
-    const resolvedEvent: BridgeStepEvent | undefined =
-      event || resolvedOffset !== undefined
-        ? {
-            ...event,
-            subTickOffset: resolvedOffset ?? event?.subTickOffset,
-          }
-        : undefined;
-
-    this.triggerEvent(step, time, trackIndex, resolvedEvent);
   }
 }
 
