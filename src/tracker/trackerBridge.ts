@@ -233,23 +233,49 @@ export class TrackerBridge {
   }
 
   scheduleStep(
-    step: TrackerStepItem,
-    time: number,
-    trackIndex = 0,
-    event?: BridgeStepEvent,
-    stepIndex?: number,
-    subTick?: number,
+    stepOrIndex: TrackerStepItem | number,
+    timeOrStep: number | TrackerStepItem,
+    trackIndexOrTime = 0,
+    eventOrTrackIndex?: BridgeStepEvent | number,
+    stepIndexOrEvent?: number | BridgeStepEvent,
+    subTickOrStepIndex?: number,
     subTickOffset?: number,
   ): void {
+    let step: TrackerStepItem;
+    let time: number;
+    let trackIndex: number;
+    let event: BridgeStepEvent | undefined;
+    let resolvedOffset: number | undefined = subTickOffset;
+
+    if (typeof stepOrIndex === 'number') {
+      // Overload when trackerEngine passes (stepIndex, step, time, trackIndex, subTick, subTickOffset, event?)
+      step = timeOrStep as TrackerStepItem;
+      time = typeof trackIndexOrTime === 'number' ? trackIndexOrTime : 0;
+      trackIndex = typeof eventOrTrackIndex === 'number' ? eventOrTrackIndex : 0;
+      if (typeof stepIndexOrEvent === 'object' && stepIndexOrEvent !== null) {
+        event = stepIndexOrEvent;
+      }
+      if (typeof subTickOrStepIndex === 'number' && resolvedOffset === undefined) {
+        resolvedOffset = subTickOrStepIndex;
+      }
+    } else {
+      step = stepOrIndex;
+      time = typeof timeOrStep === 'number' ? timeOrStep : 0;
+      trackIndex = typeof trackIndexOrTime === 'number' ? trackIndexOrTime : 0;
+      event = typeof eventOrTrackIndex === 'object' ? eventOrTrackIndex : undefined;
+      if (typeof stepIndexOrEvent === 'object' && stepIndexOrEvent !== null && !event) {
+        event = stepIndexOrEvent;
+      }
+    }
+
     const resolvedEvent: BridgeStepEvent | undefined =
-      event || subTickOffset !== undefined
+      event || resolvedOffset !== undefined
         ? {
             ...event,
-            subTickOffset: subTickOffset ?? event?.subTickOffset,
+            subTickOffset: resolvedOffset ?? event?.subTickOffset,
           }
         : undefined;
-    void stepIndex;
-    void subTick;
+
     this.triggerEvent(step, time, trackIndex, resolvedEvent);
   }
 }
