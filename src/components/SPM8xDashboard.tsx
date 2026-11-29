@@ -648,17 +648,28 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         setTransportMessage(`Pad ${padId} has no valid slice — hit not recorded.`);
         return;
       }
-      const recordedEvent = createRecordedStepEvent({
-        note: chromaticNote(semitoneOffset),
-        instrumentId,
-        padId: instrumentId,
-        velocity: 127,
-        subTickOffset: position.subTickOffset,
-        playMode: padSettings.playbackMode,
-        sliceStartFrame: range.start,
-        sliceEndFrame: playThrough && resolvedSlice !== undefined ? buffer.length : range.end,
-        isReversed: false,
-      });
+      const recordedEvent = {
+        ...createRecordedStepEvent({
+          note: chromaticNote(semitoneOffset),
+          instrumentId,
+          padId: instrumentId,
+          velocity: 127,
+          subTickOffset: position.subTickOffset,
+          playMode: padSettings.playbackMode,
+          sliceStartFrame: range.start,
+          sliceEndFrame: playThrough && resolvedSlice !== undefined ? buffer.length : range.end,
+          isReversed: false,
+        }),
+        ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
+      };
+      if (resolvedSlice !== undefined) {
+        projectController.updateStep(
+          position.patternIndex,
+          position.step,
+          { sliceIndex: resolvedSlice },
+          projectController.getSelectedTrackIndex(),
+        );
+      }
       const isPolyphonicPad = projectController.isPadPolyphonic(padId);
       const track = isPolyphonicPad
         ? (projectController.recordPadHit(position.patternIndex, position.step, projectController.getSelectedTrackIndex(), recordedEvent) ??
@@ -668,7 +679,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             instrumentId,
             subTickOffset: position.subTickOffset,
             velocity: recordedEvent.velocity,
-            ...(sliceIndex === undefined ? {} : { sliceIndex }),
+            ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
           }, recordedEvent);
       setTransportMessage('');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };

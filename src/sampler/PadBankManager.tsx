@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BANKS, type PadBankApi, type PadSlot } from './usePadBank';
 import type { BankId } from '../project/projectController';
 import type { PadPlayMode } from './chromatic';
@@ -86,6 +86,16 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   const [copyTargetPadIds, setCopyTargetPadIds] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('');
   const [localEraseHeld, setLocalEraseHeld] = useState(false);
+  const pointerTriggeredPadRef = useRef<string | null>(null);
+  const pointerClearTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pointerClearTimerRef.current !== null) {
+        window.clearTimeout(pointerClearTimerRef.current);
+      }
+    };
+  }, []);
 
   const effectiveEraseHeld = onToggleEraseHold ? isEraseHeld : localEraseHeld;
   const effectivePlayMode: PadPlayMode =
@@ -516,6 +526,19 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 if (effectiveEraseHeld) {
                   projectController.setLiveErasePadHold(true, padId);
                 }
+                if (!deleteMode && !copySourcePadId && !effectiveEraseHeld) {
+                  pointerTriggeredPadRef.current = padId;
+                  if (pointerClearTimerRef.current !== null) {
+                    window.clearTimeout(pointerClearTimerRef.current);
+                  }
+                  pointerClearTimerRef.current = window.setTimeout(() => {
+                    if (pointerTriggeredPadRef.current === padId) {
+                      pointerTriggeredPadRef.current = null;
+                    }
+                    pointerClearTimerRef.current = null;
+                  }, 300);
+                  handlePadPress(padId, padIndex);
+                }
               }}
               onPointerUp={() => {
                 if (projectController.getLiveEraseState().isPadHeld) {
@@ -532,7 +555,17 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                   projectController.setLiveErasePadHold(false);
                 }
               }}
-              onClick={() => handlePadPress(padId, padIndex)}
+              onClick={() => {
+                if (pointerTriggeredPadRef.current === padId) {
+                  pointerTriggeredPadRef.current = null;
+                  if (pointerClearTimerRef.current !== null) {
+                    window.clearTimeout(pointerClearTimerRef.current);
+                    pointerClearTimerRef.current = null;
+                  }
+                  return;
+                }
+                handlePadPress(padId, padIndex);
+              }}
               aria-label={`Pad ${padId}`}
               className={`pad-tile rounded border p-2 text-left font-mono transition ${
                 isMarkedForDelete
