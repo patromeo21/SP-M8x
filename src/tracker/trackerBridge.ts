@@ -61,8 +61,23 @@ const VOICE_CODES = new Set<string>(['FL', 'DL', 'PS', 'OFF']);
 const PUNCH_IN_CODES = new Set<string>(['PM', 'LF', 'BC', 'OFF']);
 
 const NOTE_SEMITONES: Record<string, number> = {
-  C: 0, 'C#': 1, DB: 1, D: 2, 'D#': 3, EB: 3, E: 4, F: 5,
-  'F#': 6, GB: 6, G: 7, 'G#': 8, AB: 8, A: 9, 'A#': 10, BB: 10, B: 11,
+  C: 0,
+  'C#': 1,
+  DB: 1,
+  D: 2,
+  'D#': 3,
+  EB: 3,
+  E: 4,
+  F: 5,
+  'F#': 6,
+  GB: 6,
+  G: 7,
+  'G#': 8,
+  AB: 8,
+  A: 9,
+  'A#': 10,
+  BB: 10,
+  B: 11,
 };
 
 const toInstrumentNumberOrNull = (raw: number | string | null | undefined): number | null => {
@@ -110,20 +125,36 @@ export function getNormalizedTableStepIndex(currentStep: number): number {
   return Math.max(0, Math.floor(currentStep)) * SUBTICKS_PER_STEP;
 }
 
-function noteToSemitoneOffset(note: string): number {
+export function noteToSemitoneOffset(note: string): number {
+  if (typeof note !== 'string') return 0;
   const trimmed = note.trim().toUpperCase();
   if (!trimmed || trimmed === '---' || trimmed === 'OFF') return 0;
+
   const numeric = Number(trimmed);
   if (Number.isFinite(numeric)) {
     const rounded = Math.round(numeric);
-    // Treat 49..127 as MIDI note numbers relative to C4 (60); keep -48..48 as semitone offsets.
+    // Preserve existing numeric behavior: treat 49..127 as MIDI relative to C4 (60), otherwise keep as offset.
     return rounded > 48 && rounded <= 127 ? rounded - 60 : rounded;
   }
-  const match = /^([A-G][#B]?)(-?\d+)$/.exec(trimmed);
+
+  // Natural-note hyphen '-' is an accidental placeholder; octave digits are non-negative.
+  const match = /^([A-G])([#B-]?)(-?\d+)$/.exec(trimmed);
   if (!match) return 0;
-  const pitchClass = NOTE_SEMITONES[match[1]];
-  const octave = Number(match[2]);
-  if (pitchClass === undefined || !Number.isFinite(octave)) return 0;
+
+  const [, letter, accidental, octaveStr] = match;
+  const octave = Number(octaveStr);
+  if (!Number.isFinite(octave) || octave < 0) return 0;
+
+  let noteKey = letter;
+  if (accidental === '#') {
+    noteKey = `${letter}#`;
+  } else if (accidental === 'B') {
+    noteKey = `${letter}B`;
+  }
+
+  const pitchClass = NOTE_SEMITONES[noteKey];
+  if (pitchClass === undefined) return 0;
+
   return (octave - 4) * 12 + pitchClass;
 }
 
