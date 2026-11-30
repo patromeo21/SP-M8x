@@ -6,7 +6,7 @@ import { audioEngine } from '../audio/audioEngine';
 import { MasterOutput } from '../audio/MasterOutput';
 import { GROOVE_PRESETS, trackerEngine } from '../tracker/trackerEngine';
 import { trackerBridge } from '../tracker/trackerBridge';
-import { projectController, type Pattern, type TrackerStepItem } from '../project/projectController';
+import { projectController, type Pattern } from '../project/projectController';
 import { PhraseTableEditor, type EditorProps } from '../tracker/PhraseTableEditor';
 import { SongArrangementView } from '../tracker/SongArrangementView';
 import { chromaticNote } from '../sampler/chromatic';
@@ -25,12 +25,10 @@ import {
 } from '../tracker/pausedPadTargetSnap';
 import {
   canLiveErasePad,
-  clearPadScope,
   createInitialLivePadEraseState,
   resolveAdsrOnPadEvent,
   setPadHold,
   type LivePadEraseState,
-  type SequencerStepRecord,
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
 
@@ -43,10 +41,7 @@ export interface SPM8xDashboardProps {
 
 const MIN_BPM = 40;
 const MAX_BPM = 300;
-
-function clampBpm(value: number): number {
-  return Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(value * 10) / 10));
-}
+const clampBpm = (value: number): number => Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(value * 10) / 10));
 
 function collectPatternPadIds(pattern: Pattern): string[] {
   const padIds = new Set<string>();
@@ -63,77 +58,6 @@ function collectPatternPadIds(pattern: Pattern): string[] {
     }
   }
   return [...padIds];
-}
-
-function toSequencerStepRecords(pattern: Pattern, trackIndex: number): SequencerStepRecord[] {
-  const trackSteps = pattern.tracks[trackIndex]?.steps ?? [];
-  return Array.from({ length: pattern.length }, (_, stepIndex) => {
-    const step = trackSteps[stepIndex];
-    const events = step?.events ?? [];
-    const subticks = events
-      .map((ev, idx) => ({
-        subtickIndex: typeof ev.subTickOffset === 'number' ? ev.subTickOffset : idx,
-        padId: instrumentIdToPadId(ev.instrumentId ?? ev.padId),
-        instrumentId: ev.instrumentId !== undefined ? String(ev.instrumentId) : null,
-        value: ev.velocity,
-      }))
-      .filter((entry) => entry.padId !== null || entry.instrumentId !== null);
-
-    return {
-      stepIndex,
-      trackIndex,
-      padId: instrumentIdToPadId(step?.instrumentId),
-      instrumentId:
-        step?.instrumentId !== null && step?.instrumentId !== undefined
-          ? String(step.instrumentId)
-          : null,
-      note: step?.note ?? '---',
-      fx1: step?.fx ?? null,
-      fx2: step?.fx2 ?? null,
-      fx3: step?.fx3 ?? null,
-      subticks,
-    };
-  });
-}
-
-function applyClearedStepRecords(
-  patternIndex: number,
-  trackIndex: number,
-  prevSteps: readonly TrackerStepItem[],
-  nextRecords: readonly SequencerStepRecord[],
-): void {
-  const count = Math.min(prevSteps.length, nextRecords.length);
-  for (let stepIndex = 0; stepIndex < count; stepIndex++) {
-    const prevStep = prevSteps[stepIndex];
-    const nextRec = nextRecords[stepIndex];
-    if (!prevStep || !nextRec) continue;
-
-    const prevPadId = instrumentIdToPadId(prevStep.instrumentId);
-    const nextPadId = nextRec.padId;
-    if (prevPadId === nextPadId && (prevStep.note ?? '---') === (nextRec.note ?? prevStep.note ?? '---')) {
-      continue;
-    }
-
-    const parsedInstrumentId =
-      nextRec.instrumentId !== null && nextRec.instrumentId !== undefined
-        ? Number(nextRec.instrumentId)
-        : null;
-    const nextInstrumentId =
-      parsedInstrumentId !== null && Number.isFinite(parsedInstrumentId)
-        ? parsedInstrumentId
-        : typeof nextRec.padId === 'string'
-          ? padIdToInstrumentId(nextRec.padId)
-          : null;
-
-    const nextPatch: Partial<TrackerStepItem> = {
-      instrumentId: nextInstrumentId,
-      note: nextPadId === null ? '---' : (nextRec.note ?? prevStep.note ?? '---'),
-    };
-    if (nextPadId === null) {
-      nextPatch.events = [];
-    }
-    projectController.updateStep(patternIndex, stepIndex, nextPatch, trackIndex);
-  }
 }
 
 export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'phrase', activeStep = -1 }) => {
@@ -178,12 +102,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [subtick, setSubtick] = useState(0);
   const [fillActive, setFillActive] = useState(false);
   const [playhead, setPlayhead] = useState(-1);
-  const [pausedPadTarget, setPausedPadTarget] = useState<PausedPadTargetState>(() =>
-    createInitialPausedPadTargetState(),
-  );
-  const [liveEraseState, setLiveEraseState] = useState<LivePadEraseState>(() =>
-    createInitialLivePadEraseState('A'),
-  );
+  const [pausedPadTarget, setPausedPadTarget] = useState<PausedPadTargetState>(() => createInitialPausedPadTargetState());
+  const [liveEraseState, setLiveEraseState] = useState<LivePadEraseState>(() => createInitialLivePadEraseState('A'));
   const [transportMessage, setTransportMessage] = useState('');
   const [queuedPatternIndex, setQueuedPatternIndex] = useState<number | null>(null);
   const [projectRevision, refreshProject] = useState(0);
@@ -195,6 +115,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const startGeneration = useRef(0);
   const queueGeneration = useRef(0);
+  const lastSweepKeyRef = useRef<string | null>(null);
   const tapTempoRef = useRef<{ times: Float64Array; count: number; next: number } | null>(null);
   if (tapTempoRef.current === null) tapTempoRef.current = { times: new Float64Array(8), count: 0, next: 0 };
   const recordingRef = useRef(false);
@@ -208,10 +129,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   }, [padBank.selectedPadId]);
 
   useEffect(() => {
-    projectController.syncLiveEraseTransport({
-      isRecording: recordingRef.current,
-      activeBus: resolveActiveBus(),
-    });
+    projectController.syncLiveEraseTransport({ isRecording: recordingRef.current, activeBus: resolveActiveBus() });
     setLiveEraseState(projectController.getLiveEraseState());
   }, [armed, playing, resolveActiveBus]);
 
@@ -220,42 +138,43 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     setLiveEraseState(projectController.getLiveEraseState());
   }, [padBank.selectedPadId]);
 
-  const resetPadAdsrToDefault = useCallback(
-    (padId: string, eventType: 'pad-cleared' | 'sample-loaded' | 'manual-reset') => {
-      const resolution = resolveAdsrOnPadEvent(eventType);
-      if (resolution.shouldReset) {
-        audioEngine.setPadAdsr(padId, null);
-      }
-    },
-    [],
-  );
+  // Continuous playhead + subtick sweep while ERASE + Pad are both held during playback
+  useEffect(() => {
+    if (!playing || playhead < 0 || !canLiveErasePad(liveEraseState) || !liveEraseState.targetPadId) {
+      lastSweepKeyRef.current = null;
+      return;
+    }
+    const patternIndex = projectController.getState().settings.activePatternIndex;
+    const trackIndex = projectController.getSelectedTrackIndex();
+    const padId = liveEraseState.targetPadId;
+    const sweepKey = `${patternIndex}:${trackIndex}:${playhead}:${subtick}:${padId}`;
+    if (lastSweepKeyRef.current === sweepKey) return;
+    lastSweepKeyRef.current = sweepKey;
 
-  const handleClearSelectedPad = useCallback(
-    (padId: string) => {
-      const state = projectController.getState();
-      const patternIndex = state.settings.activePatternIndex;
-      const pattern = state.tracker.patterns[patternIndex];
-      const trackIndex = projectController.getSelectedTrackIndex();
-      if (pattern) {
-        const records = toSequencerStepRecords(pattern, trackIndex);
-        const result = clearPadScope(records, padId);
-        if (result.clearedCount > 0) {
-          applyClearedStepRecords(patternIndex, trackIndex, pattern.tracks[trackIndex]?.steps ?? [], result.items);
-        }
-        if (result.adsrResetRequired) {
-          resetPadAdsrToDefault(padId, 'pad-cleared');
-        }
-      } else {
-        resetPadAdsrToDefault(padId, 'pad-cleared');
-      }
-    },
-    [resetPadAdsrToDefault],
-  );
+    const didErase = projectController.erasePadAtStep(patternIndex, playhead, padId, subtick, trackIndex);
+    if (!didErase) {
+      projectController.erasePadAtStep(patternIndex, playhead, padId, undefined, trackIndex);
+    }
+    setLiveEraseState(projectController.getLiveEraseState());
+  }, [liveEraseState, playhead, playing, subtick]);
+
+  const resetPadAdsrToDefault = useCallback((padId: string, eventType: 'pad-cleared' | 'sample-loaded' | 'manual-reset') => {
+    const resolution = resolveAdsrOnPadEvent(eventType);
+    if (resolution.shouldReset) audioEngine.setPadAdsr(padId, null);
+  }, []);
+
+  const handleClearSelectedPad = useCallback((padId: string) => {
+    const patternIndex = projectController.getState().settings.activePatternIndex;
+    const cleared = projectController.clearPadSteps(patternIndex, padId);
+    if (cleared > 0) resetPadAdsrToDefault(padId, 'pad-cleared');
+    else {
+      projectController.resetPadAdsr(padId, 'pad-cleared');
+      resetPadAdsrToDefault(padId, 'pad-cleared');
+    }
+  }, [resetPadAdsrToDefault]);
 
   useEffect(() => {
-    if (document.activeElement !== bpmInputRef.current) {
-      setBpmDraft(String(currentBpm));
-    }
+    if (document.activeElement !== bpmInputRef.current) setBpmDraft(String(currentBpm));
   }, [currentBpm]);
 
   const buildTriggeredInstSteps = useCallback((maxStep: number): TriggeredInstStep[] => {
@@ -270,19 +189,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const padId = step ? instrumentIdToPadId(step.instrumentId) : null;
       const hasInstrument = step?.instrumentId !== null && step?.instrumentId !== undefined;
       const activeNote = step?.note !== undefined && step?.note !== '---' && step?.note !== 'OFF';
-      items.push({
-        stepIndex: i,
-        padId,
-        instrumentId: hasInstrument ? String(step.instrumentId) : null,
-        triggered: Boolean(activeNote && (padId !== null || hasInstrument)),
-      });
+      items.push({ stepIndex: i, padId, instrumentId: hasInstrument ? String(step.instrumentId) : null, triggered: Boolean(activeNote && (padId !== null || hasInstrument)) });
     }
     return items;
   }, []);
 
-  const clearPausedPadTarget = useCallback(() => {
-    setPausedPadTarget(createInitialPausedPadTargetState());
-  }, []);
+  const clearPausedPadTarget = useCallback(() => setPausedPadTarget(createInitialPausedPadTargetState()), []);
 
   const stopTransport = useCallback(() => {
     startGeneration.current++;
@@ -312,37 +224,25 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       maxStepIndex: snapStep,
     });
     setPausedPadTarget(resolved);
-    if (resolved.lockedPadId && padBank.slots[resolved.lockedPadId]?.sampleKey) {
-      padBank.selectPad(resolved.lockedPadId);
-    }
+    if (resolved.lockedPadId && padBank.slots[resolved.lockedPadId]?.sampleKey) padBank.selectPad(resolved.lockedPadId);
     setPlaying(false);
     setPaused(true);
     padBank.stopGatedVoices();
   }, [buildTriggeredInstSteps, padBank, pausedPadTarget, playhead, playing]);
 
-  const handleUndo = useCallback(() => {
-    projectController.undo();
-  }, []);
-
-  const handleRedo = useCallback(() => {
-    projectController.redo();
-  }, []);
+  const handleUndo = useCallback(() => { projectController.undo(); }, []);
+  const handleRedo = useCallback(() => { projectController.redo(); }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
-      const isEditable =
-        target instanceof HTMLElement &&
-        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-
+      const isEditable = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
       if (!isEditable && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === 'Backspace') {
         event.preventDefault();
         setLiveEraseState(projectController.setLiveEraseHold(true, padBank.selectedPadId));
         return;
       }
-
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (isEditable) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || isEditable) return;
       const key = event.key.toLowerCase();
       if (key === 'z') {
         event.preventDefault();
@@ -353,13 +253,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         handleRedo();
       }
     };
-
     const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Backspace') {
-        setLiveEraseState(projectController.setLiveEraseHold(false));
-      }
+      if (event.key === 'Backspace') setLiveEraseState(projectController.setLiveEraseHold(false));
     };
-
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     return () => {
@@ -379,15 +275,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         const audio = await readStoredAudio(slot.id, slot.sampleKey);
         pads.push({
           pad: {
-            id: slot.id,
-            sampleKey: slot.sampleKey,
-            name: slot.name,
-            startPct: slot.startPct,
-            endPct: slot.endPct,
-            pitch: slot.pitch,
-            loop: slot.playbackMode === 'loop',
-            playbackMode: slot.playbackMode,
-            sliceMarkers: slot.sliceMarkers,
+            id: slot.id, sampleKey: slot.sampleKey, name: slot.name,
+            startPct: slot.startPct, endPct: slot.endPct, pitch: slot.pitch,
+            loop: slot.playbackMode === 'loop', playbackMode: slot.playbackMode, sliceMarkers: slot.sliceMarkers,
           },
           audio,
         });
@@ -401,7 +291,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
       setBundleStatus('PROJECT EXPORTED');
     } catch (error) {
-      console.error('[SP-M8x] Could not export project bundle:', error);
       setBundleStatus(error instanceof Error ? error.message : 'BUNDLE EXPORT FAILED');
     } finally {
       setBundleBusy(false);
@@ -417,7 +306,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       await padBank.refreshFromStorage();
       setBundleStatus(`IMPORTED ${imported.projectId}`);
     } catch (error) {
-      console.error('[SP-M8x] Could not import project bundle:', error);
       setBundleStatus(error instanceof Error ? error.message : 'BUNDLE IMPORT FAILED');
     } finally {
       setBundleBusy(false);
@@ -441,9 +329,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       if (reason) setTransportMessage(reason);
     }, (index) => {
       projectController.setActivePattern(index);
-      setQueuedPatternIndex((queued) => queued === index ? null : queued);
+      setQueuedPatternIndex((queued) => (queued === index ? null : queued));
     }, (_step, nextSubtick) => setSubtick(nextSubtick));
-    const unsubscribe = projectController.subscribe(() => refreshProject((value) => value + 1));
+    const unsubscribe = projectController.subscribe(() => {
+      setLiveEraseState(projectController.getLiveEraseState());
+      refreshProject((value) => value + 1);
+    });
     const unsubscribeOverload = audioEngine.subscribeOverload(setTransportMessage);
     return () => {
       startGeneration.current++;
@@ -492,7 +383,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         setPaused(false);
       } catch (error) {
         if (generation !== startGeneration.current) return;
-        console.error('[SP-M8x] Could not start transport:', error);
         setTransportMessage(error instanceof Error ? error.message : 'Could not start transport.');
       } finally {
         if (generation === startGeneration.current) setStarting(false);
@@ -511,17 +401,11 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const commitBpmDraft = useCallback(() => {
     const trimmed = bpmDraft.trim();
     const parsed = Number(trimmed);
-    if (!trimmed || !Number.isFinite(parsed)) {
-      setBpmDraft(String(projectController.getState().settings.bpm));
-      return;
-    }
+    if (!trimmed || !Number.isFinite(parsed)) { setBpmDraft(String(projectController.getState().settings.bpm)); return; }
     handleBpmChange(parsed);
   }, [bpmDraft, handleBpmChange]);
 
-  const stepBpm = useCallback((delta: number) => {
-    const base = projectController.getState().settings.bpm;
-    handleBpmChange(base + delta);
-  }, [handleBpmChange]);
+  const stepBpm = useCallback((delta: number) => handleBpmChange(projectController.getState().settings.bpm + delta), [handleBpmChange]);
 
   const handleTapTempo = useCallback(() => {
     const ring = tapTempoRef.current;
@@ -541,7 +425,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     }
     const averageInterval = intervalTotal / intervalCount;
     if (averageInterval < 200 || averageInterval > 1500) return;
-    handleBpmChange(Math.round(60000 / averageInterval * 10) / 10);
+    handleBpmChange(Math.round((60000 / averageInterval) * 10) / 10);
   }, [handleBpmChange]);
 
   const handleMetronomeChange = useCallback((enabled: boolean, volume = metronomeVolume) => {
@@ -552,29 +436,20 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
 
   const selectPattern = useCallback((index: number) => {
     const request = ++queueGeneration.current;
-    if (starting) {
-      setTransportMessage('Wait for playback to start before cueing a phrase.');
-      return;
-    }
-    if (!playing) {
-      projectController.setActivePattern(index);
-      setQueuedPatternIndex(null);
-      return;
-    }
+    if (starting) { setTransportMessage('Wait for playback to start before cueing a phrase.'); return; }
+    if (!playing) { projectController.setActivePattern(index); setQueuedPatternIndex(null); return; }
     const pattern = projectController.getState().tracker.patterns[index];
     if (!pattern) { setTransportMessage('Phrase is unavailable.'); return; }
     trackerEngine.queuePattern(null);
     setQueuedPatternIndex(index);
     setTransportMessage('PREPARING QUEUED PHRASE');
-    const ids = collectPatternPadIds(pattern);
-    void padBank.preparePads(ids).then(() => {
+    void padBank.preparePads(collectPatternPadIds(pattern)).then(() => {
       if (request !== queueGeneration.current) return;
       const queued = trackerEngine.queuePattern(index);
       setTransportMessage('');
       if (!queued) setQueuedPatternIndex(null);
     }).catch((error: unknown) => {
       if (request !== queueGeneration.current) return;
-      console.error('[SP-M8x] Could not cue phrase:', error);
       setQueuedPatternIndex(null);
       setTransportMessage(error instanceof Error ? error.message : 'Could not cue phrase.');
     });
@@ -585,10 +460,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     const captureTime = context && pointerTime !== undefined && Number.isFinite(pointerTime)
       ? context.currentTime + (pointerTime - performance.now()) / 1000 : undefined;
 
-    const syncedErase = projectController.syncLiveEraseTransport({
-      isRecording: recordingRef.current,
-      activeBus: resolveActiveBus(),
-    });
+    const syncedErase = projectController.syncLiveEraseTransport({ isRecording: recordingRef.current, activeBus: resolveActiveBus() });
     const eraseCandidate: LivePadEraseState = syncedErase.isEraseHeld
       ? setPadHold({ ...syncedErase, targetPadId: padId }, true, padId)
       : { ...syncedErase, targetPadId: padId };
@@ -600,26 +472,19 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         if (liveAfterHold.isRecording && liveAfterHold.activeBus === 'MST') {
           setTransportMessage('Live erase blocked while recording on MST bus.');
         }
-        return () => {
-          setLiveEraseState(projectController.setLiveErasePadHold(false));
-        };
+        return () => { setLiveEraseState(projectController.setLiveErasePadHold(false)); };
       }
       const state = projectController.getState();
       const patternIndex = state.settings.activePatternIndex;
-      const pattern = state.tracker.patterns[patternIndex];
-      if (pattern) {
+      if (state.tracker.patterns[patternIndex]) {
         const trackIndex = projectController.getSelectedTrackIndex();
         const pos = trackerEngine.recordPosition(captureTime ?? context?.currentTime ?? 0);
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
         const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
         setLiveEraseState(projectController.getLiveEraseState());
-        if (didErase) {
-          setTransportMessage(`ERASED ${padId} AT STEP ${stepIdx}`);
-        }
+        if (didErase) setTransportMessage(`ERASED ${padId} AT STEP ${stepIdx + 1}`);
       }
-      return () => {
-        setLiveEraseState(projectController.setLiveErasePadHold(false));
-      };
+      return () => { setLiveEraseState(projectController.setLiveErasePadHold(false)); };
     }
 
     let captured: { patternIndex: number; track: number; instrumentId: number; generation: number } | null = null;
@@ -632,18 +497,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       if (instrumentId === null) return;
       const padSettings = padBank.getPadSettings(padId);
       const buffer = padSettings?.buffer;
-      if (!padSettings || !buffer) {
-        setTransportMessage(`Pad ${padId} is unavailable — hit not recorded.`);
-        return;
-      }
+      if (!padSettings || !buffer) { setTransportMessage(`Pad ${padId} is unavailable — hit not recorded.`); return; }
       const resolvedSlice = sliceIndex === undefined ? undefined : Math.min(sliceIndex, padSettings.sliceMarkers.length - 1);
       const range = resolvedSlice === undefined
         ? rangeFromPercent(padSettings.startPct, padSettings.endPct, buffer.length)
         : sliceRange(padSettings.sliceMarkers, resolvedSlice, buffer.length);
-      if (!range) {
-        setTransportMessage(`Pad ${padId} has no valid slice — hit not recorded.`);
-        return;
-      }
+      if (!range) { setTransportMessage(`Pad ${padId} has no valid slice — hit not recorded.`); return; }
       const recordedEvent = {
         ...createRecordedStepEvent({
           note: chromaticNote(semitoneOffset),
@@ -659,22 +518,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
       };
       if (resolvedSlice !== undefined) {
-        projectController.updateStep(
-          position.patternIndex,
-          position.step,
-          { sliceIndex: resolvedSlice },
-          projectController.getSelectedTrackIndex(),
-        );
+        projectController.updateStep(position.patternIndex, position.step, { sliceIndex: resolvedSlice }, projectController.getSelectedTrackIndex());
       }
-      const isPolyphonicPad = projectController.isPadPolyphonic(padId);
-      const track = isPolyphonicPad
-        ? (projectController.recordPadHit(position.patternIndex, position.step, projectController.getSelectedTrackIndex(), recordedEvent) ??
-            projectController.getSelectedTrackIndex())
+      const track = projectController.isPadPolyphonic(padId)
+        ? (projectController.recordPadHit(position.patternIndex, position.step, projectController.getSelectedTrackIndex(), recordedEvent) ?? projectController.getSelectedTrackIndex())
         : projectController.recordLiveHit(position.patternIndex, position.step, {
-            note: recordedEvent.note,
-            instrumentId,
-            subTickOffset: position.subTickOffset,
-            velocity: recordedEvent.velocity,
+            note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
           }, recordedEvent);
       setTransportMessage('');
@@ -689,8 +538,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         ? currentContext.currentTime + (releasePointerTime - performance.now()) / 1000 : currentContext?.currentTime;
       if (time === undefined) return;
       const position = trackerEngine.recordPosition(time);
-      if (!position) return;
-      if (position.patternIndex !== captured.patternIndex) return;
+      if (!position || position.patternIndex !== captured.patternIndex) return;
       projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
     };
   }, [padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
@@ -714,16 +562,11 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   }, [stagedCtrl, tubeWarmthStaged]);
 
   if (projectController.isReadOnly()) {
-    return <main className="app-shell bg-black text-rose-300 p-6 font-mono" role="alert">
-      PROJECT COULD NOT BE LOADED — EDITING DISABLED. EXISTING DATA WAS NOT OVERWRITTEN.
-      CHECK BROWSER STORAGE AND RELOAD.
-    </main>;
+    return <main className="app-shell bg-black text-rose-300 p-6 font-mono" role="alert">PROJECT COULD NOT BE LOADED — EDITING DISABLED. EXISTING DATA WAS NOT OVERWRITTEN. CHECK BROWSER STORAGE AND RELOAD.</main>;
   }
 
   const baseStep = playing || paused || transportCursorVisible ? playhead : activeStep;
-  const visibleStep = paused && pausedPadTarget.snappedPhraseStep !== null
-    ? pausedPadTarget.snappedPhraseStep
-    : baseStep;
+  const visibleStep = paused && pausedPadTarget.snappedPhraseStep !== null ? pausedPadTarget.snappedPhraseStep : baseStep;
   const displayStepNumber = Math.max(0, visibleStep % 16).toString(16).toUpperCase().padStart(2, '0');
 
   return (
@@ -731,101 +574,71 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[var(--bg-canvas)] border-b border-[var(--border-grid)] shrink-0">
         <h1 className="text-xs font-black tracking-widest text-[var(--accent-phrase)]">SP-M8x <span className="text-zinc-500 font-normal">v0.9.2</span></h1>
         <nav className="workspace-nav flex items-center space-x-1 bg-zinc-950 p-1 rounded-lg border border-[var(--border-grid)]">
-          {(['phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => <button key={tab} type="button" aria-current={currentTab === tab ? 'page' : undefined} onClick={() => setCurrentTab(tab)}
-            className={`px-3 py-1 text-[10px] font-bold tracking-wider rounded uppercase border ${currentTab === tab ? 'text-[var(--accent-phrase)] border-[var(--accent-phrase)] bg-cyan-950/40' : 'text-zinc-500 border-transparent'}`}>[ {tab} ]</button>)}
+          {(['phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => (
+            <button key={tab} type="button" aria-current={currentTab === tab ? 'page' : undefined} onClick={() => setCurrentTab(tab)}
+              className={`px-3 py-1 text-[10px] font-bold tracking-wider rounded uppercase border ${currentTab === tab ? 'text-[var(--accent-phrase)] border-[var(--accent-phrase)] bg-cyan-950/40' : 'text-zinc-500 border-transparent'}`}>[ {tab} ]</button>
+          ))}
         </nav>
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" className="transport-control" aria-expanded={drawerOpen} aria-label="Toggle FX and menu drawer"
-            onClick={() => setDrawerOpen((open) => !open)}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
-          <button type="button" className="transport-control" onClick={handleUndo}
-            disabled={!projectController.canUndo()} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">UNDO</button>
-          <button type="button" className="transport-control" onClick={handleRedo}
-            disabled={!projectController.canRedo()} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">REDO</button>
-          <button type="button" className="transport-control" onClick={() => handleClearSelectedPad(padBank.selectedPadId)}
-            aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD</button>
-          <button type="button" className="transport-control" onClick={() => void exportBundle()}
-            disabled={bundleBusy || !padBank.storageReady}>EXPORT .SP8</button>
-          <button type="button" className="transport-control" onClick={() => bundleInputRef.current?.click()}
-            disabled={bundleBusy || !padBank.storageReady}>IMPORT .SP8</button>
-          <input ref={bundleInputRef} className="hidden" type="file" accept=".sp8,application/json"
-            aria-label="Import SP8 project bundle"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importBundle(file);
-            }} />
+          <button type="button" className="transport-control" aria-expanded={drawerOpen} aria-label="Toggle FX and menu drawer" onClick={() => setDrawerOpen((o) => !o)}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
+          <button type="button" className="transport-control" onClick={handleUndo} disabled={!projectController.canUndo()} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">UNDO</button>
+          <button type="button" className="transport-control" onClick={handleRedo} disabled={!projectController.canRedo()} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">REDO</button>
+          <button type="button" className="transport-control" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD</button>
+          <button type="button" className="transport-control" onClick={() => void exportBundle()} disabled={bundleBusy || !padBank.storageReady}>EXPORT .SP8</button>
+          <button type="button" className="transport-control" onClick={() => bundleInputRef.current?.click()} disabled={bundleBusy || !padBank.storageReady}>IMPORT .SP8</button>
+          <input ref={bundleInputRef} className="hidden" type="file" accept=".sp8,application/json" aria-label="Import SP8 project bundle"
+            onChange={(event) => { const file = event.target.files?.[0]; if (file) void importBundle(file); }} />
           {bundleStatus && <span role={bundleStatus.includes('FAILED') ? 'alert' : 'status'} className="text-[9px] text-cyan-300">{bundleStatus}</span>}
         </div>
       </header>
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
-        {currentTab === 'phrase'
-          ? <div className="phrase-workspace">
-              <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep}
-                activeSubtick={subtick} groovePreset={groovePreset} transportPlaying={playing} transportPaused={paused}
-                transportBusy={playing || starting} mode="phrase" queuedPatternIndex={queuedPatternIndex}
-                onSelectPattern={selectPattern} linkedPad={linkedPad} contextLock={contextLock} onToggleContextLock={toggleContextLock} />
-              <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
-            </div>
-          : currentTab === 'table'
-            ? <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep}
-                activeSubtick={subtick} groovePreset={groovePreset} transportPlaying={playing} transportPaused={paused}
-                transportBusy={playing || starting} mode="table" queuedPatternIndex={queuedPatternIndex}
-                onSelectPattern={selectPattern} linkedPad={linkedPad} contextLock={contextLock} onToggleContextLock={toggleContextLock} />
-          : currentTab === 'sampler'
-            ? <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />
-            : <section className="workspace-secondary flex-1 p-4 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl">
-                <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
-                {currentTab === 'song' ? <SongArrangementView isPlaying={playing} currentStep={visibleStep} /> :
-                  <div className="mixer-tracks flex gap-4 mt-4">
-                    {(projectController.getState().settings.trackVolumes ?? Array.from({ length: 8 }, () => 1)).map((volume, index) =>
-                      <label key={index} className="flex flex-col gap-2 text-xs">TRACK {index + 1}
-                        <input aria-label={`Track ${index + 1} volume`} type="range" min="0" max="1" step="0.01" value={volume}
-                          onChange={(event) => {
-                            const value = Number(event.target.value);
-                            projectController.setTrackVolume(index, value);
-                            audioEngine.setTrackVolume(index, value);
-                          }} />
-                        <span>{Math.round(volume * 100)}%</span>
-                      </label>)}
-                  </div>}
-              </section>}
+        {currentTab === 'phrase' ? (
+          <div className="phrase-workspace">
+            <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} activeSubtick={subtick} groovePreset={groovePreset}
+              transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
+              queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+              contextLock={contextLock} onToggleContextLock={toggleContextLock} />
+            <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
+          </div>
+        ) : currentTab === 'table' ? (
+          <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} activeSubtick={subtick} groovePreset={groovePreset}
+            transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
+            queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+            contextLock={contextLock} onToggleContextLock={toggleContextLock} />
+        ) : currentTab === 'sampler' ? (
+          <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />
+        ) : (
+          <section className="workspace-secondary flex-1 p-4 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl">
+            <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
+            {currentTab === 'song' ? <SongArrangementView isPlaying={playing} currentStep={visibleStep} /> : (
+              <div className="mixer-tracks flex gap-4 mt-4">
+                {(projectController.getState().settings.trackVolumes ?? Array.from({ length: 8 }, () => 1)).map((volume, index) => (
+                  <label key={index} className="flex flex-col gap-2 text-xs">TRACK {index + 1}
+                    <input aria-label={`Track ${index + 1} volume`} type="range" min="0" max="1" step="0.01" value={volume}
+                      onChange={(event) => { const value = Number(event.target.value); projectController.setTrackVolume(index, value); audioEngine.setTrackVolume(index, value); }} />
+                    <span>{Math.round(volume * 100)}%</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
         {drawerOpen && (
           <aside aria-label="FX and menu drawer" className="spm8x-popout-drawer">
-            <div>
-              <strong>FX / MENU DRAWER</strong>
-              <button type="button" onClick={() => setDrawerOpen(false)}>HIDE</button>
-            </div>
+            <div><strong>FX / MENU DRAWER</strong><button type="button" onClick={() => setDrawerOpen(false)}>HIDE</button></div>
             <div>
               {([0, 1, 2] as const).map((idx) => (
-                <label key={idx}>
-                  CTRL {idx + 1} (STAGED {stagedCtrl[idx]} / LIVE {confirmedCtrl[idx]})
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={stagedCtrl[idx]}
-                    onChange={(event) => setStagedCtrlValue(idx, Number(event.target.value))}
-                  />
+                <label key={idx}>CTRL {idx + 1} (STAGED {stagedCtrl[idx]} / LIVE {confirmedCtrl[idx]})
+                  <input type="range" min={0} max={100} step={1} value={stagedCtrl[idx]} onChange={(e) => setStagedCtrlValue(idx, Number(e.target.value))} />
                 </label>
               ))}
             </div>
             <div>
-              <label>
-                TUBE AMP WARMTH (STAGED {tubeWarmthStaged} / LIVE {tubeWarmthConfirmed})
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={tubeWarmthStaged}
-                  onChange={(event) => setTubeWarmthStaged(Math.max(0, Math.min(100, Number(event.target.value))))}
-                />
+              <label>TUBE AMP WARMTH (STAGED {tubeWarmthStaged} / LIVE {tubeWarmthConfirmed})
+                <input type="range" min={0} max={100} step={1} value={tubeWarmthStaged} onChange={(e) => setTubeWarmthStaged(Math.max(0, Math.min(100, Number(e.target.value))))} />
               </label>
             </div>
-            <div>
-              <span>MASTER BUS CHAIN: GLUE -&gt; TAPE -&gt; LIMITER -&gt; SAFETY</span>
-              <button type="button" onClick={confirmStagedDrawerValues}>CONFIRM STAGED</button>
-            </div>
+            <div><span>MASTER BUS CHAIN: GLUE -&gt; TAPE -&gt; LIMITER -&gt; SAFETY</span><button type="button" onClick={confirmStagedDrawerValues}>CONFIRM STAGED</button></div>
           </aside>
         )}
       </main>
@@ -833,107 +646,58 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <span className="flex items-center space-x-1.5">
             <span className={`w-2 h-2 rounded-full ${engineStatus.state === 'running' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            {engineStatus.state === 'running' ? <span className="text-zinc-300 font-bold">ENGINE READY</span> :
-              engineStatus.state === 'closed' ? <span role="alert" className="text-rose-300 font-bold">AUDIO CLOSED — RELOAD</span> :
-              <button type="button" className="text-amber-300 font-bold" onClick={() => {
-                setAudioError(false);
-                void audioEngine.initialize().catch((error: unknown) => {
-                  console.error('[SP-M8x] Could not resume audio:', error);
-                  setAudioError(true);
-                });
-              }}>{audioError ? 'AUDIO BLOCKED — TAP TO RETRY' : engineStatus.state === 'idle' ? 'TAP TO START AUDIO' : 'AUDIO PAUSED — TAP TO RESUME'}</button>}
+            {engineStatus.state === 'running' ? <span className="text-zinc-300 font-bold">ENGINE READY</span>
+              : engineStatus.state === 'closed' ? <span role="alert" className="text-rose-300 font-bold">AUDIO CLOSED — RELOAD</span>
+                : <button type="button" className="text-amber-300 font-bold" onClick={() => {
+                  setAudioError(false);
+                  void audioEngine.initialize().catch(() => setAudioError(true));
+                }}>{audioError ? 'AUDIO BLOCKED — TAP TO RETRY' : engineStatus.state === 'idle' ? 'TAP TO START AUDIO' : 'AUDIO PAUSED — TAP TO RESUME'}</button>}
           </span>
           <span>VOICES: <strong className="text-zinc-200">{engineStatus.voices}</strong></span>
-          <button type="button" aria-pressed={playing || paused} onClick={startTransport} className="transport-control text-cyan-300">
-            {starting ? 'CANCEL' : paused ? 'RESUME' : playing ? 'PLAYING' : 'PLAY'}
-          </button>
-          <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport}
-            className="transport-control text-amber-300">PAUSE</button>
+          <button type="button" aria-pressed={playing || paused} onClick={startTransport} className="transport-control text-cyan-300">{starting ? 'CANCEL' : paused ? 'RESUME' : playing ? 'PLAYING' : 'PLAY'}</button>
+          <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport} className="transport-control text-amber-300">PAUSE</button>
           <button type="button" onClick={stopTransport} className="transport-control text-rose-300">STOP</button>
           <button type="button" aria-pressed={armed} onClick={() => setArmed(!armed)} className={`transport-control ${armed ? 'text-rose-300' : 'text-zinc-400'}`}>{armed ? 'PHRASE REC ARMED' : 'PHRASE REC'}</button>
-          <button
-            type="button"
-            aria-pressed={liveEraseState.isEraseHeld}
+          <button type="button" aria-pressed={liveEraseState.isEraseHeld}
             onPointerDown={() => setLiveEraseState(projectController.setLiveEraseHold(true, padBank.selectedPadId))}
             onPointerUp={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
             onPointerCancel={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
             onBlur={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
-            className={`transport-control ${liveEraseState.isEraseHeld ? 'text-amber-300' : 'text-zinc-400'}`}
-          >
-            ERASE
-          </button>
+            className={`transport-control ${liveEraseState.isEraseHeld ? 'text-amber-300' : 'text-zinc-400'}`}>ERASE</button>
           {liveEraseState.isEraseHeld && (
-            <span
-              role="status"
-              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${
-                liveEraseState.isRecording && liveEraseState.activeBus === 'MST'
-                  ? 'border-zinc-700 text-zinc-500'
-                  : liveEraseState.isPadHeld && liveEraseState.targetPadId
-                    ? 'border-rose-400/70 bg-rose-950/50 text-rose-200'
-                    : 'border-amber-400/70 bg-amber-950/40 text-amber-300'
-              }`}
-            >
-              {liveEraseState.isPadHeld && liveEraseState.targetPadId
-                ? `PAD LOCK · ${liveEraseState.targetPadId}`
-                : 'ERASE ARM · --'}
+            <span role="status" className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${
+              liveEraseState.isRecording && liveEraseState.activeBus === 'MST' ? 'border-zinc-700 text-zinc-500'
+                : liveEraseState.isPadHeld && liveEraseState.targetPadId ? 'border-rose-400/70 bg-rose-950/50 text-rose-200'
+                  : 'border-amber-400/70 bg-amber-950/40 text-amber-300'
+            }`}>
+              {liveEraseState.isPadHeld && liveEraseState.targetPadId ? `PAD LOCK · ${liveEraseState.targetPadId}` : 'ERASE ARM · --'}
             </span>
           )}
-          <label className="flex items-center gap-1">
-            <input aria-label="One bar count-in" type="checkbox" checked={countInEnabled}
-              onChange={(event) => setCountInEnabled(event.target.checked)} />
-            COUNT IN
-          </label>
-          <button type="button" aria-pressed={fillActive} onPointerDown={() => {
-            setFillActive(true);
-            trackerEngine.setFillActive(true);
-          }} onPointerUp={() => {
-            setFillActive(false);
-            trackerEngine.setFillActive(false);
-          }} onPointerCancel={() => {
-            setFillActive(false);
-            trackerEngine.setFillActive(false);
-          }} onBlur={() => {
-            setFillActive(false);
-            trackerEngine.setFillActive(false);
-          }} className={`transport-control ${fillActive ? 'text-amber-300' : 'text-zinc-500'}`}>FILL</button>
+          <label className="flex items-center gap-1"><input aria-label="One bar count-in" type="checkbox" checked={countInEnabled} onChange={(e) => setCountInEnabled(e.target.checked)} />COUNT IN</label>
+          <button type="button" aria-pressed={fillActive}
+            onPointerDown={() => { setFillActive(true); trackerEngine.setFillActive(true); }}
+            onPointerUp={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
+            onPointerCancel={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
+            onBlur={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
+            className={`transport-control ${fillActive ? 'text-amber-300' : 'text-zinc-500'}`}>FILL</button>
           <div className="flex items-center gap-1">
             <label className="flex items-center gap-1">BPM
-              <input ref={bpmInputRef} aria-label="Tempo BPM" type="number" min={MIN_BPM} max={MAX_BPM} step="0.1"
-                value={bpmDraft}
-                onChange={(event) => setBpmDraft(event.target.value)}
-                onBlur={commitBpmDraft}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    commitBpmDraft();
-                    event.currentTarget.blur();
-                  }
-                }}
+              <input ref={bpmInputRef} aria-label="Tempo BPM" type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={bpmDraft}
+                onChange={(e) => setBpmDraft(e.target.value)} onBlur={commitBpmDraft}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitBpmDraft(); e.currentTarget.blur(); } }}
                 className="w-16 bg-zinc-950 border border-zinc-700 text-zinc-100 px-1" />
             </label>
-            <button type="button" aria-label="Decrease BPM" onClick={() => stepBpm(-1)}
-              className="transport-control px-2">-</button>
-            <button type="button" aria-label="Increase BPM" onClick={() => stepBpm(1)}
-              className="transport-control px-2">+</button>
-            <input aria-label="Tempo BPM slider" type="range" min={MIN_BPM} max={MAX_BPM} step="0.1"
-              value={currentBpm}
-              onChange={(event) => handleBpmChange(Number(event.target.value))} />
+            <button type="button" aria-label="Decrease BPM" onClick={() => stepBpm(-1)} className="transport-control px-2">-</button>
+            <button type="button" aria-label="Increase BPM" onClick={() => stepBpm(1)} className="transport-control px-2">+</button>
+            <input aria-label="Tempo BPM slider" type="range" min={MIN_BPM} max={MAX_BPM} step="0.1" value={currentBpm} onChange={(e) => handleBpmChange(Number(e.target.value))} />
           </div>
           <button type="button" className="transport-control" onClick={handleTapTempo}>TAP TEMPO</button>
-          <label className="flex items-center gap-1">
-            <input aria-label="Metronome" type="checkbox" checked={metronomeEnabled}
-              onChange={(event) => handleMetronomeChange(event.target.checked)} />
-            CLICK
-          </label>
-          <label className="flex items-center gap-1">LEVEL
-            <input aria-label="Metronome level" type="range" min="0" max="1" step="0.01"
-              value={metronomeVolume}
-              onChange={(event) => handleMetronomeChange(metronomeEnabled, Number(event.target.value))} />
-          </label>
+          <label className="flex items-center gap-1"><input aria-label="Metronome" type="checkbox" checked={metronomeEnabled} onChange={(e) => handleMetronomeChange(e.target.checked)} />CLICK</label>
+          <label className="flex items-center gap-1">LEVEL<input aria-label="Metronome level" type="range" min="0" max="1" step="0.01" value={metronomeVolume} onChange={(e) => handleMetronomeChange(metronomeEnabled, Number(e.target.value))} /></label>
           <label className="flex items-center gap-1">GROOVE
             <select aria-label="Groove preset" value={groovePreset} className="bg-zinc-950 border border-zinc-700 text-zinc-100"
-              onChange={(event) => {
-                const preset = GROOVE_PRESETS.find((item) => item === event.target.value);
+              onChange={(e) => {
+                const preset = GROOVE_PRESETS.find((item) => item === e.target.value);
                 if (!preset) return;
                 setGroovePreset(preset);
                 trackerEngine.setGroovePreset(preset);
@@ -942,9 +706,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             </select>
           </label>
           <span role="status">STEP {displayStepNumber} · SUB {subtick}</span>
-          {paused && pausedPadTarget.isPadLocked && pausedPadTarget.lockedPadId && (
-            <span role="status" className="text-amber-300">SNAP PAD: {pausedPadTarget.lockedPadId}</span>
-          )}
+          {paused && pausedPadTarget.isPadLocked && pausedPadTarget.lockedPadId && <span role="status" className="text-amber-300">SNAP PAD: {pausedPadTarget.lockedPadId}</span>}
           <MasterOutput savedLocally={padBank.storageReady && !padBank.storageError && !projectController.hasSaveError() && !['SAVING', 'DELETING'].includes(padBank.storageStatus)} />
           {padBank.storageError && <span role="alert" className="text-rose-400">{padBank.storageStatus}</span>}
           {projectController.hasSaveError() && <span role="alert" className="text-rose-400">PHRASE SAVE FAILED</span>}

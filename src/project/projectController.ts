@@ -27,13 +27,13 @@ import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../a
 import type { FxBus } from '../fx/fxEngine';
 
 export type BankId = 'A' | 'B' | 'C' | 'D';
-
 export type VoiceSlotFxCode = 'FL' | 'DL' | 'PS' | 'OFF';
 export type PunchInSlotFxCode = 'PM' | 'LF' | 'BC' | 'OFF';
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
+export type PhraseLength = 16 | 32 | 64;
 
 export interface PadProjectData {
-  id: string; // e.g. "A1"
+  id: string;
   bank: BankId;
   name: string;
   isPolyphonic: boolean;
@@ -48,13 +48,10 @@ export interface PadProjectData {
 export interface TrackerStepItem {
   note: string;
   instrumentId: number | null;
-  /** FX1: Subtick/voice shaping slot (PS, FL, DL, OFF). */
   fx?: string;
   fxValue?: number;
-  /** FX2: Secondary subtick/voice shaping slot (PS, FL, DL, OFF). */
   fx2?: VoiceSlotFxCode | '';
   fx2Value?: number;
-  /** FX3: Grid-recordable punch-in slot (PM, LF, BC, OFF). */
   fx3?: PunchInSlotFxCode | '';
   fx3Value?: number;
   subTickOffset?: number;
@@ -69,13 +66,10 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  /** FX1: Subtick/voice shaping slot (PS, FL, DL, OFF). */
   fx?: 'FL' | 'DL' | 'PS' | 'OFF';
   fxValue?: number;
-  /** FX2: Secondary subtick/voice shaping slot (PS, FL, DL, OFF). */
   fx2?: 'FL' | 'DL' | 'PS' | 'OFF';
   fx2Value?: number;
-  /** FX3: Grid-recordable punch-in slot (PM, LF, BC, OFF). */
   fx3?: PunchInSlotFxCode;
   fx3Value?: number;
   subTickOffset?: number;
@@ -94,8 +88,6 @@ export interface Pattern {
   length: PhraseLength;
   tracks: PhraseTrack[];
 }
-
-export type PhraseLength = 16 | 32 | 64;
 
 export interface PhraseTrack {
   id: number;
@@ -240,9 +232,9 @@ function migrateStep(value: unknown): TrackerStepItem {
     ...(fx1 !== undefined ? { fx: fx1 as string } : {}),
     ...(fx1Value !== undefined ? { fxValue: fx1Value } : {}),
     ...(fx2 !== undefined ? { fx2 } : {}),
-    ...(fx2Value !== undefined ? { fx2Value } : {}),
+    ...(fx2Value !== undefined ? { fx2Value: fx2Value } : {}),
     ...(fx3 !== undefined ? { fx3 } : {}),
-    ...(fx3Value !== undefined ? { fx3Value } : {}),
+    ...(fx3Value !== undefined ? { fx3Value: fx3Value } : {}),
   };
 }
 
@@ -506,7 +498,6 @@ class ProjectController {
         this.migrationBackup = saved;
         this.saveToLocalStorage();
       }
-      console.log('[ProjectController] Loaded project state from localStorage.');
     } catch (e) {
       this.readOnly = true;
       this.saveFailed = true;
@@ -557,18 +548,9 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
       },
-      sampler: {
-        pads: initialPads,
-      },
+      sampler: { pads: initialPads },
       tracker: {
-        patterns: [
-          {
-            id: 1,
-            name: 'Pattern 01',
-            length: PHRASE_LENGTH,
-            tracks: createTracks(),
-          },
-        ],
+        patterns: [{ id: 1, name: 'Pattern 01', length: PHRASE_LENGTH, tracks: createTracks() }],
       },
     };
   }
@@ -599,21 +581,10 @@ class ProjectController {
     }
   }
 
-  public hasSaveError(): boolean {
-    return this.saveFailed;
-  }
-
-  public isReadOnly(): boolean {
-    return this.readOnly;
-  }
-
-  public getState(): ProjectState {
-    return this.state;
-  }
-
-  public getSelectedTrackIndex(): number {
-    return this.selectedTrackIndex;
-  }
+  public hasSaveError(): boolean { return this.saveFailed; }
+  public isReadOnly(): boolean { return this.readOnly; }
+  public getState(): ProjectState { return this.state; }
+  public getSelectedTrackIndex(): number { return this.selectedTrackIndex; }
 
   public setSelectedTrackIndex(trackIndex: number): void {
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
@@ -622,9 +593,7 @@ class ProjectController {
     this.notifyListeners();
   }
 
-  public getLiveEraseState(): LivePadEraseState {
-    return { ...this.liveEraseState };
-  }
+  public getLiveEraseState(): LivePadEraseState { return { ...this.liveEraseState }; }
 
   public setLiveEraseHold(isEraseHeld: boolean, targetPadId?: string | null): LivePadEraseState {
     this.liveEraseState = setEraseHold(this.liveEraseState, isEraseHeld, targetPadId);
@@ -659,10 +628,7 @@ class ProjectController {
     this.assertWritable();
     const pad = this.state.sampler.pads[padId];
     if (!pad) throw new Error('Invalid pad ID.');
-    const nextAdsr = normalizeAHDSR({
-      ...this.getPadAdsr(padId),
-      ...envelope,
-    });
+    const nextAdsr = normalizeAHDSR({ ...this.getPadAdsr(padId), ...envelope });
     pad.adsr = nextAdsr;
     this.notify();
     return nextAdsr;
@@ -685,11 +651,7 @@ class ProjectController {
         this.notifyListeners();
       }
     }
-    return {
-      adsr: nextAdsr,
-      resetApplied: resolution.shouldReset,
-      defaults: resolution.defaults,
-    };
+    return { adsr: nextAdsr, resetApplied: resolution.shouldReset, defaults: resolution.defaults };
   }
 
   public subscribe(listener: ProjectStateListener): () => void {
@@ -703,7 +665,7 @@ class ProjectController {
 
   private notify(recordHistory = true): void {
     if (recordHistory) this.undoStack.push(this.state);
-    this.saveToLocalStorage(); // Auto-save on every state change
+    this.saveToLocalStorage();
     this.notifyListeners();
   }
 
@@ -718,7 +680,7 @@ class ProjectController {
       },
       tracker: { patterns, tables: snapshot.tracker.tables },
     };
-    migrateProject(candidate); // Validates before anything is replaced.
+    migrateProject(candidate);
     this.state = candidate;
   }
 
@@ -734,13 +696,8 @@ class ProjectController {
     return true;
   }
 
-  public canUndo(): boolean {
-    return !this.readOnly && this.undoStack.canUndo();
-  }
-
-  public canRedo(): boolean {
-    return !this.readOnly && this.undoStack.canRedo();
-  }
+  public canUndo(): boolean { return !this.readOnly && this.undoStack.canUndo(); }
+  public canRedo(): boolean { return !this.readOnly && this.undoStack.canRedo(); }
 
   public setBpm(bpm: number): void {
     this.assertWritable();
@@ -753,8 +710,7 @@ class ProjectController {
 
   public setMasterVolume(volume: number): void {
     this.assertWritable();
-    const clampedVol = Math.max(0, Math.min(1, volume));
-    this.state.settings.masterVolume = clampedVol;
+    this.state.settings.masterVolume = Math.max(0, Math.min(1, volume));
     this.notify();
   }
 
@@ -865,7 +821,6 @@ class ProjectController {
     if (!Number.isFinite(padOffset) || !Number.isFinite(trackOffset)) {
       throw new Error('Control-all offsets must be finite.');
     }
-
     let changed = false;
     for (const padId of Object.keys(this.state.sampler.pads)) {
       const pad = this.state.sampler.pads[padId];
@@ -1004,15 +959,17 @@ class ProjectController {
     const updatedRecord = res.steps[0];
     const remainingEvents = updatedRecord.events ? [...updatedRecord.events] : undefined;
     const stillHasEvents = Boolean(remainingEvents && remainingEvents.length > 0);
+    const lastEvent = stillHasEvents ? remainingEvents![remainingEvents!.length - 1] : undefined;
     track.steps[stepIndex] = {
       ...step,
-      note: stillHasEvents ? remainingEvents![remainingEvents!.length - 1].note : updatedRecord.note ?? '---',
-      instrumentId: stillHasEvents
-        ? remainingEvents![remainingEvents!.length - 1].instrumentId ??
-          remainingEvents![remainingEvents!.length - 1].padId
+      note: lastEvent ? lastEvent.note : updatedRecord.note ?? '---',
+      instrumentId: lastEvent
+        ? typeof lastEvent.instrumentId === 'number'
+          ? lastEvent.instrumentId
+          : lastEvent.padId
         : null,
-      subTickOffset: stillHasEvents ? remainingEvents![remainingEvents!.length - 1].subTickOffset : 0,
-      velocity: stillHasEvents ? remainingEvents![remainingEvents!.length - 1].velocity : undefined,
+      subTickOffset: lastEvent ? lastEvent.subTickOffset : 0,
+      velocity: lastEvent ? lastEvent.velocity : undefined,
       sliceIndex: stillHasEvents ? step.sliceIndex : undefined,
       events: stillHasEvents ? remainingEvents : undefined,
     };
@@ -1027,8 +984,7 @@ class ProjectController {
     const targetInstrumentId = padIdToInstrumentId(padId);
     if (targetInstrumentId === null) return 0;
 
-    const tracksToScan =
-      trackIndex === undefined ? pattern.tracks : [this.getTrack(patternIndex, trackIndex)];
+    const tracksToScan = trackIndex === undefined ? pattern.tracks : [this.getTrack(patternIndex, trackIndex)];
     let totalCleared = 0;
 
     for (const track of tracksToScan) {
@@ -1072,9 +1028,16 @@ class ProjectController {
     return totalCleared;
   }
 
-  public clearTrackSteps(patternIndex: number, trackIndex: number): number {
+  public clearTrackSteps(patternIndex: number, trackIndex: number, padIds?: readonly string[]): number {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
+    if (padIds && padIds.length > 0) {
+      let scopedCleared = 0;
+      for (const padId of padIds) {
+        scopedCleared += this.clearPadSteps(patternIndex, padId, trackIndex);
+      }
+      return scopedCleared;
+    }
     const records: SequencerStepRecord[] = track.steps.map((step, idx) => ({
       stepIndex: idx,
       trackIndex: track.id,
@@ -1102,14 +1065,19 @@ class ProjectController {
     if (table.trackIndex !== trackIndex) throw new Error('Table is bound to a different track.');
     const rows: TableRowRecord[] = table.steps.map((step, idx) => ({
       tableStep: idx,
-      padId: step.pitch !== null || step.fx || step.fx2 || step.fx3 ? String(idx) : null,
+      padId:
+        step.pitch !== null || step.reset || step.fx || step.fx2 || step.fx3 || step.subTickOffset !== undefined
+          ? String(idx)
+          : null,
     }));
     const cleared = clearTableScope(rows);
-    table.steps = table.steps.map((step) => ({
-      pitch: null,
-      volume: step.volume ?? null,
-    }));
-    this.notify();
+    if (cleared.clearedCount > 0) {
+      table.steps = table.steps.map((step) => ({
+        pitch: null,
+        volume: step.volume ?? null,
+      }));
+      this.notify();
+    }
     return cleared.clearedCount;
   }
 
@@ -1327,8 +1295,7 @@ class ProjectController {
           (key === 'fx' && value === ''),
       );
     if (!empty) return false;
-    const releaseStep = migrateStep({ note: 'OFF', instrumentId, subTickOffset });
-    track.steps[stepIndex] = releaseStep;
+    track.steps[stepIndex] = migrateStep({ note: 'OFF', instrumentId, subTickOffset });
     this.notify();
     return true;
   }
@@ -1430,12 +1397,8 @@ class ProjectController {
     if (changed) this.notify();
   }
 
-  /**
-   * Export project state as a downloadable JSON file (.spm8x)
-   */
   public exportProjectJson(): void {
-    const dataStr =
-      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(this.state, null, 2));
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(this.state, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
     downloadAnchor.setAttribute('download', `sp-m8x-project-${Date.now()}.spm8x`);
@@ -1444,9 +1407,6 @@ class ProjectController {
     downloadAnchor.remove();
   }
 
-  /**
-   * Import project state from a JSON string or parsed object
-   */
   public importProjectJson(jsonData: ProjectState): void {
     this.assertWritable();
     if (!jsonData || !jsonData.settings || !jsonData.sampler || !jsonData.tracker) {
@@ -1463,7 +1423,6 @@ class ProjectController {
     this.state = imported;
     this.undoStack.seed(this.state);
     this.notify(false);
-    console.log('[ProjectController] Project successfully imported and state updated.');
   }
 }
 
