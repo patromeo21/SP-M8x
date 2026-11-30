@@ -13,10 +13,12 @@ import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import {
+  buildMagnifierSubticks,
   closeMagnifier,
   computeFocusedEightTickWindow,
   createInitialTableWindowState,
   latchTableRowToMicroOffset,
+  openSubtickMagnifier,
   setTablePage,
   snapTableWindowToTick,
   syncPlayheadToTableWindow,
@@ -43,7 +45,7 @@ const PHRASE_GRID_TEMPLATE: React.CSSProperties = {
 const TABLE_GRID_TEMPLATE: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns:
-    '76px minmax(72px, 0.9fr) minmax(96px, 1.1fr) minmax(110px, 1.4fr) minmax(76px, 0.9fr) minmax(76px, 0.9fr)',
+    '88px minmax(72px, 0.9fr) minmax(96px, 1.1fr) minmax(110px, 1.4fr) minmax(76px, 0.9fr) minmax(76px, 0.9fr)',
   columnGap: '6px',
   alignItems: 'center',
 };
@@ -125,6 +127,7 @@ export function PhraseTableEditor({
   const [focusedPhraseStepIndex, setFocusedPhraseStepIndex] = useState<number | null>(null);
   const [focusedPadId, setFocusedPadId] = useState<string | null>(null);
   const [internalTableWindow, setInternalTableWindow] = useState<TableWindowState>(() => createInitialTableWindowState(0));
+  const sectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => projectController.subscribe(() => setTrackIndex(projectController.getSelectedTrackIndex())), []);
 
@@ -152,7 +155,13 @@ export function PhraseTableEditor({
     if (mode !== 'table' || contextLock || focusedPhraseStepIndex === null) return;
     const totalSteps = table?.steps.length;
     if (typeof totalSteps === 'number' && totalSteps <= 0) return;
-    const stepOffset = clampSubtickOffset(pattern?.tracks[trackIndex]?.steps[focusedPhraseStepIndex]?.subTickOffset);
+    const phraseStep = pattern?.tracks[trackIndex]?.steps[focusedPhraseStepIndex];
+    const hasTriggeredEvent = Boolean(
+      phraseStep &&
+      ((phraseStep.instrumentId !== null && phraseStep.note !== '---' && phraseStep.note !== 'OFF') ||
+        (phraseStep.events && phraseStep.events.length > 0)),
+    );
+    const stepOffset = hasTriggeredEvent ? clampSubtickOffset(phraseStep?.subTickOffset) : 0;
     updateTableWindow((prev) => latchTableRowToMicroOffset(prev, focusedPhraseStepIndex, stepOffset, 8, totalSteps));
   }, [mode, contextLock, focusedPhraseStepIndex, table?.id, table?.steps.length, pattern, trackIndex]);
 
@@ -161,7 +170,12 @@ export function PhraseTableEditor({
     if (padId) setFocusedPadId(padId);
     const step = pattern?.tracks[trackIndex]?.steps[stepIndex];
     if (typeof step?.tableId === 'number') setTableId(step.tableId);
-    const stepOffset = clampSubtickOffset(step?.subTickOffset);
+    const hasTriggeredEvent = Boolean(
+      step &&
+      ((step.instrumentId !== null && step.note !== '---' && step.note !== 'OFF') ||
+        (step.events && step.events.length > 0)),
+    );
+    const stepOffset = hasTriggeredEvent ? clampSubtickOffset(step?.subTickOffset) : 0;
     const totalSteps = table?.steps.length;
     updateTableWindow((prev) => (contextLock || mode !== 'table' ? prev : latchTableRowToMicroOffset(prev, stepIndex, stepOffset, 8, totalSteps)));
   };
@@ -227,7 +241,7 @@ export function PhraseTableEditor({
       : null;
 
   return (
-    <section className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+    <section ref={sectionRef} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
           onChange={(event) => projectController.setSelectedTrackIndex(Number(event.target.value))}>
@@ -320,6 +334,7 @@ export function PhraseTableEditor({
       ) : table ? (
         <TableRows
           key={`${table.id}-${trackIndex}`}
+          containerRef={sectionRef}
           table={table} trackIndex={trackIndex} activeStep={activeStep} activeSubtick={activeSubtick}
           groovePreset={groovePreset} delayedSteps={delayedSteps} paused={transportPaused} playing={transportPlaying}
           tableWindow={tableWindow} focusedSubtickRange={focusedSubtickRange} onUpdateTableWindow={updateTableWindow}
@@ -545,9 +560,10 @@ function PhraseRows({
 }
 
 function TableRows({
-  table, trackIndex, activeStep, activeSubtick, groovePreset, delayedSteps, paused, playing,
+  containerRef, table, trackIndex, activeStep, activeSubtick, groovePreset, delayedSteps, paused, playing,
   tableWindow, focusedSubtickRange, onUpdateTableWindow,
 }: {
+  containerRef: React.RefObject<HTMLElement | null>;
   table: TrackerTable; trackIndex: number; activeStep: number; activeSubtick: number;
   groovePreset: GroovePreset; delayedSteps: boolean[]; paused: boolean; playing: boolean;
   tableWindow: TableWindowState; focusedSubtickRange: { start: number; end: number } | null;
@@ -595,7 +611,40 @@ function TableRows({
     setSlideValue(subtickIndex, Math.round((ratio * 2 - 1) * 24));
   };
 
+  const handleToggleMagnifier = (subtickIndex: number, triggerEl: HTMLElement) => {
+    if (tableWindow.magnifier.isOpen && tableWindow.magnifier.anchorStep === subtickIndex) {
+      onUpdateTableWindow((prev) => closeMagnifier(prev));
+      return;
+    }
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    const viewport = containerRect
+      ? { width: containerRect.width, height: containerRect.height }
+      : { width: typeof window !== 'undefined' ? window.innerWidth : 1024, height: typeof window !== 'undefined' ? window.innerHeight : 768 };
+    const anchorRect = containerRect
+      ? {
+          left: triggerRect.left - containerRect.left,
+          top: triggerRect.top - containerRect.top,
+          right: triggerRect.right - containerRect.left,
+          bottom: triggerRect.bottom - containerRect.top,
+          width: triggerRect.width,
+          height: triggerRect.height,
+        }
+      : {
+          left: triggerRect.left,
+          top: triggerRect.top,
+          right: triggerRect.right,
+          bottom: triggerRect.bottom,
+          width: triggerRect.width,
+          height: triggerRect.height,
+        };
+    onUpdateTableWindow((prev) => openSubtickMagnifier(prev, subtickIndex, anchorRect, viewport, totalSteps));
+  };
+
   const hasLatchedIndicator = tableWindow.latchedTableStep !== null && tableWindow.latchedOffset !== null;
+  const magnifierItems = tableWindow.magnifier.isOpen
+    ? buildMagnifierSubticks(tableWindow.magnifier.anchorStep, totalSteps)
+    : [];
 
   return (
     <div className="table-grid-scroll table-sequencer-list relative flex-1 min-h-0 overflow-y-auto" aria-label="Vertical table ticks"
@@ -610,7 +659,7 @@ function TableRows({
       }}>
       <div className="table-page-controls flex flex-wrap items-center gap-2">
         <label className="control-block">PAGE <select aria-label="Table page" className={fieldClass} value={page}
-          onChange={(e) => onUpdateTableWindow((prev) => setTablePage(prev, Number(e.target.value), totalSteps))}>
+          onChange={(e) => onUpdateTableWindow((prev) => closeMagnifier(setTablePage(prev, Number(e.target.value), totalSteps)))}>
           {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>{index + 1} · {index * 16 + 1}-{Math.min((index + 1) * 16, totalSteps)}</option>)}
         </select></label>
         <span className="text-zinc-400">SUBTICKS {page * 16 + 1}-{Math.min((page + 1) * 16, totalSteps)}</span>
@@ -641,6 +690,7 @@ function TableRows({
         const eightGroupIndex = Math.floor(index / 8);
         const groupStyle = getEightSubtickGroupStyle(index);
         const isInFocused8Block = focusedSubtickRange !== null && index >= focusedSubtickRange.start && index <= focusedSubtickRange.end;
+        const isMagAnchor = tableWindow.magnifier.isOpen && tableWindow.magnifier.anchorStep === index;
 
         return (
           <div
@@ -655,6 +705,11 @@ function TableRows({
                 aria-label={`Table subtick ${index + 1}`} data-subtick-group={eightGroupIndex + 1}>
                 {String(index + 1).padStart(3, '0')}
               </span>
+              <button type="button" aria-pressed={isMagAnchor} aria-label={`Inspect subtick ${index + 1} magnifier`}
+                onClick={(e) => { e.stopPropagation(); handleToggleMagnifier(index, e.currentTarget); }}
+                className={`px-1 py-0.5 text-[9px] font-bold border rounded shrink-0 ${isMagAnchor ? 'border-cyan-300 bg-cyan-950 text-cyan-200' : 'border-zinc-700 bg-zinc-900 text-zinc-400'}`}>
+                MAG
+              </button>
             </div>
             <select aria-label={`Table pitch subtick ${index + 1}`} className={fieldClass} value={step.pitch ?? ''}
               onChange={(e) => projectController.updateTableStep(table.id, index, { pitch: e.target.value === '' ? null : Number(e.target.value) }, trackIndex)}>
@@ -760,6 +815,55 @@ function TableRows({
           </div>
         );
       })}
+
+      {tableWindow.magnifier.isOpen && (
+        <aside
+          role="dialog"
+          aria-label="Right-side vertical subtick magnifier"
+          className="subtick-magnifier-drawer fixed right-3 top-20 bottom-14 z-50 w-52 flex flex-col gap-1 p-2 rounded-xl border border-cyan-400/80 bg-zinc-950/95 shadow-2xl overflow-y-auto"
+        >
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-1">
+            <span className="text-[10px] font-bold text-cyan-300">
+              SUB MAG · {String(tableWindow.magnifier.anchorStep + 1).padStart(3, '0')}
+            </span>
+            <button type="button" aria-label="Close subtick magnifier"
+              onClick={() => onUpdateTableWindow((prev) => closeMagnifier(prev))}
+              className="px-1.5 py-0.5 text-[9px] border border-zinc-700 rounded text-zinc-300">
+              ×
+            </button>
+          </div>
+          <div className="flex flex-col gap-1">
+            {magnifierItems.map(({ tick, relOffset, inBounds }) => {
+              const rowItem = inBounds ? table.steps[tick] : undefined;
+              const isAnchor = tick === tableWindow.magnifier.anchorStep;
+              return (
+                <button
+                  key={`${relOffset}-${tick}`}
+                  type="button"
+                  disabled={!inBounds}
+                  onClick={() => {
+                    if (!inBounds) return;
+                    onUpdateTableWindow((prev) => closeMagnifier(snapTableWindowToTick(prev, tick, totalSteps)));
+                  }}
+                  className={`flex items-center justify-between px-1.5 py-1 rounded border text-[10px] font-mono tabular-nums ${
+                    !inBounds
+                      ? 'border-zinc-900 bg-zinc-950 text-zinc-600 cursor-not-allowed'
+                      : isAnchor
+                        ? 'border-cyan-400 bg-cyan-950/70 text-cyan-200 font-bold'
+                        : 'border-zinc-800 bg-zinc-900/90 text-zinc-200'
+                  }`}
+                >
+                  <span>{inBounds ? String(tick + 1).padStart(3, '0') : '---'}</span>
+                  <span className="text-zinc-400">{relOffset >= 0 ? `+${relOffset}` : relOffset}</span>
+                  <span className="text-amber-300 truncate max-w-[64px]">
+                    {rowItem?.fx && rowItem.fx !== 'OFF' ? rowItem.fx : rowItem?.pitch !== null && rowItem?.pitch !== undefined ? `${rowItem.pitch > 0 ? '+' : ''}${rowItem.pitch}st` : '--'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+      )}
     </div>
   );
 }
