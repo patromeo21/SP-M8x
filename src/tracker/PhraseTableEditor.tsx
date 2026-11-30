@@ -143,7 +143,7 @@ export function PhraseTableEditor({
   const [focusedPhraseStepIndex, setFocusedPhraseStepIndex] = useState<number | null>(null);
   const [focusedPadId, setFocusedPadId] = useState<string | null>(null);
   const [internalTableWindow, setInternalTableWindow] = useState<TableWindowState>(() =>
-    createInitialTableWindowState(null),
+    createInitialTableWindowState(0),
   );
 
   useEffect(() => projectController.subscribe(() => {
@@ -174,15 +174,14 @@ export function PhraseTableEditor({
   // from a Phrase step/pad selection, without touching audio clock scheduling.
   useEffect(() => {
     if (mode !== 'table' || contextLock || focusedPhraseStepIndex === null) return;
-    const totalSteps = table?.steps.length ?? 128;
-    if (totalSteps <= 0) return;
+    const totalSteps = table?.steps.length;
+    if (typeof totalSteps === 'number' && totalSteps <= 0) return;
     const stepOffset = clampSubtickOffset(
       pattern?.tracks[trackIndex]?.steps[focusedPhraseStepIndex]?.subTickOffset,
     );
-    updateTableWindow((prev) => ({
-      ...latchTableRowToMicroOffset(prev, focusedPhraseStepIndex, stepOffset, 8),
-      tableId: table ? String(table.id) : prev.tableId,
-    }));
+    updateTableWindow((prev) =>
+      latchTableRowToMicroOffset(prev, focusedPhraseStepIndex, stepOffset, 8, totalSteps),
+    );
   }, [mode, contextLock, focusedPhraseStepIndex, table?.id, table?.steps.length, pattern, trackIndex]);
 
   const handleFocusPhraseStepPad = (stepIndex: number, padId: string | null) => {
@@ -195,10 +194,11 @@ export function PhraseTableEditor({
       setTableId(step.tableId);
     }
     const stepOffset = clampSubtickOffset(step?.subTickOffset);
+    const totalSteps = table?.steps.length;
     updateTableWindow((prev) =>
-      latchTableRowToMicroOffset(prev, stepIndex, stepOffset, 8, {
-        preservePage: contextLock || mode !== 'table',
-      }),
+      contextLock || mode !== 'table'
+        ? prev
+        : latchTableRowToMicroOffset(prev, stepIndex, stepOffset, 8, totalSteps),
     );
   };
 
@@ -263,18 +263,18 @@ export function PhraseTableEditor({
         }
       : linkedPad;
 
+  const totalTableSteps = table?.steps.length;
   const activeOffset =
     focusedPhraseStepIndex !== null
       ? clampSubtickOffset(pattern.tracks[trackIndex]?.steps[focusedPhraseStepIndex]?.subTickOffset)
-      : (tableWindow.latchedIndicator?.microOffset ?? 0);
+      : (tableWindow.latchedOffset ?? 0);
 
   const focusedSubtickRange =
-    tableWindow.focusedEightWindow ??
-    (tableWindow.anchorTableStep !== null
-      ? computeFocusedEightTickWindow(tableWindow.anchorTableStep, activeOffset)
+    tableWindow.anchorTableStep !== null
+      ? computeFocusedEightTickWindow(tableWindow.anchorTableStep, totalTableSteps)
       : focusedPhraseStepIndex !== null
-        ? computeFocusedEightTickWindow(focusedPhraseStepIndex * 8, activeOffset)
-        : null);
+        ? computeFocusedEightTickWindow(focusedPhraseStepIndex * 8 + activeOffset, totalTableSteps)
+        : null;
 
   return (
     <section className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
@@ -311,10 +311,6 @@ export function PhraseTableEditor({
               onChange={(event) => {
                 const nextId = Number(event.target.value);
                 setTableId(nextId);
-                updateTableWindow((prev) => ({
-                  ...prev,
-                  tableId: Number.isFinite(nextId) && nextId > 0 ? String(nextId) : null,
-                }));
               }}>
               {!table && <option value="">NONE</option>}
               {tables.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -323,10 +319,6 @@ export function PhraseTableEditor({
               onClick={() => {
                 const createdId = projectController.createTable(trackIndex);
                 setTableId(createdId);
-                updateTableWindow((prev) => ({
-                  ...prev,
-                  tableId: String(createdId),
-                }));
               }}>＋</button>
             <button
               type="button"
@@ -348,7 +340,7 @@ export function PhraseTableEditor({
             </span>}
             {focusedSubtickRange && (
               <span role="status" className="text-emerald-300">
-                8-SUB FOCUS{focusedPhraseStepIndex !== null ? ` S${focusedPhraseStepIndex + 1}` : ''}: {String(focusedSubtickRange.startTick + 1).padStart(3, '0')}-{String(focusedSubtickRange.endTick + 1).padStart(3, '0')}
+                8-SUB FOCUS{focusedPhraseStepIndex !== null ? ` S${focusedPhraseStepIndex + 1}` : ''}: {String(focusedSubtickRange.start + 1).padStart(3, '0')}-{String(focusedSubtickRange.end + 1).padStart(3, '0')}
               </span>
             )}
           </>
@@ -417,9 +409,9 @@ export function PhraseTableEditor({
             onFocusStepPad={handleFocusPhraseStepPad}
             onLatchMicroStep={(phraseStepIndex, microOffset) =>
               updateTableWindow((prev) =>
-                latchTableRowToMicroOffset(prev, phraseStepIndex, microOffset, 8, {
-                  preservePage: contextLock,
-                }),
+                contextLock
+                  ? prev
+                  : latchTableRowToMicroOffset(prev, phraseStepIndex, microOffset, 8, totalTableSteps),
               )
             }
           />
@@ -770,22 +762,23 @@ function TableRows({
   paused: boolean;
   playing: boolean;
   tableWindow: TableWindowState;
-  focusedSubtickRange: { startTick: number; endTick: number } | null;
+  focusedSubtickRange: { start: number; end: number } | null;
   onUpdateTableWindow: (updater: (prev: TableWindowState) => TableWindowState) => void;
 }) {
   const [pitchSlidePopup, setPitchSlidePopup] = useState<number | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const pageCount = Math.max(1, Math.ceil(table.steps.length / 16));
-  const currentTick = activeStep < 0 || table.steps.length === 0 ? -1 : (activeStep * 8 + activeSubtick) % table.steps.length;
+  const totalSteps = table.steps.length;
+  const pageCount = Math.max(1, Math.ceil(totalSteps / 16));
+  const currentTick = activeStep < 0 || totalSteps === 0 ? -1 : (activeStep * 8 + activeSubtick) % totalSteps;
   const cursorPage = currentTick < 0 ? -1 : Math.floor(currentTick / 16);
-  const page = tableWindow.followPlayhead && (playing || paused) && cursorPage >= 0
+  const page = (playing || paused) && cursorPage >= 0
     ? Math.max(0, Math.min(pageCount - 1, cursorPage))
     : Math.max(0, Math.min(pageCount - 1, tableWindow.pageIndex));
 
   useEffect(() => {
-    if (!tableWindow.followPlayhead || !(playing || paused) || currentTick < 0) return;
-    onUpdateTableWindow((prev) => syncPlayheadToTableWindow(prev, currentTick, playing));
-  }, [tableWindow.followPlayhead, playing, paused, currentTick, onUpdateTableWindow]);
+    if (!(playing || paused) || currentTick < 0) return;
+    onUpdateTableWindow((prev) => syncPlayheadToTableWindow(prev, currentTick, playing, totalSteps));
+  }, [playing, paused, currentTick, totalSteps, onUpdateTableWindow]);
 
   useEffect(() => {
     setPitchSlidePopup(null);
@@ -814,10 +807,10 @@ function TableRows({
   };
 
   const applyQuickSpan = (startSubtickIndex: number, spanTicks: number, semitones: number) => {
-    if (startSubtickIndex < 0 || startSubtickIndex >= table.steps.length) return;
+    if (startSubtickIndex < 0 || startSubtickIndex >= totalSteps) return;
     const clampedValue = Math.max(-24, Math.min(24, Math.round(semitones)));
     const safeSpan = Math.max(1, Math.min(64, Math.round(spanTicks)));
-    const endExclusive = Math.min(table.steps.length, startSubtickIndex + safeSpan);
+    const endExclusive = Math.min(totalSteps, startSubtickIndex + safeSpan);
     for (let idx = startSubtickIndex; idx < endExclusive; idx++) {
       projectController.updateTableStep(
         table.id,
@@ -836,7 +829,8 @@ function TableRows({
     setSlideValue(subtickIndex, semitones);
   };
 
-  const latched = tableWindow.latchedIndicator;
+  const hasLatchedIndicator =
+    tableWindow.latchedTableStep !== null && tableWindow.latchedOffset !== null;
 
   return (
     <div
@@ -847,25 +841,25 @@ function TableRows({
         const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
         const ratio = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
         const pageStart = page * 16;
-        const pageEnd = Math.min(table.steps.length - 1, pageStart + 15);
+        const pageEnd = Math.min(totalSteps - 1, pageStart + 15);
         const tickInPage = pageStart + Math.round(ratio * Math.max(0, pageEnd - pageStart));
-        onUpdateTableWindow((prev) => snapTableWindowToTick(prev, tickInPage, { syncPage: false }));
+        onUpdateTableWindow((prev) => snapTableWindowToTick(prev, tickInPage, totalSteps));
       }}
     >
       <div className="table-page-controls flex flex-wrap items-center gap-2">
         <label className="control-block">PAGE <select aria-label="Table page" className={fieldClass}
           value={page} onChange={(event) => {
             const nextPage = Number(event.target.value);
-            onUpdateTableWindow((prev) => setTablePage(prev, nextPage));
+            onUpdateTableWindow((prev) => setTablePage(prev, nextPage, totalSteps));
           }}>
           {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>
-            {index + 1} · {index * 16 + 1}-{Math.min((index + 1) * 16, table.steps.length)}
+            {index + 1} · {index * 16 + 1}-{Math.min((index + 1) * 16, totalSteps)}
           </option>)}
         </select></label>
-        <span className="text-zinc-400">SUBTICKS {page * 16 + 1}-{Math.min((page + 1) * 16, table.steps.length)}</span>
-        {latched && (
+        <span className="text-zinc-400">SUBTICKS {page * 16 + 1}-{Math.min((page + 1) * 16, totalSteps)}</span>
+        {hasLatchedIndicator && tableWindow.latchedTableStep !== null && tableWindow.latchedOffset !== null && (
           <span role="status" className="text-cyan-300">
-            LATCHED PHR S{latched.phraseStepIndex + 1} ({latched.microOffset >= 0 ? `+${latched.microOffset}` : latched.microOffset}) -&gt; TBL {latched.latchedTableStep + 1}
+            LATCHED ({tableWindow.latchedOffset >= 0 ? `+${tableWindow.latchedOffset}` : tableWindow.latchedOffset}) -&gt; TBL {tableWindow.latchedTableStep + 1}
           </span>
         )}
       </div>
@@ -892,13 +886,13 @@ function TableRows({
         const formattedSlide = `${slideValue > 0 ? '+' : ''}${slideValue}`;
         const thumbPercent = ((slideValue + 24) / 48) * 100;
         const isOpen = pitchSlidePopup === index && activeFx === 'PS';
-        const isLatchedRow = latched?.latchedTableStep === index;
+        const isLatchedRow = tableWindow.latchedTableStep === index;
         const eightGroupIndex = Math.floor(index / 8);
         const groupStyle = getEightSubtickGroupStyle(index);
         const isInFocused8Block =
           focusedSubtickRange !== null &&
-          index >= focusedSubtickRange.startTick &&
-          index <= focusedSubtickRange.endTick;
+          index >= focusedSubtickRange.start &&
+          index <= focusedSubtickRange.end;
 
         return (
           <div
@@ -910,7 +904,7 @@ function TableRows({
             data-latched={isLatchedRow ? 'true' : undefined}
             data-focused-8={isInFocused8Block ? 'true' : undefined}
             onClick={() =>
-              onUpdateTableWindow((prev) => snapTableWindowToTick(prev, index, { syncPage: false }))
+              onUpdateTableWindow((prev) => snapTableWindowToTick(prev, index, totalSteps))
             }
           >
             <div className="flex items-center gap-1 min-w-0">
