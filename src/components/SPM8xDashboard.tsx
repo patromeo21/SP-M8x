@@ -27,12 +27,8 @@ import {
   canLiveErasePad,
   clearPadScope,
   createInitialLivePadEraseState,
-  erasePadAtStepAndSubtick,
   resolveAdsrOnPadEvent,
-  setEraseHold,
-  setLiveEraseTargetPad,
   setPadHold,
-  syncLiveEraseTransport,
   type LivePadEraseState,
   type SequencerStepRecord,
 } from '../tracker/padEraseAndClear';
@@ -118,7 +114,7 @@ function applyClearedStepRecords(
       continue;
     }
 
-   const parsedInstrumentId =
+    const parsedInstrumentId =
       nextRec.instrumentId !== null && nextRec.instrumentId !== undefined
         ? Number(nextRec.instrumentId)
         : null;
@@ -697,7 +693,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       if (position.patternIndex !== captured.patternIndex) return;
       projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
     };
-  }, [liveEraseState, padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
+  }, [padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
 
   const setStagedCtrlValue = useCallback((index: 0 | 1 | 2, rawValue: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(rawValue)));

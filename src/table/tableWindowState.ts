@@ -1,356 +1,283 @@
 /**
  * SP-M8x Hybrid Music Production Suite
- * table/tableWindowState.ts — 128-step Table windowing (16 rows/page),
- * exact trigger/pause/transport-latched tick resolution with an 8-tick
- * framing highlight window and distinct exact-latched-tick marker,
- * plus independent scroll-settle tick snap helpers.
- * (Subtick magnifier retired per Section 4.)
+ * table/tableWindowState.ts — 512-tick (4 x 128) Table windowing (16 rows/page, 32 pages),
+ * single-instance subtick magnifier (2 before + 0..7 + 2 after),
+ * and Phrase micro-step (-8..+8) latched Table row indicator helpers
  */
 
-export const TABLE_TOTAL_STEPS = 128;
+export const TABLE_BLOCK_SIZE = 128;
+export const TABLE_BLOCK_COUNT = 4;
+export const TABLE_TOTAL_STEPS = TABLE_BLOCK_SIZE * TABLE_BLOCK_COUNT; // 512 ticks (4 x 128)
 export const TABLE_PAGE_SIZE = 16;
-export const TABLE_TOTAL_PAGES = Math.ceil(TABLE_TOTAL_STEPS / TABLE_PAGE_SIZE); // 8 pages (0..7)
-export const FOCUSED_EIGHT_TICK_SPAN = 8;
+export const TABLE_TOTAL_PAGES = Math.ceil(TABLE_TOTAL_STEPS / TABLE_PAGE_SIZE); // 32 pages (0..31)
 export const MIN_MICRO_STEP_OFFSET = -8;
 export const MAX_MICRO_STEP_OFFSET = 8;
 
-export type EightTickHighlightSource =
-  | 'none'
-  | 'phrase-focus'
-  | 'paused-trigger'
-  | 'playback-trigger'
-  | 'transport-cursor';
+/**
+ * Fixed local subtick inspection window: 2 before + 0..7 + 2 after (12 offsets).
+ */
+export const SUBTICK_MAGNIFIER_OFFSETS = [-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+export type SubtickMagnifierOffset = (typeof SUBTICK_MAGNIFIER_OFFSETS)[number];
 
-export interface LatchedMicroOffsetIndicator {
-  phraseStepIndex: number;
-  subTick: number; // 0..7
-  microOffset: number; // Clamped to [-8, +8]
-  exactLatchedTick: number; // Clamped to [0, 127] — exact target tick
-  latchedTableStep: number; // Clamped to [0, 127] — exact target tick alias for compatibility
-  latchedPageIndex: number; // Clamped to [0, 7]
+export interface ViewportRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width?: number;
+  height?: number;
 }
 
-export interface FocusedEightTickWindow {
-  /** Exact latched tick (0..127) corresponding to stepIndex * 8 + subTick + microOffset */
-  exactLatchedTick: number;
-  /** Framing 8-tick window bounds (0..127) around the exact latched tick */
-  startTick: number;
-  endTick: number;
-  source: EightTickHighlightSource;
+export interface TableMagnifierState {
+  isOpen: boolean;
+  anchorStep: number;
+  anchorRect: ViewportRect | null;
+  position: { left: number; top: number } | null;
 }
 
 export interface TableWindowState {
-  tableId: string | null;
-  pageIndex: number; // 0..7
-  followPlayhead: boolean;
-  /** Independent vertical-scroll / row-selection snap state across the 128-tick table */
-  anchorTableStep: number | null; // 0..127
-  latchedStep: number | null; // 0..127
-  /** Trigger/pause/playback/transport-driven 8-tick framing window + exact latched tick */
-  focusedEightWindow: FocusedEightTickWindow | null;
-  latchedIndicator: LatchedMicroOffsetIndicator | null;
-}
-
-export function clampTableStep(step: number): number {
-  if (!Number.isFinite(step)) return 0;
-  return Math.max(0, Math.min(TABLE_TOTAL_STEPS - 1, Math.trunc(step)));
-}
-
-export function clampSubTick(subTick: number): number {
-  if (!Number.isFinite(subTick)) return 0;
-  return Math.max(0, Math.min(7, Math.trunc(subTick)));
-}
-
-export function clampTablePageIndex(pageIndex: number): number {
-  if (!Number.isFinite(pageIndex)) return 0;
-  return Math.max(0, Math.min(TABLE_TOTAL_PAGES - 1, Math.trunc(pageIndex)));
+  pageIndex: number;
+  cursorStep: number;
+  anchorTableStep: number | null;
+  latchedTableStep: number | null;
+  latchedOffset: number | null;
+  magnifier: TableMagnifierState;
 }
 
 export function clampMicroStepOffset(offset: number): number {
   if (!Number.isFinite(offset)) return 0;
-  return Math.max(MIN_MICRO_STEP_OFFSET, Math.min(MAX_MICRO_STEP_OFFSET, Math.trunc(offset)));
+  return Math.max(MIN_MICRO_STEP_OFFSET, Math.min(MAX_MICRO_STEP_OFFSET, Math.round(offset)));
 }
 
-export function getPageStepRange(pageIndex: number): {
-  pageIndex: number;
-  startStep: number;
-  endStep: number;
-} {
-  const safePage = clampTablePageIndex(pageIndex);
-  const startStep = safePage * TABLE_PAGE_SIZE;
-  const endStep = Math.min(TABLE_TOTAL_STEPS - 1, startStep + TABLE_PAGE_SIZE - 1);
-  return { pageIndex: safePage, startStep, endStep };
-}
-
-export function getPageSlice<T>(items: readonly T[], pageIndex: number): T[] {
-  const { startStep, endStep } = getPageStepRange(pageIndex);
-  return items.slice(startStep, endStep + 1);
-}
-
-/**
- * Exact target math:
- *   clamp(stepIndex * stepsPerPhraseStep + subTick + microOffset, 0, 127)
- * Example: stepIndex = 8 (9th step), subTick = 0, microOffset = -3, scale = 8
- *   -> clamp(64 + 0 - 3, 0, 127) = 61 (0-based tick 61 -> row "062").
- */
-export function computeLatchedTableStep(
-  phraseStepIndex: number,
-  microOffset: number,
-  stepsPerPhraseStep: number = 8,
-  subTick: number = 0,
-): number {
-  const safePhraseStep = Math.max(0, Number.isFinite(phraseStepIndex) ? Math.trunc(phraseStepIndex) : 0);
-  const safeSubTick = clampSubTick(subTick);
-  const safeOffset = clampMicroStepOffset(microOffset);
-  const safeScale = Math.max(1, Number.isFinite(stepsPerPhraseStep) ? Math.trunc(stepsPerPhraseStep) : 8);
-  const exactTick = safePhraseStep * safeScale + safeSubTick + safeOffset;
-  return clampTableStep(exactTick);
-}
-
-/**
- * Computes an 8-tick highlight window framing `exactTick` (0..127) while
- * preserving `exactLatchedTick` so the exact triggered/offset tick can be
- * marked distinctly inside the 8-tick window.
- */
-export function computeFocusedEightTickWindow(
-  exactTick: number | null,
-  microOffset: number = 0,
-  source: EightTickHighlightSource = 'phrase-focus',
-  rawBaseTick?: number,
-): FocusedEightTickWindow | null {
-  if (exactTick === null || !Number.isFinite(exactTick)) {
-    return null;
+export function getEffectiveTableStepCount(totalSteps?: number): number {
+  if (typeof totalSteps === 'number' && Number.isFinite(totalSteps) && totalSteps > 0) {
+    return Math.max(TABLE_PAGE_SIZE, Math.floor(totalSteps));
   }
-  const safeOffset = clampMicroStepOffset(microOffset);
-  const resolvedExactTick =
-    typeof rawBaseTick === 'number' && Number.isFinite(rawBaseTick)
-      ? clampTableStep(Math.trunc(rawBaseTick) + safeOffset)
-      : clampTableStep(exactTick);
-
-  // Frame the 8-tick window around the exact latched tick while staying inside [0, 127]
-  const startTick = Math.max(
-    0,
-    Math.min(
-      TABLE_TOTAL_STEPS - FOCUSED_EIGHT_TICK_SPAN,
-      resolvedExactTick - Math.floor(FOCUSED_EIGHT_TICK_SPAN / 2),
-    ),
-  );
-  const endTick = Math.min(TABLE_TOTAL_STEPS - 1, startTick + FOCUSED_EIGHT_TICK_SPAN - 1);
-
-  return {
-    exactLatchedTick: resolvedExactTick,
-    startTick,
-    endTick,
-    source,
-  };
+  return TABLE_TOTAL_STEPS;
 }
 
-export function createInitialTableWindowState(tableId: string | null = null): TableWindowState {
+export function getEffectiveTablePageCount(totalSteps?: number): number {
+  return Math.max(1, Math.ceil(getEffectiveTableStepCount(totalSteps) / TABLE_PAGE_SIZE));
+}
+
+export function clampTableStep(step: number, totalSteps?: number): number {
+  const maxStep = Math.max(0, getEffectiveTableStepCount(totalSteps) - 1);
+  if (!Number.isFinite(step)) return 0;
+  return Math.max(0, Math.min(maxStep, Math.floor(step)));
+}
+
+export function clampTablePageIndex(pageIndex: number, totalSteps?: number): number {
+  const maxPage = Math.max(0, getEffectiveTablePageCount(totalSteps) - 1);
+  if (!Number.isFinite(pageIndex)) return 0;
+  return Math.max(0, Math.min(maxPage, Math.floor(pageIndex)));
+}
+
+export function getTableBlockIndex(step: number): number {
+  const clamped = clampTableStep(step);
+  return Math.max(0, Math.min(TABLE_BLOCK_COUNT - 1, Math.floor(clamped / TABLE_BLOCK_SIZE)));
+}
+
+export function createInitialTableWindowState(initialStep = 0): TableWindowState {
+  const clampedStep = clampTableStep(initialStep);
   return {
-    tableId,
-    pageIndex: 0,
-    followPlayhead: true,
+    pageIndex: clampTablePageIndex(Math.floor(clampedStep / TABLE_PAGE_SIZE)),
+    cursorStep: clampedStep,
     anchorTableStep: null,
-    latchedStep: null,
-    focusedEightWindow: null,
-    latchedIndicator: null,
+    latchedTableStep: null,
+    latchedOffset: null,
+    magnifier: {
+      isOpen: false,
+      anchorStep: clampedStep,
+      anchorRect: null,
+      position: null,
+    },
   };
 }
 
-export function setTablePage(state: TableWindowState, nextPageIndex: number): TableWindowState {
-  const clampedPage = clampTablePageIndex(nextPageIndex);
-  return {
-    ...state,
-    pageIndex: clampedPage,
-    followPlayhead: false,
-  };
-}
-
-/**
- * Updates the 8-tick framing window + exact latched tick for pause, playback
- * trigger snap, or transport cursor fallback without disturbing independent
- * scroll-snap state.
- */
-export function syncEightTickCursorHighlight(
+export function setTablePage(
   state: TableWindowState,
-  params: {
-    isPlaying: boolean;
-    isPaused: boolean;
-    transportTick: number | null;
-    triggeredStepIndex?: number | null;
-    triggeredSubTick?: number | null;
-    triggeredMicroOffset?: number;
-    syncPage?: boolean;
-  },
+  nextPageIndex: number,
+  totalSteps?: number,
 ): TableWindowState {
-  if (!params.isPlaying && !params.isPaused) {
-    return state;
-  }
-
-  const hasTriggeredStep =
-    typeof params.triggeredStepIndex === 'number' &&
-    Number.isFinite(params.triggeredStepIndex) &&
-    params.triggeredStepIndex >= 0;
-
-  let nextWindow: FocusedEightTickWindow | null = null;
-  let nextIndicator: LatchedMicroOffsetIndicator | null = null;
-
-  if (hasTriggeredStep) {
-    const safeStep = Math.max(0, Math.trunc(params.triggeredStepIndex!));
-    const safeSubTick = clampSubTick(params.triggeredSubTick ?? 0);
-    const safeOffset = clampMicroStepOffset(params.triggeredMicroOffset ?? 0);
-    const exactTick = computeLatchedTableStep(safeStep, safeOffset, FOCUSED_EIGHT_TICK_SPAN, safeSubTick);
-    const nextSource: EightTickHighlightSource = params.isPaused ? 'paused-trigger' : 'playback-trigger';
-    nextWindow = computeFocusedEightTickWindow(exactTick, 0, nextSource);
-    const latchedPageIndex = Math.floor(exactTick / TABLE_PAGE_SIZE);
-    nextIndicator = {
-      phraseStepIndex: safeStep,
-      subTick: safeSubTick,
-      microOffset: safeOffset,
-      exactLatchedTick: exactTick,
-      latchedTableStep: exactTick,
-      latchedPageIndex,
-    };
-  } else if (
-    typeof params.transportTick === 'number' &&
-    Number.isFinite(params.transportTick) &&
-    params.transportTick >= 0
-  ) {
-    const cursorTick = clampTableStep(params.transportTick);
-    nextWindow = computeFocusedEightTickWindow(cursorTick, 0, 'transport-cursor');
-    nextIndicator = null;
-  }
-
-  if (!nextWindow) return state;
-
-  const targetPage =
-    params.syncPage && state.followPlayhead
-      ? clampTablePageIndex(Math.floor(nextWindow.exactLatchedTick / TABLE_PAGE_SIZE))
-      : state.pageIndex;
-
-  const prevWin = state.focusedEightWindow;
-  const prevInd = state.latchedIndicator;
-  const unchanged =
-    prevWin?.exactLatchedTick === nextWindow.exactLatchedTick &&
-    prevWin?.startTick === nextWindow.startTick &&
-    prevWin?.endTick === nextWindow.endTick &&
-    prevWin?.source === nextWindow.source &&
-    prevInd?.phraseStepIndex === nextIndicator?.phraseStepIndex &&
-    prevInd?.subTick === nextIndicator?.subTick &&
-    prevInd?.microOffset === nextIndicator?.microOffset &&
-    prevInd?.exactLatchedTick === nextIndicator?.exactLatchedTick &&
-    state.pageIndex === targetPage;
-
-  if (unchanged) return state;
-
+  const pageIndex = clampTablePageIndex(nextPageIndex, totalSteps);
+  const pageStart = pageIndex * TABLE_PAGE_SIZE;
+  const pageEnd = Math.min(getEffectiveTableStepCount(totalSteps) - 1, pageStart + TABLE_PAGE_SIZE - 1);
+  const cursorStep =
+    state.cursorStep < pageStart || state.cursorStep > pageEnd ? pageStart : state.cursorStep;
   return {
     ...state,
-    pageIndex: targetPage,
-    focusedEightWindow: nextWindow,
-    latchedIndicator: nextIndicator,
+    pageIndex,
+    cursorStep,
+  };
+}
+
+export function snapTableWindowToTick(
+  state: TableWindowState,
+  tick: number,
+  totalSteps?: number,
+): TableWindowState {
+  const clampedTick = clampTableStep(tick, totalSteps);
+  const pageIndex = clampTablePageIndex(Math.floor(clampedTick / TABLE_PAGE_SIZE), totalSteps);
+  return {
+    ...state,
+    pageIndex,
+    cursorStep: clampedTick,
+    anchorTableStep: clampedTick,
   };
 }
 
 export function syncPlayheadToTableWindow(
   state: TableWindowState,
-  activeTick: number,
-  isPlaying: boolean,
+  playheadTick: number,
+  followPlayhead = true,
+  totalSteps?: number,
 ): TableWindowState {
-  if (!isPlaying || !state.followPlayhead) return state;
-  const safeTick = clampTableStep(activeTick);
-  const cursorWindow = computeFocusedEightTickWindow(safeTick, 0, 'transport-cursor');
-  const targetPage = Math.floor(safeTick / TABLE_PAGE_SIZE);
-
-  if (
-    targetPage === state.pageIndex &&
-    state.focusedEightWindow?.exactLatchedTick === cursorWindow?.exactLatchedTick &&
-    state.focusedEightWindow?.startTick === cursorWindow?.startTick &&
-    state.focusedEightWindow?.endTick === cursorWindow?.endTick &&
-    state.focusedEightWindow?.source === 'transport-cursor'
-  ) {
-    return state;
+  if (playheadTick < 0 || !Number.isFinite(playheadTick)) return state;
+  const clampedTick = clampTableStep(playheadTick, totalSteps);
+  if (!followPlayhead) {
+    return {
+      ...state,
+      cursorStep: clampedTick,
+    };
   }
-
+  const pageIndex = clampTablePageIndex(Math.floor(clampedTick / TABLE_PAGE_SIZE), totalSteps);
   return {
     ...state,
-    pageIndex: targetPage,
-    focusedEightWindow: cursorWindow,
+    pageIndex,
+    cursorStep: clampedTick,
   };
 }
 
-/**
- * Latches a Table row/window to a Phrase step + subtick (0..7) + micro-step
- * offset (-8..+8) using `clamp(stepIndex * 8 + subTick + microOffset, 0, 127)`,
- * frames it with an 8-tick window, and brings the target 16-row page into view
- * unless `options.preservePage` is set.
- */
+export function computeLatchedTableStep(
+  phraseStepIndex: number,
+  microStepOffset: number,
+  subticksPerStep = 8,
+  totalSteps?: number,
+): { stepIndex: number; offset: number; pageIndex: number } {
+  const safeSubticksPerStep = Math.max(1, Math.floor(subticksPerStep));
+  const safePhraseStep = Math.max(0, Math.floor(Number.isFinite(phraseStepIndex) ? phraseStepIndex : 0));
+  const offset = clampMicroStepOffset(microStepOffset);
+  const rawTick = safePhraseStep * safeSubticksPerStep + offset;
+  const stepIndex = clampTableStep(rawTick, totalSteps);
+  const pageIndex = clampTablePageIndex(Math.floor(stepIndex / TABLE_PAGE_SIZE), totalSteps);
+  return { stepIndex, offset, pageIndex };
+}
+
 export function latchTableRowToMicroOffset(
   state: TableWindowState,
   phraseStepIndex: number,
-  microOffset: number,
-  stepsPerPhraseStep: number = 8,
-  options: { preservePage?: boolean; subTick?: number } = {},
+  microStepOffset: number,
+  subticksPerStep = 8,
+  totalSteps?: number,
 ): TableWindowState {
-  const safePhraseStep = Math.max(0, Number.isFinite(phraseStepIndex) ? Math.trunc(phraseStepIndex) : 0);
-  const safeSubTick = clampSubTick(options.subTick ?? 0);
-  const safeOffset = clampMicroStepOffset(microOffset);
-  const exactLatchedTick = computeLatchedTableStep(
-    safePhraseStep,
-    safeOffset,
-    stepsPerPhraseStep,
-    safeSubTick,
-  );
-  const focusedEightWindow = computeFocusedEightTickWindow(
-    exactLatchedTick,
-    0,
-    'phrase-focus',
-  );
-  const latchedPageIndex = Math.floor(exactLatchedTick / TABLE_PAGE_SIZE);
-
+  const latched = computeLatchedTableStep(phraseStepIndex, microStepOffset, subticksPerStep, totalSteps);
   return {
     ...state,
-    pageIndex: options.preservePage ? state.pageIndex : latchedPageIndex,
-    followPlayhead: false,
-    anchorTableStep: exactLatchedTick,
-    latchedStep: exactLatchedTick,
-    focusedEightWindow,
-    latchedIndicator: {
-      phraseStepIndex: safePhraseStep,
-      subTick: safeSubTick,
-      microOffset: safeOffset,
-      exactLatchedTick,
-      latchedTableStep: exactLatchedTick,
-      latchedPageIndex,
+    pageIndex: latched.pageIndex,
+    cursorStep: latched.stepIndex,
+    anchorTableStep: latched.stepIndex,
+    latchedTableStep: latched.stepIndex,
+    latchedOffset: latched.offset,
+  };
+}
+
+export function computeFocusedEightTickWindow(
+  centerStep: number,
+  totalSteps?: number,
+): { start: number; end: number; ticks: number[] } {
+  const maxSteps = getEffectiveTableStepCount(totalSteps);
+  const clampedCenter = clampTableStep(centerStep, maxSteps);
+  const windowSize = Math.min(8, maxSteps);
+  const start = Math.max(0, Math.min(maxSteps - windowSize, clampedCenter - Math.floor(windowSize / 2)));
+  const end = Math.min(maxSteps - 1, start + windowSize - 1);
+  const ticks: number[] = [];
+  for (let t = start; t <= end; t++) ticks.push(t);
+  return { start, end, ticks };
+}
+
+export function syncEightTickCursorHighlight(
+  cursorStep: number,
+  totalSteps?: number,
+): { start: number; end: number; activeStep: number; ticks: number[] } {
+  const activeStep = clampTableStep(cursorStep, totalSteps);
+  const win = computeFocusedEightTickWindow(activeStep, totalSteps);
+  return {
+    ...win,
+    activeStep,
+  };
+}
+
+export function buildMagnifierSubticks(
+  anchorStep: number,
+  totalSteps?: number,
+): Array<{ tick: number; relOffset: number; inBounds: boolean }> {
+  const maxSteps = getEffectiveTableStepCount(totalSteps);
+  const base = Math.floor(Number.isFinite(anchorStep) ? anchorStep : 0);
+  return SUBTICK_MAGNIFIER_OFFSETS.map((relOffset) => {
+    const tick = base + relOffset;
+    return {
+      tick,
+      relOffset,
+      inBounds: tick >= 0 && tick < maxSteps,
+    };
+  });
+}
+
+export function clampPopoverPosition(
+  anchorRect: ViewportRect | null,
+  viewport: { width: number; height: number },
+  popoverSize = { width: 220, height: 180 },
+  margin = 8,
+): { left: number; top: number } {
+  const vw = Math.max(240, viewport.width);
+  const vh = Math.max(240, viewport.height);
+  if (!anchorRect) {
+    return {
+      left: Math.max(margin, vw - popoverSize.width - margin),
+      top: Math.max(margin, Math.round((vh - popoverSize.height) / 2)),
+    };
+  }
+  const preferredRight = anchorRect.right + margin;
+  const fallbackLeft = anchorRect.left - popoverSize.width - margin;
+  const left =
+    preferredRight + popoverSize.width <= vw - margin
+      ? preferredRight
+      : Math.max(margin, Math.min(vw - popoverSize.width - margin, fallbackLeft));
+  const top = Math.max(
+    margin,
+    Math.min(vh - popoverSize.height - margin, anchorRect.top),
+  );
+  return { left, top };
+}
+
+export function openSubtickMagnifier(
+  state: TableWindowState,
+  anchorStep: number,
+  anchorRect: ViewportRect | null = null,
+  viewport = { width: 1024, height: 768 },
+  totalSteps?: number,
+): TableWindowState {
+  const clampedStep = clampTableStep(anchorStep, totalSteps);
+  return {
+    ...state,
+    pageIndex: clampTablePageIndex(Math.floor(clampedStep / TABLE_PAGE_SIZE), totalSteps),
+    cursorStep: clampedStep,
+    magnifier: {
+      isOpen: true,
+      anchorStep: clampedStep,
+      anchorRect,
+      position: clampPopoverPosition(anchorRect, viewport),
     },
   };
 }
 
-/**
- * Snaps/latches to the nearest tick row when vertical scrolling or cascade
- * movement settles across the 128-tick table, independently of the 8-tick
- * trigger/transport framing window.
- */
-export function snapTableWindowToTick(
-  state: TableWindowState,
-  tick: number,
-  options: { syncPage?: boolean } = {},
-): TableWindowState {
-  const safeTick = clampTableStep(tick);
-  const nextPage = options.syncPage ? Math.floor(safeTick / TABLE_PAGE_SIZE) : state.pageIndex;
-
+export function closeMagnifier(state: TableWindowState): TableWindowState {
+  if (!state.magnifier.isOpen) return state;
   return {
     ...state,
-    pageIndex: clampTablePageIndex(nextPage),
-    followPlayhead: false,
-    anchorTableStep: safeTick,
-    latchedStep: safeTick,
-    latchedIndicator: state.latchedIndicator
-      ? {
-          ...state.latchedIndicator,
-          exactLatchedTick: safeTick,
-          latchedTableStep: safeTick,
-          latchedPageIndex: clampTablePageIndex(nextPage),
-        }
-      : null,
+    magnifier: {
+      ...state.magnifier,
+      isOpen: false,
+    },
   };
 }
