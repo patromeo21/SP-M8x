@@ -62,42 +62,25 @@ const VOICE_CODES = new Set<string>(['FL', 'DL', 'PS', 'OFF']);
 const PUNCH_IN_CODES = new Set<string>(['PM', 'LF', 'BC', 'OFF']);
 
 const NOTE_SEMITONES: Record<string, number> = {
-  C: 0,
-  'C#': 1,
-  DB: 1,
-  D: 2,
-  'D#': 3,
-  EB: 3,
-  E: 4,
-  F: 5,
-  'F#': 6,
-  GB: 6,
-  G: 7,
-  'G#': 8,
-  AB: 8,
-  A: 9,
-  'A#': 10,
-  BB: 10,
-  B: 11,
+  C: 0, 'C#': 1, DB: 1, D: 2, 'D#': 3, EB: 3, E: 4, F: 5,
+  'F#': 6, GB: 6, G: 7, 'G#': 8, AB: 8, A: 9, 'A#': 10, BB: 10, B: 11,
 };
 
-function toInstrumentNumberOrNull(raw: number | string | null | undefined): number | null {
+const toInstrumentNumberOrNull = (raw: number | string | null | undefined): number | null => {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : null;
-}
+};
 
-function clampSubTickOffset(raw: unknown, boundary = false): number {
+// Preserve full -8..+8 signed offset even at loop boundaries so -8 never collapses to 0.
+function clampSubTickOffset(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
-  const rounded = Math.round(raw);
-  return boundary ? Math.max(0, Math.min(8, rounded)) : Math.max(-8, Math.min(8, rounded));
+  return Math.max(-8, Math.min(8, Math.round(raw)));
 }
 
-function clampFxValue(raw: unknown): number | undefined {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
-  return Math.max(0, Math.min(127, Math.round(raw)));
-}
+const clampFxValue = (raw: unknown): number | undefined =>
+  typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(127, Math.round(raw))) : undefined;
 
 function normalizeVoiceFxCode(raw: unknown): VoiceSlotFxCode | undefined {
   if (typeof raw !== 'string' || raw === '' || raw === '00') return undefined;
@@ -138,7 +121,6 @@ function noteToSemitoneOffset(note: string): number {
   const pitchClass = NOTE_SEMITONES[match[1]];
   const octave = Number(match[2]);
   if (pitchClass === undefined || !Number.isFinite(octave)) return 0;
-  // C4 (octave 4, pitchClass 0) = 0 semitone offset
   return (octave - 4) * 12 + pitchClass;
 }
 
@@ -164,10 +146,8 @@ function resolveEventRange(
   if (sliceIndex !== undefined && Array.isArray(settings.sliceMarkers)) {
     return sliceRange(settings.sliceMarkers, sliceIndex, buffer.length);
   }
-  const startPct =
-    typeof settings.startPct === 'number' && Number.isFinite(settings.startPct) ? settings.startPct : 0;
-  const endPct =
-    typeof settings.endPct === 'number' && Number.isFinite(settings.endPct) ? settings.endPct : 100;
+  const startPct = typeof settings.startPct === 'number' && Number.isFinite(settings.startPct) ? settings.startPct : 0;
+  const endPct = typeof settings.endPct === 'number' && Number.isFinite(settings.endPct) ? settings.endPct : 100;
   return rangeFromPercent(startPct, endPct, buffer.length);
 }
 
@@ -194,21 +174,14 @@ function buildTableModulation(
     const fx = toVoiceFxCommand(row.fx, row.fxValue);
     const fx2 = toVoiceFxCommand(row.fx2, row.fx2Value);
     const punchIn = toPunchInCommand(row.fx3, row.fx3Value);
-    const semitoneOffset =
-      typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
+    const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
     const volume =
       typeof row.volume === 'number' && Number.isFinite(row.volume)
         ? Math.max(0, Math.min(1, row.volume / 127))
         : undefined;
 
-    if (
-      fx !== undefined ||
-      fx2 !== undefined ||
-      punchIn !== undefined ||
-      semitoneOffset !== undefined ||
-      volume !== undefined
-    ) {
-      const tickOffset = clampSubTickOffset(row.subTickOffset, false);
+    if (fx !== undefined || fx2 !== undefined || punchIn !== undefined || semitoneOffset !== undefined || volume !== undefined) {
+      const tickOffset = clampSubTickOffset(row.subTickOffset);
       const offsetSec = Math.max(0, sub * subTickSec + (tickOffset * subTickSec) / SUBTICKS_PER_STEP);
       modulation.push({
         offset: offsetSec,
@@ -230,9 +203,7 @@ export class TrackerBridge {
 
   setPadSettingsProvider(provider: PadSettingsProvider | null): void {
     this.provider = provider;
-    if (!provider) {
-      this.stopAllGateVoices();
-    }
+    if (!provider) this.stopAllGateVoices();
   }
 
   triggerEvent(
@@ -241,23 +212,23 @@ export class TrackerBridge {
     trackIndex = 0,
     event?: BridgeStepEvent,
     stepDuration = 0.125,
-    boundary = false,
+    _boundary = false,
+    stepIndex = 0,
   ): void {
     const note = event?.note ?? step.note;
-    const rawInstrumentId = toInstrumentNumberOrNull(
-      event?.instrumentId ?? event?.padId ?? step.instrumentId,
-    );
-    if (!note || note === '---') return;
-    if (rawInstrumentId === null) return;
+    const rawInstrumentId = toInstrumentNumberOrNull(event?.instrumentId ?? event?.padId ?? step.instrumentId);
+    if (!note || note === '---' || rawInstrumentId === null) return;
 
     const padId = instrumentIdToPadId(rawInstrumentId);
     if (!padId) return;
 
     const ctx = audioEngine.getContext();
-    const rawOffset = event?.subTickOffset ?? step.subTickOffset;
-    const clampedOffset = clampSubTickOffset(rawOffset, boundary);
+    const safeDuration = Math.max(0.001, stepDuration);
+    const clampedOffset = clampSubTickOffset(event?.subTickOffset ?? step.subTickOffset);
     const baseTime = Number.isFinite(time) ? time : (ctx?.currentTime ?? 0);
-    const shiftedTime = baseTime + (clampedOffset * Math.max(0.001, stepDuration)) / SUBTICKS_PER_STEP;
+    const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP;
+
+    if (ctx && shiftedTime < ctx.currentTime - safeDuration) return;
     const when = ctx ? Math.max(ctx.currentTime, shiftedTime) : Math.max(0, shiftedTime);
 
     const settings = this.provider?.(padId);
@@ -285,35 +256,25 @@ export class TrackerBridge {
           ? Math.max(0, Math.min(1, step.velocity / 127))
           : 1;
 
-    const effectiveSliceIndex = step.sliceIndex ?? event?.sliceIndex;
-    const range = resolveEventRange(
-      settings ?? {},
-      buffer,
-      event,
-      effectiveSliceIndex,
-    );
+    const range = resolveEventRange(settings ?? {}, buffer, event, step.sliceIndex ?? event?.sliceIndex);
     if (!range) return;
 
     const sampleRate = buffer.sampleRate || ctx.sampleRate || 44100;
     const startFrame = Math.max(0, Math.min(buffer.length - 1, range.start));
     const endFrame = Math.max(startFrame + 1, Math.min(buffer.length, range.end));
-    const sliceStartSec = startFrame / sampleRate;
-    const sliceEndSec = endFrame / sampleRate;
 
     const padData = projectController.getState().sampler.pads[padId];
     const gateKey = `${routedTrack}:${padId}`;
-    if (playMode === 'gate') {
-      this.stopGateVoice(gateKey);
-    }
+    if (playMode === 'gate') this.stopGateVoice(gateKey);
 
     const fx = toVoiceFxCommand(event?.fx ?? step.fx, event?.fxValue ?? step.fxValue);
     const fx2 = toVoiceFxCommand(event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value);
     const punchIn = toPunchInCommand(event?.fx3 ?? step.fx3, event?.fx3Value ?? step.fx3Value);
-    const modulation = buildTableModulation(step.tableId, 0, stepDuration);
+    const modulation = buildTableModulation(step.tableId, stepIndex, safeDuration);
 
     const voiceId = audioEngine.triggerPad(padId, {
-      sliceStart: sliceStartSec,
-      sliceEnd: sliceEndSec,
+      sliceStart: startFrame / sampleRate,
+      sliceEnd: endFrame / sampleRate,
       volume: velocityNorm,
       semitoneOffset: (settings?.pitch ?? 0) + semitoneOffset,
       loop: playMode === 'loop',
@@ -344,9 +305,7 @@ export class TrackerBridge {
   }
 
   stopAllGateVoices(): void {
-    for (const stop of this.activeGateVoices.values()) {
-      stop();
-    }
+    for (const stop of this.activeGateVoices.values()) stop();
     this.activeGateVoices.clear();
   }
 
@@ -365,8 +324,7 @@ export class TrackerBridge {
   ): void {
     const state = projectController.getState();
     const pattern =
-      state.tracker.patterns[patternIndex] ??
-      state.tracker.patterns[state.settings.activePatternIndex];
+      state.tracker.patterns[patternIndex] ?? state.tracker.patterns[state.settings.activePatternIndex];
     if (!pattern) return;
 
     const effectiveDuration =
@@ -377,9 +335,7 @@ export class TrackerBridge {
       if (!track || !allowedTracks.has(track.id)) continue;
 
       const inRmxRange =
-        rmxScope !== undefined &&
-        track.id >= rmxScope.firstTrack &&
-        track.id <= rmxScope.lastTrack;
+        rmxScope !== undefined && track.id >= rmxScope.firstTrack && track.id <= rmxScope.lastTrack;
       const effectiveStepIdx = inRmxRange ? rmxScope.stepIndex : stepIndex;
       const steps = track.steps;
       if (!steps || steps.length === 0) continue;
@@ -388,24 +344,10 @@ export class TrackerBridge {
 
       if (Array.isArray(step.events) && step.events.length > 0) {
         for (const ev of step.events) {
-          this.triggerEvent(
-            step,
-            stepTime,
-            track.id,
-            ev as BridgeStepEvent,
-            effectiveDuration,
-            boundary,
-          );
+          this.triggerEvent(step, stepTime, track.id, ev as BridgeStepEvent, effectiveDuration, boundary, effectiveStepIdx);
         }
       } else {
-        this.triggerEvent(
-          step,
-          stepTime,
-          track.id,
-          undefined,
-          effectiveDuration,
-          boundary,
-        );
+        this.triggerEvent(step, stepTime, track.id, undefined, effectiveDuration, boundary, effectiveStepIdx);
       }
     }
   }
