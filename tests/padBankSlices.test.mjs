@@ -35,6 +35,7 @@ test('restored slices share a single decode and each receives the buffer', async
   let holdAssignment = false;
   let finishAssignment;
   const stopped = [];
+  const gateReleases = [];
   let nextVoice = 0;
   const triggered = [];
   const savedSettings = [];
@@ -44,7 +45,7 @@ test('restored slices share a single decode and each receives the buffer', async
     setPadBuffer: (id, value) => registered.set(id, value), clearPadBuffer: (id) => registered.delete(id),
     triggerPad: (id, options) => { const voice = `voice${++nextVoice}`; triggered.push({ id, options, voice }); return voice; },
     getContext: () => ({ currentTime: 10 }),
-    releaseGatedVoice: (id) => stopped.push(id),
+    releaseGatedVoice: (id, time, useAdsrRelease) => { stopped.push(id); gateReleases.push({ id, time, useAdsrRelease }); },
     stopVoice: (id) => stopped.push(id), stopAllVoices: () => {},
   };
   const storage = {
@@ -98,8 +99,21 @@ test('restored slices share a single decode and each receives the buffer', async
     const releaseGate = api.triggerPad('A1');
     await flush();
     const gateVoice = triggered.at(-1).voice;
+    assert.equal(triggered.at(-1).options.gated, true, 'Gate remains enabled for polyphonic pads');
     releaseGate();
     assert.deepEqual(stopped, [gateVoice], 'only the newly triggered gate voice stops on release');
+    assert.equal(gateReleases.at(-1).useAdsrRelease, false, 'direct Gate release uses the short stop fade');
+    const firstGateRelease = api.triggerPad('A1');
+    await flush();
+    const firstGateVoice = triggered.at(-1).voice;
+    const secondGateRelease = api.triggerPad('A1');
+    await flush();
+    const secondGateVoice = triggered.at(-1).voice;
+    firstGateRelease();
+    assert.equal(stopped.at(-1), firstGateVoice, 'same-pad pointers release their own voices');
+    assert.notEqual(stopped.at(-1), secondGateVoice, 'a stale release cannot stop a newer voice');
+    secondGateRelease();
+    assert.equal(stopped.at(-1), secondGateVoice);
     api.triggerPad('A1', undefined, -7);
     await flush();
     assert.equal(triggered.at(-1).options.semitoneOffset, -7, 'chromatic offset is applied to playback');

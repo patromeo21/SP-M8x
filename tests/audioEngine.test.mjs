@@ -224,11 +224,17 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   const sameTrackGate = audioEngine.triggerPad('A1', { gated: true, trackIndex: 2 });
   const differentTrackGate = audioEngine.triggerPad('A2', { gated: true, trackIndex: 3 });
   const replacementGate = audioEngine.triggerPad('A2', { gated: true, trackIndex: 2 });
-  assert.equal(audioEngine.activeVoices.get(sameTrackGate).source.stopTime, 100.004,
-    'a gate on another pad replaces the previous gate on the same track');
+  assert.equal(audioEngine.activeVoices.get(sameTrackGate).source.stopTime, undefined,
+    'a gate on another pad does not replace a voice on the same track');
   assert.equal(audioEngine.activeVoices.get(differentTrackGate).source.stopTime, undefined,
     'gate replacement never bleeds across tracks');
   assert.equal(audioEngine.activeVoices.get(replacementGate).source.stopTime, undefined);
+  audioEngine.releaseGatedVoice(replacementGate, context.currentTime);
+  assert.equal(audioEngine.activeVoices.get(sameTrackGate).source.stopTime, undefined,
+    'releasing one gated voice leaves another pad sounding');
+  assert.equal(audioEngine.activeVoices.get(differentTrackGate).source.stopTime, undefined,
+    'releasing one gated voice leaves another track sounding');
+  assert.equal(audioEngine.activeVoices.get(replacementGate).source.stopTime, context.currentTime + 0.004);
 
   const chokeOld = audioEngine.triggerPad('A1', { chokeGroup: 3 });
   const chokeFuture = audioEngine.triggerPad('A2', { chokeGroup: 3, scheduledTime: 101 });

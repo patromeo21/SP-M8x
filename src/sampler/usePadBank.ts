@@ -429,13 +429,12 @@ export function usePadBank(): PadBankApi {
       if (!range) throw new Error(`Invalid slice markers for ${padId}.`);
       const { start, end } = range;
       const padProjectMeta = projectController.getState().sampler.pads[padId];
-      const isPolyphonic = padProjectMeta?.isPolyphonic !== false;
       const voiceId = audioEngine.triggerPad(padId, {
         sliceStart: start / buffer.sampleRate,
         sliceEnd: (playThrough && resolvedSlice !== undefined ? buffer.length : end) / buffer.sampleRate,
         semitoneOffset: current.pitch + semitoneOffset,
         loop: mode === 'loop',
-        gated: mode === 'gate' && !isPolyphonic,
+        gated: mode === 'gate',
         padVolume: padProjectMeta?.volume ?? 1,
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
@@ -459,7 +458,7 @@ export function usePadBank(): PadBankApi {
       if (released) return;
       released = true;
       if (gateVoice) {
-        audioEngine.releaseGatedVoice(gateVoice, audioEngine.getContext()?.currentTime ?? 0);
+        audioEngine.releaseGatedVoice(gateVoice, audioEngine.getContext()?.currentTime ?? 0, false);
         gateVoice = null;
       }
       activeGates.current.delete(release);

@@ -56,12 +56,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   const [copyTargetPadIds, setCopyTargetPadIds] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('');
   const [localEraseHeld, setLocalEraseHeld] = useState(false);
-  const pointerTriggeredPadRef = useRef<string | null>(null);
-  const pointerClearTimerRef = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    if (pointerClearTimerRef.current !== null) window.clearTimeout(pointerClearTimerRef.current);
-  }, []);
+  const activePadPointersRef = useRef(new Map<number, () => void>());
 
   const effectiveEraseHeld = onToggleEraseHold ? isEraseHeld : localEraseHeld;
   const effectivePlayMode: PadPlayMode = padPlayMode === ('CHORD' as PadPlayMode) ? 'BANK_64' : padPlayMode;
@@ -95,6 +90,34 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       projectController.setLiveErasePadHold(false);
     }
   }, []);
+
+  const releasePadPointer = useCallback((pointerId: number) => {
+    const release = activePadPointersRef.current.get(pointerId);
+    if (!release) return;
+    activePadPointersRef.current.delete(pointerId);
+    release();
+  }, []);
+
+  const releaseAllPadPointers = useCallback(() => {
+    for (const pointerId of activePadPointersRef.current.keys()) releasePadPointer(pointerId);
+  }, [releasePadPointer]);
+
+  useEffect(() => {
+    const releaseInterruptedPads = () => {
+      releaseAllPadPointers();
+      releasePadHold();
+    };
+    const releaseHiddenPads = () => {
+      if (document.visibilityState === 'hidden') releaseInterruptedPads();
+    };
+    window.addEventListener('blur', releaseInterruptedPads);
+    document.addEventListener('visibilitychange', releaseHiddenPads);
+    return () => {
+      window.removeEventListener('blur', releaseInterruptedPads);
+      document.removeEventListener('visibilitychange', releaseHiddenPads);
+      releaseAllPadPointers();
+    };
+  }, [releaseAllPadPointers, releasePadHold]);
 
   const adjustSelectedPadPitch = useCallback((delta: number) => {
     if (!selectedPadId) return;
@@ -205,7 +228,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     const canPlayActivePadSlices = sliActive && effectivePlayMode === 'BANK_64' && activeSliceCount >= 1 && Boolean(selectedSlot?.buffer);
     const targetPadId = canPlayActivePadSlices && selectedPadId ? selectedPadId : padId;
     const resolvedSliceIndex = canPlayActivePadSlices ? ((padIndex - 1) % activeSliceCount) + 1 : undefined;
-    void triggerPad(targetPadId, undefined, semitoneOffset, undefined, resolvedSliceIndex, false);
+    return triggerPad(targetPadId, undefined, semitoneOffset, undefined, resolvedSliceIndex, false);
   }, [
     activePatternIndex, activeStepIndex, activeSubtickIndex, chromaticRootOffset, copySourcePadId,
     deleteMode, effectiveEraseHeld, effectivePlayMode, isRecording, isTransportPlaying,
@@ -276,27 +299,30 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           const hasSample = Boolean(slot?.buffer || slot?.sampleKey);
           return (
             <button key={padId} type="button"
-              onPointerDown={() => {
+              onPointerDown={(event) => {
                 if (effectiveEraseHeld) projectController.setLiveErasePadHold(true, padId);
                 if (!deleteMode && !copySourcePadId && !effectiveEraseHeld) {
-                  pointerTriggeredPadRef.current = padId;
-                  if (pointerClearTimerRef.current !== null) window.clearTimeout(pointerClearTimerRef.current);
-                  pointerClearTimerRef.current = window.setTimeout(() => {
-                    if (pointerTriggeredPadRef.current === padId) pointerTriggeredPadRef.current = null;
-                    pointerClearTimerRef.current = null;
-                  }, 300);
-                  handlePadPress(padId, padIndex);
+                  releasePadPointer(event.pointerId);
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  const release = handlePadPress(padId, padIndex);
+                  if (release) activePadPointersRef.current.set(event.pointerId, release);
                 }
               }}
-              onPointerUp={releasePadHold}
-              onPointerCancel={releasePadHold}
-              onPointerLeave={releasePadHold}
-              onClick={() => {
-                if (pointerTriggeredPadRef.current === padId) {
-                  pointerTriggeredPadRef.current = null;
-                  if (pointerClearTimerRef.current !== null) { window.clearTimeout(pointerClearTimerRef.current); pointerClearTimerRef.current = null; }
-                  return;
-                }
+              onPointerUp={(event) => {
+                releasePadPointer(event.pointerId);
+                releasePadHold();
+              }}
+              onPointerCancel={(event) => {
+                releasePadPointer(event.pointerId);
+                releasePadHold();
+              }}
+              onLostPointerCapture={(event) => releasePadPointer(event.pointerId)}
+              onPointerLeave={(event) => {
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) releasePadPointer(event.pointerId);
+                releasePadHold();
+              }}
+              onClick={(event) => {
+                if (event.detail !== 0 && !deleteMode && !copySourcePadId && !effectiveEraseHeld) return;
                 handlePadPress(padId, padIndex);
               }}
               aria-label={`Pad ${padId}`}

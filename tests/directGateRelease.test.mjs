@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+
+test('direct Gate release uses a short fade without changing phrase release', async () => {
+  const result = await build({
+    entryPoints: ['src/audio/audioEngine.ts'], bundle: true, write: false, format: 'esm', platform: 'node',
+  });
+  const { audioEngine } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
+  const makeVoice = () => {
+    const calls = [];
+    const gain = {
+      value: 1,
+      cancelAndHoldAtTime(time) { calls.push(['hold', time]); },
+      linearRampToValueAtTime(value, time) { calls.push(['ramp', value, time]); },
+    };
+    const source = { stop(time) { calls.push(['stop', time]); } };
+    return { gated: true, startTime: 1, generationId: 1, slot: { generationId: 1 }, gainNode: { gain }, source, adsr: { releaseMs: 2000 }, calls };
+  };
+  audioEngine.ctx = { currentTime: 10 };
+  const direct = makeVoice();
+  const phrase = makeVoice();
+  audioEngine.activeVoices.set('direct', direct);
+  audioEngine.activeVoices.set('phrase', phrase);
+  audioEngine.releaseGatedVoice('direct', 10, false);
+  audioEngine.releaseGatedVoice('phrase', 10);
+  assert.deepEqual(direct.calls, [['hold', 10], ['ramp', 0, 10.004], ['stop', 10.004]]);
+  assert.deepEqual(phrase.calls, [['hold', 10], ['ramp', 0, 12], ['stop', 12]]);
+});

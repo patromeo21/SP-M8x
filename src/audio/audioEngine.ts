@@ -523,19 +523,6 @@ class AudioEngine {
 
     let targetGainTime = Math.max(options.scheduledTime ?? context.currentTime, context.currentTime);
     const chokeGroup = options.chokeGroup ?? null;
-    if (options.gated) {
-      for (const [voiceId, voice] of this.activeVoices) {
-        if (
-          voice.gated &&
-          voice.trackIndex === trackIndex &&
-          voice.startTime <= targetGainTime &&
-          voice.slot.generationId === voice.generationId &&
-          (voice.stopTime === undefined || voice.stopTime > targetGainTime)
-        ) {
-          this.stopVoiceAt(voiceId, targetGainTime, 0.004, true);
-        }
-      }
-    }
     if (chokeGroup !== null) {
       for (const [voiceId, voice] of this.activeVoices) {
         if (
@@ -809,14 +796,14 @@ class AudioEngine {
     }
   }
 
-  public releaseGatedVoice(voiceId: string, time: number): void {
+  public releaseGatedVoice(voiceId: string, time: number, useAdsrRelease = true): void {
     const voice = this.activeVoices.get(voiceId);
     if (!voice || !voice.gated) return;
     if (time < voice.startTime) {
       this.stopVoice(voiceId);
       return;
     }
-    this.stopVoiceAt(voiceId, time, 0.004, true);
+    this.stopVoiceAt(voiceId, time, 0.004, true, useAdsrRelease);
   }
 
   public releaseTrackGatedVoicesAt(padId: string, trackIndex: number, time: number): void {
