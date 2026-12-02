@@ -233,7 +233,7 @@ function buildTableModulation(
 
 export class TrackerBridge {
   private provider: PadSettingsProvider | null = null;
-  private activeGateVoices = new Map<string, () => void>();
+  private activeGateVoices = new Map<string, (time?: number) => void>();
 
   setPadSettingsProvider(provider: PadSettingsProvider | null): void {
     this.provider = provider;
@@ -273,7 +273,7 @@ export class TrackerBridge {
 
     if (note === 'OFF') {
       audioEngine.releaseTrackGatedVoicesAt(padId, routedTrack, when);
-      this.stopGateVoice(`${routedTrack}:${padId}`);
+      this.stopGateVoice(`${routedTrack}:${padId}`, when);
       return;
     }
 
@@ -299,7 +299,7 @@ export class TrackerBridge {
 
     const padData = projectController.getState().sampler.pads[padId];
     const gateKey = `${routedTrack}:${padId}`;
-    if (playMode === 'gate') this.stopGateVoice(gateKey);
+    if (playMode === 'gate') this.stopGateVoice(gateKey, when);
 
     const fx = toVoiceFxCommand(event?.fx ?? step.fx, event?.fxValue ?? step.fxValue);
     const fx2 = toVoiceFxCommand(event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value);
@@ -325,17 +325,17 @@ export class TrackerBridge {
     });
 
     if (voiceId && playMode === 'gate') {
-      this.activeGateVoices.set(gateKey, () => {
-        audioEngine.releaseGatedVoice(voiceId, audioEngine.getContext()?.currentTime ?? when);
+      this.activeGateVoices.set(gateKey, (releaseTime) => {
+        audioEngine.releaseGatedVoice(voiceId, releaseTime ?? audioEngine.getContext()?.currentTime ?? when);
       });
     }
   }
 
-  stopGateVoice(key: string): void {
+  stopGateVoice(key: string, time?: number): void {
     const stop = this.activeGateVoices.get(key);
     if (!stop) return;
     this.activeGateVoices.delete(key);
-    stop();
+    stop(time);
   }
 
   stopAllGateVoices(): void {
