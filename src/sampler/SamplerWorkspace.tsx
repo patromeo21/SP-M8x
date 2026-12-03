@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BANKS, type PadBankApi, type PadSlot } from './usePadBank';
 import { chopToBankReplacingSingleSource } from './chopToBank';
+import { encodePcm16Wav } from './encodeWav';
 import { PadBankManager } from './PadBankManager';
 import SamplerWorkbench from './SamplerWorkbench';
 import { useInputRecorder } from './useInputRecorder';
@@ -140,37 +141,30 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       const endPct = Math.max(startPct + 0.1, Math.min(100, Number.isFinite(slot.endPct) ? slot.endPct : 100));
       const buffer: AudioBuffer | null = slot.buffer ?? null;
 
-      if (buffer && buffer.length > 0 && typeof AudioContext !== 'undefined') {
+      if (buffer && buffer.length > 0 && typeof AudioBuffer !== 'undefined') {
         const startFrame = Math.max(0, Math.min(buffer.length - 1, Math.floor((startPct / 100) * buffer.length)));
         const endFrame = Math.max(startFrame + 1, Math.min(buffer.length, Math.ceil((endPct / 100) * buffer.length)));
         const croppedLength = endFrame - startFrame;
 
         try {
-          const tempCtx = new AudioContext();
-          const croppedBuffer = tempCtx.createBuffer(
-            buffer.numberOfChannels,
-            croppedLength,
-            buffer.sampleRate,
-          );
+          const croppedBuffer = new AudioBuffer({
+            numberOfChannels: buffer.numberOfChannels,
+            length: croppedLength,
+            sampleRate: buffer.sampleRate,
+          });
           for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-            const src = buffer.getChannelData(ch);
-            const dst = croppedBuffer.getChannelData(ch);
-            dst.set(src.subarray(startFrame, endFrame));
+            croppedBuffer.copyToChannel(buffer.getChannelData(ch).subarray(startFrame, endFrame), ch);
           }
-          void tempCtx.close();
-
-          const fallbackAudio =
-            typeof Blob !== 'undefined'
-              ? new Blob([new Float32Array(croppedLength)], { type: 'application/octet-stream' })
-              : (undefined as unknown as Blob);
-          padBank.loadSample(padId, croppedBuffer, slot.name, fallbackAudio, { keepNormalization: true });
+          // Store the cropped audio itself, so the pad is not silent after a reload.
+          const croppedAudio = encodePcm16Wav(croppedBuffer);
+          padBank.loadSample(padId, croppedBuffer, slot.name, croppedAudio, { keepNormalization: true });
           padBank.updatePad(padId, {
             startPct: 0,
             endPct: 100,
           });
           return;
         } catch {
-          // Fallback to range trim normalization if AudioContext creation is unavailable
+          // Fallback: keep the full sample and trim by range if a buffer cannot be created
         }
       }
 
