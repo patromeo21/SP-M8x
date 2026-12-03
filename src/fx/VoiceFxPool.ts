@@ -13,7 +13,10 @@ export interface VoiceFxCommand {
 export type TableOpcode = VoiceFxCommand;
 
 export interface VoiceFxSlot {
+  /** Envelope stage: written only by the instrument envelope and voice stop/release fades. */
   voiceGain: GainNode;
+  /** Event stage: velocity x Table V x punch-in. Multiplies the envelope, never overwrites it. */
+  eventGain: GainNode;
   padGain: GainNode;
   dryGain: GainNode;
   wetGain: GainNode;
@@ -97,6 +100,7 @@ export class VoiceFxPool {
   constructor(context: AudioContext, destinations: [AudioNode, AudioNode]) {
     this.slots = Array.from({ length: 32 }, () => {
       const voiceGain = context.createGain();
+      const eventGain = context.createGain();
       const padGain = context.createGain();
       const panner = context.createStereoPanner();
       const dryGain = context.createGain();
@@ -124,7 +128,8 @@ export class VoiceFxPool {
       dryGain.gain.value = 1;
       wetGain.gain.value = 0;
 
-      voiceGain.connect(padGain);
+      voiceGain.connect(eventGain);
+      eventGain.connect(padGain);
       padGain.connect(panner);
       panner.connect(dryGain).connect(trackGain);
       panner.connect(filter).connect(shaper).connect(delay).connect(wetGain).connect(trackGain);
@@ -134,6 +139,7 @@ export class VoiceFxPool {
 
       return {
         voiceGain,
+        eventGain,
         padGain,
         panner,
         dryGain,
@@ -153,6 +159,7 @@ export class VoiceFxPool {
     slot.generationId++;
     slot.padId = padId;
     holdAudioParam(slot.voiceGain.gain, time);
+    holdAudioParam(slot.eventGain.gain, time);
     holdAudioParam(slot.padGain.gain, time);
     holdAudioParam(slot.panner.pan, time);
     holdAudioParam(slot.dryGain.gain, time);

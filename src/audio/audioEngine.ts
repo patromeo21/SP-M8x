@@ -555,35 +555,16 @@ class AudioEngine {
     return prepared;
   }
 
-  private applyPunchInAt(
-    voiceGain: GainNode,
-    baseVolume: number,
-    punchIn: PunchInCommand | undefined,
-    time: number,
-    gainChanges: { time: number; gain: number }[],
-  ): void {
-    if (!punchIn) return;
-    if (punchIn.code === 'OFF') {
-      holdAudioParam(voiceGain.gain, time);
-      voiceGain.gain.setValueAtTime(baseVolume, time);
-      gainChanges.push({ time, gain: baseVolume });
-      return;
-    }
-    if (punchIn.code === 'PM') {
-      holdAudioParam(voiceGain.gain, time);
-      voiceGain.gain.setValueAtTime(0, time);
-      gainChanges.push({ time, gain: 0 });
-      return;
-    }
+  /**
+   * Punch-in gain factor for the event stage. undefined = no change.
+   * OFF restores 1 (no punch-in); PM mutes; LF/other duck by their depth.
+   */
+  private punchInFactor(punchIn: PunchInCommand | undefined): number | undefined {
+    if (!punchIn) return undefined;
+    if (punchIn.code === 'OFF') return 1;
+    if (punchIn.code === 'PM') return 0;
     const depth = clamp((punchIn.value ?? 64) / 127, 0, 1);
-    const scaledGain =
-      punchIn.code === 'LF'
-        ? baseVolume * (1 - depth * 0.2)
-        : baseVolume * (1 - depth * 0.35);
-    const clampedGain = clamp(scaledGain, 0, 1);
-    holdAudioParam(voiceGain.gain, time);
-    voiceGain.gain.setValueAtTime(clampedGain, time);
-    gainChanges.push({ time, gain: clampedGain });
+    return punchIn.code === 'LF' ? 1 - depth * 0.2 : 1 - depth * 0.35;
   }
 
   public triggerPad(
@@ -724,26 +705,30 @@ class AudioEngine {
     source.playbackRate.value = baseRate;
 
     const padKey = normalizePadKey(padId);
+    // Gain ownership (Stage 3.3): voiceGain = envelope only (peak 1);
+    // eventGain = velocity x Table V x punch-in, so none overwrites another.
     const voiceGain = slot.voiceGain;
+    const eventGain = slot.eventGain;
     const volume = clamp(options.volume ?? 1, 0, 1);
     const ahdsrEnvelope: AHDSRParams | undefined = options.envelope
       ? normalizeAHDSR(options.envelope)
       : this.padAhdsrEnvelopes.get(padKey);
     const adsr = normalizeAdsrEnvelope(options.adsr ?? this.getPadAdsr(padId));
-    const gainChanges = [{ time: targetGainTime, gain: volume }];
     if (ahdsrEnvelope) {
       validateAHDSR(ahdsrEnvelope);
-      scheduleAHDSR(voiceGain.gain, targetGainTime, volume, ahdsrEnvelope);
+      scheduleAHDSR(voiceGain.gain, targetGainTime, 1, ahdsrEnvelope);
     } else {
-      scheduleAdsr(voiceGain.gain, targetGainTime, volume, adsr);
+      scheduleAdsr(voiceGain.gain, targetGainTime, 1, adsr);
     }
+    let tableVolume = 1;
+    let punchFactor = this.punchInFactor(options.punchIn) ?? 1;
+    const eventGainValue = () => clamp(volume * tableVolume * punchFactor, 0, 1);
+    eventGain.gain.setValueAtTime(eventGainValue(), targetGainTime);
+    const gainChanges = [{ time: targetGainTime, gain: eventGainValue() }];
     const rateChanges: { time: number; rate: number; linear?: boolean }[] = [];
     if (options.fx) this.fxPool.applyTableOpcode(slot, options.fx, targetGainTime);
     if (options.fx2 && options.fx2.code !== options.fx?.code) {
       this.fxPool.applyTableOpcode(slot, options.fx2, targetGainTime);
-    }
-    if (options.punchIn) {
-      this.applyPunchInAt(voiceGain, volume, options.punchIn, targetGainTime, gainChanges);
     }
     const modulation = [...(options.modulation ?? [])].sort((a, b) => a.offset - b.offset);
     for (let index = 0; index < modulation.length; index++) {
@@ -786,13 +771,14 @@ class AudioEngine {
         source.playbackRate.setValueAtTime(rate, time);
         rateChanges.push({ time, rate });
       }
-      if (change.volume !== undefined && Number.isFinite(change.volume)) {
-        const gain = volume * clamp(change.volume, 0, 1);
-        voiceGain.gain.setValueAtTime(gain, time);
+      const changedPunch = this.punchInFactor(change.punchIn);
+      const changedVolume = change.volume !== undefined && Number.isFinite(change.volume);
+      if (changedVolume) tableVolume = clamp(change.volume as number, 0, 1);
+      if (changedPunch !== undefined) punchFactor = changedPunch;
+      if (changedVolume || changedPunch !== undefined) {
+        const gain = eventGainValue();
+        eventGain.gain.setValueAtTime(gain, time);
         gainChanges.push({ time, gain });
-      }
-      if (change.punchIn) {
-        this.applyPunchInAt(voiceGain, volume, change.punchIn, time, gainChanges);
       }
     }
 

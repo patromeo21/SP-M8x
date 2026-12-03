@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import ts from 'typescript';
+
+const compile = async (path) => ts.transpileModule(
+  await readFile(new URL(path, import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText;
+const asModuleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+
+class AudioParamMock {
+  value = 0;
+  events = [];
+  setValueAtTime(value, time) { this.events.push(['set', value, time]); this.value = value; }
+  cancelScheduledValues(time) { this.events.push(['cancel', time]); }
+  setTargetAtTime(value, time, constant) { this.events.push(['target', value, time, constant]); this.value = value; }
+  cancelAndHoldAtTime(time) { this.events.push(['hold', time]); }
+  linearRampToValueAtTime(value, time) { this.events.push(['linear', value, time]); this.value = value; }
+  exponentialRampToValueAtTime(value, time) { this.events.push(['exponential', value, time]); this.value = value; }
+}
+
+class NodeMock {
+  connections = [];
+  disconnected = false;
+  connect(node) { this.connections.push(node); return node; }
+  disconnect() { this.disconnected = true; }
+}
+
+class AudioContextMock {
+  state = 'suspended';
+  currentTime = 10;
+  sampleRate = 44100;
+  destination = new NodeMock();
+  sources = [];
+  oscillators = [];
+  gains = [];
+  delays = [];
+  filters = [];
+  rejectResume = true;
+  async resume() {
+    if (this.rejectResume) throw new Error('resume blocked');
+    this.state = 'running';
+  }
+  createGain() {
+    const node = Object.assign(new NodeMock(), { gain: new AudioParamMock() });
+    this.gains.push(node);
+    return node;
+  }
+  createDelay() {
+    const node = Object.assign(new NodeMock(), { delayTime: new AudioParamMock() });
+    this.delays.push(node);
+    return node;
+  }
+  createBiquadFilter() {
+    const node = Object.assign(new NodeMock(), { frequency: new AudioParamMock(), Q: new AudioParamMock() });
+    this.filters.push(node);
+    return node;
+  }
+  createWaveShaper() { return new NodeMock(); }
+  createOscillator() {
+    const oscillator = Object.assign(new NodeMock(), { frequency: new AudioParamMock(), start() {} });
+    this.oscillators.push(oscillator);
+    return oscillator;
+  }
+  createDynamicsCompressor() {
+    return Object.assign(new NodeMock(), {
+      threshold: new AudioParamMock(), knee: new AudioParamMock(), ratio: new AudioParamMock(),
+      attack: new AudioParamMock(), release: new AudioParamMock(),
+    });
+  }
+  createChannelSplitter() { return new NodeMock(); }
+  createAnalyser() { return Object.assign(new NodeMock(), { getFloatTimeDomainData(data) { data.fill(0); } }); }
+  createStereoPanner() { return Object.assign(new NodeMock(), { pan: new AudioParamMock() }); }
+  createBufferSource() {
+    const node = Object.assign(new NodeMock(), {
+      playbackRate: new AudioParamMock(),
+      start(...args) { this.startArgs = args; },
+      stop(time) { this.stopTime = time; },
+    });
+    this.sources.push(node);
+    return node;
+  }
+  async decodeAudioData(data) { this.decodedInput = data; return { duration: 2 }; }
+}
+
+// Stage 3.3 gain ownership: the envelope owns voiceGain; velocity, Table V and
+// punch-in multiply on eventGain, so none of them overwrites the envelope.
+async function loadEngine() {
+  globalThis.window = { AudioContext: AudioContextMock };
+  const cacheUrl = asModuleUrl(await compile('../src/audio/audioCache.ts'));
+  const poolUrl = asModuleUrl(await compile('../src/fx/VoiceFxPool.ts'));
+  const deckUrl = asModuleUrl((await compile('../src/fx/PerformanceDeck.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
+  const fxUrl = asModuleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
+  const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
+  const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
+  const typesUrl = asModuleUrl(await compile('../src/types.ts'));
+  const source = (await compile('../src/audio/audioEngine.ts'))
+    .replace("'./audioCache'", `'${cacheUrl}'`)
+    .replace("'./ahdsr'", `'${ahdsrUrl}'`)
+    .replace("'../types'", `'${typesUrl}'`)
+    .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
+    .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
+    .replace("'../fx/fxEngine'", `'${fxUrl}'`)
+    .replace("'../fx/dspMath'", `'${dspUrl}'`);
+  const { audioEngine } = await import(asModuleUrl(`${source}\n// gain ownership`));
+  await audioEngine.initialize().catch(() => {});
+  audioEngine.getContext().rejectResume = false;
+  await audioEngine.initialize();
+  return audioEngine;
+}
+
+test('envelope, Table V and punch-in write separate gain stages and multiply', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const t = context.currentTime;
+    const id = audioEngine.triggerPad('A1', {
+      volume: 0.8,
+      adsr: { attackMs: 0, decayMs: 100, sustain: 0.5, releaseMs: 100 },
+      punchIn: { code: 'PM' },
+      modulation: [
+        { offset: 0.05, volume: 0.5 },
+        { offset: 0.1, punchIn: { code: 'OFF' } },
+      ],
+    });
+    assert.ok(id);
+    const slot = audioEngine.activeVoices.get(id).slot;
+    const envelopeWrites = slot.voiceGain.gain.events.filter((event) => event[0] === 'set' || event[0] === 'linear');
+    assert.deepEqual(envelopeWrites, [['set', 1, t], ['linear', 0.5, t + 0.1]],
+      'only the envelope writes the envelope stage, peaking at 1');
+    const eventWrites = slot.eventGain.gain.events.filter((event) => event[0] === 'set');
+    assert.deepEqual(eventWrites.map(([, gain, time]) => [Math.round(gain * 1000) / 1000, time]), [
+      [0, t],
+      [0, t + 0.05],
+      [0.4, t + 0.1],
+    ], 'velocity x Table V x punch-in: PM mutes, OFF restores velocity x Table V, not full level');
+  } finally {
+    delete globalThis.window;
+  }
+});

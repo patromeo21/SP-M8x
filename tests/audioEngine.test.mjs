@@ -53,7 +53,7 @@ class AudioContextMock {
     return node;
   }
   createBiquadFilter() {
-    const node = Object.assign(new NodeMock(), { frequency: new AudioParamMock() });
+    const node = Object.assign(new NodeMock(), { frequency: new AudioParamMock(), Q: new AudioParamMock() });
     this.filters.push(node);
     return node;
   }
@@ -106,25 +106,25 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   const context = audioEngine.getContext();
   context.rejectResume = false;
   await Promise.all([audioEngine.initialize(), audioEngine.initialize()]);
-  assert.equal(context.delays.length, 37);
-  assert.equal(context.filters.length, 37);
+  assert.equal(context.delays.length, 40);
+  assert.equal(context.filters.length, 40);
   const initialGains = context.gains.length;
 
   const clickTime = context.currentTime + 1;
   audioEngine.scheduleMetronomeClick(clickTime, 0.8, true);
   assert.deepEqual(context.oscillators[0].frequency.events.at(-1), ['set', 1200, clickTime]);
-  assert.deepEqual(context.gains[1].gain.events.slice(-2), [
+  assert.deepEqual(audioEngine.metronomeGain.gain.events.slice(-2), [
     ['set', 0.4, clickTime],
     ['set', 0, clickTime + 0.02],
   ]);
   audioEngine.scheduleMetronomeClick(clickTime + 1, 0.4);
   assert.deepEqual(context.oscillators[0].frequency.events.at(-1), ['set', 880, clickTime + 1]);
-  assert.deepEqual(context.gains[1].gain.events.slice(-2), [
+  assert.deepEqual(audioEngine.metronomeGain.gain.events.slice(-2), [
     ['set', 0.1, clickTime + 1],
     ['set', 0, clickTime + 1.02],
   ]);
   audioEngine.cancelMetronomeClicks();
-  assert.deepEqual(context.gains[1].gain.events.slice(-2), [
+  assert.deepEqual(audioEngine.metronomeGain.gain.events.slice(-2), [
     ['cancel', context.currentTime],
     ['set', 0, context.currentTime],
   ]);
@@ -148,7 +148,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   assert.deepEqual(audioEngine.activeVoices.get(ids[31]).slot.deckGains.map((gain) => gain.gain.value), [0, 1]);
   assert.equal(context.sources[0].playbackRate.value, 2);
   assert.equal(context.gains.length, initialGains);
-  assert.equal(context.delays.length, 37);
+  assert.equal(context.delays.length, 40);
   const slot = audioEngine.activeVoices.get(ids[0]).slot;
   const filteredSlot = audioEngine.activeVoices.get(ids[1]).slot;
   assert.notEqual(slot, filteredSlot);
@@ -189,7 +189,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   sourceNode.onended();
   assert.equal(audioEngine.slotOwners.get(slot), next, 'stale cleanup must not release a reused slot');
   assert.equal(context.gains.length, initialGains);
-  assert.equal(context.delays.length, 37);
+  assert.equal(context.delays.length, 40);
   audioEngine.stopAllVoices();
   for (const source of context.sources) source.onended();
   context.currentTime = 50;
