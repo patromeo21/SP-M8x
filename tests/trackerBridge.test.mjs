@@ -2,13 +2,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { audioEngine } from '../src/audio/audioEngine.js';
-import { projectController } from '../src/project/projectController.js';
-import {
+import { build } from 'esbuild';
+
+// The sources are TypeScript, so bundle one entry that re-exports the real
+// singletons together. The tests patch audioEngine/projectController methods,
+// so all three must come from the same bundle to share module instances.
+globalThis.window ??= {};
+globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const bundle = await build({
+  stdin: {
+    contents: [
+      "export { audioEngine } from './src/audio/audioEngine.ts';",
+      "export { projectController } from './src/project/projectController.ts';",
+      "export { TrackerBridge, noteToSemitoneOffset, trackerBridge } from './src/tracker/trackerBridge.ts';",
+    ].join('\n'),
+    resolveDir: new URL('..', import.meta.url).pathname,
+    loader: 'ts',
+  },
+  bundle: true, write: false, format: 'esm', platform: 'node',
+});
+const {
+  audioEngine,
+  projectController,
   TrackerBridge,
   noteToSemitoneOffset,
   trackerBridge,
-} from '../src/tracker/trackerBridge.js';
+} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 function createMockBuffer(length = 4410, sampleRate = 44100) {
   return {

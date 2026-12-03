@@ -13,12 +13,14 @@ test('bipolar voice filter clamps valid controls and rejects non-finite values',
   const { applyVoiceFilter } = await import(dataUrl(await compile()));
   const filter = {
     type: 'lowpass',
-    frequency: { events: [], setTargetAtTime(value, time, constant) { this.events.push([value, time, constant]); } },
-    Q: { events: [], setTargetAtTime(value, time, constant) { this.events.push([value, time, constant]); } },
+    context: { currentTime: 1 },
+    frequency: { value: 0, events: [], setValueAtTime() {}, setTargetAtTime(value, time, constant) { this.events.push([value, time, constant]); } },
+    Q: { value: 0, events: [], setValueAtTime() {}, setTargetAtTime(value, time, constant) { this.events.push([value, time, constant]); } },
   };
-  applyVoiceFilter(filter, { currentTime: 1 }, 2, 30, 1);
+  // Current signature: applyVoiceFilter(filterNode, bipolarValue, resonance, time).
+  applyVoiceFilter(filter, 2, 30, 1);
   assert.equal(filter.type, 'highpass');
   assert.equal(filter.frequency.events[0][0], 10000);
   assert.equal(filter.Q.events[0][0], 20);
-  assert.throws(() => applyVoiceFilter(filter, { currentTime: 1 }, NaN), /must be finite/);
+  assert.throws(() => applyVoiceFilter(filter, NaN, 1, 1), /must be finite/);
 });

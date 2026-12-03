@@ -1,16 +1,23 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 
-const compile = (path) => ts.transpileModule(
-  readFileSync(new URL(`../../src/project/${path}`, import.meta.url), 'utf8'),
+const transpile = (url) => ts.transpileModule(
+  readFileSync(url, 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 
+const compile = (path) => transpile(new URL(`../../src/project/${path}`, import.meta.url));
+const compileSrc = (path) => transpile(new URL(`../../src/${path}`, import.meta.url));
+
 const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-const stepTypes = ts.transpileModule(
-  readFileSync(new URL('../../src/tracker/stepTypes.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-).outputText;
+const stepTypes = compileSrc('tracker/stepTypes.ts');
+const padIds = compileSrc('sampler/padIds.ts');
+const types = compileSrc('types.ts');
+// padEraseAndClear has its own runtime imports, which must be inlined too.
+const padEraseAndClear = compileSrc('tracker/padEraseAndClear.ts')
+  .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
+  .replace("'../types'", `'${dataUrl(types)}'`);
+const ahdsr = compileSrc('audio/ahdsr.ts');
 
 // Controller tests import projectController.ts as a data: URL, so its relative
 // imports must be rewritten to inlined data: URLs before loading.
@@ -18,5 +25,8 @@ export function inlineProjectModules(controllerSource) {
   return controllerSource
     .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts'))}'`)
     .replace("'./stepModel'", `'${dataUrl(compile('stepModel.ts'))}'`)
-    .replace("'../tracker/stepTypes'", `'${dataUrl(stepTypes)}'`);
+    .replace("'../tracker/stepTypes'", `'${dataUrl(stepTypes)}'`)
+    .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
+    .replace("'../tracker/padEraseAndClear'", `'${dataUrl(padEraseAndClear)}'`)
+    .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`);
 }

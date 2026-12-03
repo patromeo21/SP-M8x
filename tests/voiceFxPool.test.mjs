@@ -25,8 +25,8 @@ test('table opcodes apply voice effects without allocating Web Audio nodes', asy
   const events = [];
   const slot = {
     wetGain: { gain: fakeParam(events, 'wet') },
+    dryGain: { gain: fakeParam(events, 'dry') },
     filter: { frequency: fakeParam(events, 'frequency') },
-    drive: { gain: fakeParam(events, 'drive') },
     delay: { delayTime: fakeParam(events, 'delay') },
     feedbackGain: { gain: fakeParam(events, 'feedback') },
   };
