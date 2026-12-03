@@ -162,3 +162,26 @@ test('a voice whose stop throws still releases its filters, slot and listeners (
     delete globalThis.window;
   }
 });
+
+test('master volume sits after the character stage and meters read the true output (Stage 3.6)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    const input = audioEngine.masterInput;
+    const volume = audioEngine.masterGain;
+    assert.equal(input.gain.value, 0.8, 'fixed trim keeps the character stage colour of the old default');
+    assert.ok(input.connections.includes(audioEngine.tubeWarmthGain), 'buses enter the character stage first');
+    assert.equal(volume.connections.length, 1);
+    const safety = volume.connections[0];
+    assert.equal(safety, audioEngine.masterOutput, 'master volume feeds the safety clamp, the true output');
+    assert.ok(safety.connections.includes(context.destination));
+    assert.equal(safety.connections.length, 2, 'the safety clamp feeds the speakers and the meters');
+    assert.equal(volume.connections.includes(audioEngine.tubeWarmthGain), false);
+    const inputEvents = input.gain.events.length;
+    audioEngine.setMasterVolume(0.3);
+    assert.equal(volume.gain.value, 0.3, 'master volume changes level after the character stage');
+    assert.equal(input.gain.events.length, inputEvents, 'master volume never changes the character stage input');
+  } finally {
+    delete globalThis.window;
+  }
+});

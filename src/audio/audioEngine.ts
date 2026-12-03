@@ -92,8 +92,14 @@ function scheduleAdsr(
   }
 }
 
+/** Input level into the master character stage (Stage 3.6). */
+const MASTER_CHARACTER_INPUT_TRIM = 0.8;
+
 class AudioEngine {
   private ctx: AudioContext | null = null;
+  /** Fixed input trim into the character stage; buses and metronome feed this. */
+  private masterInput: GainNode | null = null;
+  /** Master volume, after the character stage so volume never changes the colour (Stage 3.6). */
   private masterGain: GainNode | null = null;
   private tubeWarmthGain: GainNode | null = null;
   private tubeWarmthPercent = 0;
@@ -133,6 +139,9 @@ class AudioEngine {
       }
 
       this.ctx = new AudioContextClass({ latencyHint: 'interactive' });
+      this.masterInput = this.ctx.createGain();
+      // 0.8 = the old default master volume, so the character stage keeps today's colour.
+      this.masterInput.gain.setValueAtTime(MASTER_CHARACTER_INPUT_TRIM, this.ctx.currentTime);
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
       this.tubeWarmthGain = this.ctx.createGain();
@@ -145,11 +154,12 @@ class AudioEngine {
       this.metronomeOscillator.frequency.setValueAtTime(880, this.ctx.currentTime);
       this.metronomeGain = this.ctx.createGain();
       this.metronomeGain.gain.setValueAtTime(0, this.ctx.currentTime);
-      this.metronomeOscillator.connect(this.metronomeGain).connect(this.masterGain);
+      this.metronomeOscillator.connect(this.metronomeGain).connect(this.masterInput);
       this.metronomeOscillator.start();
 
       // SP-M8x master chain:
-      // masterGain -> tubeWarmthGain -> glue compressor -> tape saturation -> hard limiter -> safety clamp -> out
+      // masterInput -> tubeWarmthGain -> glue compressor -> tape saturation -> fast peak compressor
+      //   -> masterGain (volume) -> safety clamp -> out (meters and capture read the true output)
       const glue = this.ctx.createDynamicsCompressor();
       glue.threshold.value = -12;
       glue.knee.value = 6;
@@ -159,26 +169,26 @@ class AudioEngine {
       const tape = this.ctx.createWaveShaper();
       tape.curve = makeTapeSaturationCurve(3.5);
       tape.oversample = '2x';
-      this.masterGain.connect(this.tubeWarmthGain).connect(glue).connect(tape);
+      this.masterInput.connect(this.tubeWarmthGain).connect(glue).connect(tape);
       const limiter = createMasterLimiterNode(this.ctx);
       tape.connect(limiter);
       const safetyShaper = createSafetySaturationNode(this.ctx);
-      limiter.connect(safetyShaper);
+      limiter.connect(this.masterGain).connect(safetyShaper);
       safetyShaper.connect(this.ctx.destination);
       this.masterOutput = safetyShaper;
       const splitter = this.ctx.createChannelSplitter(2);
       const left = this.ctx.createAnalyser();
       const right = this.ctx.createAnalyser();
       left.fftSize = right.fftSize = this.meterSamples.length;
-      limiter.connect(splitter);
+      safetyShaper.connect(splitter);
       splitter.connect(left, 0);
       splitter.connect(right, 1);
       this.outputMeters = [left, right];
     }
 
     if (!this.fxPool) {
-      if (!this.masterGain) throw new Error('Audio output is unavailable.');
-      const master = new MacroFxBus(this.ctx, this.masterGain);
+      if (!this.masterInput) throw new Error('Audio output is unavailable.');
+      const master = new MacroFxBus(this.ctx, this.masterInput);
       this.macroBuses = {
         A: new MacroFxBus(this.ctx, master.input),
         B: new MacroFxBus(this.ctx, master.input),
@@ -1189,8 +1199,9 @@ class AudioEngine {
 }
 
 /**
- * Master lookahead brickwall limiter stage for the final output bus.
- * Threshold -0.5 dBFS, hard knee, ratio 20:1, 3ms attack, 50ms release.
+ * Fast peak compressor at the end of the character stage (not a true brickwall:
+ * DynamicsCompressor has no guaranteed ceiling). The safety clamp after master
+ * volume catches what passes. Threshold -0.5 dBFS, hard knee, 20:1, 3ms/50ms.
  */
 export function createMasterLimiterNode(audioCtx: BaseAudioContext): DynamicsCompressorNode {
   const limiter = audioCtx.createDynamicsCompressor();
