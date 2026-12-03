@@ -62,27 +62,11 @@ pad is the source for all 16 keys, spanning -7 to +8 semitones plus ROOT.
 Pitch shifting changes sample duration. Recorded notes retain their pitch and
 source pad. Mode and ROOT reset when the page is reloaded; select another
 source in BANK mode.
-Each pad has a trigger mode and a playback mode. Trigger mode is ONE-SHOT
-(plays once per tap) or GATE (plays while held, up to the end of the region).
-Playback mode is FWD, REV, FWD LOOP or REV LOOP. FWD plays START to END once;
-REV plays END to START once. FWD LOOP plays START to END once, then repeats
-from the loop point (LOP) to END. REV LOOP plays END to START once, then
-repeats from END back to LOP. With no LOP set, the loop covers the whole
-selected region. Drag the LOP handle on the waveform, or use the LOP controls
-to place it (initially at the midpoint of the region) or clear it. LOP stays
-inside the region and may sit at START. With ONE-SHOT, a loop starts on one
-tap and stops on the next; with GATE, a loop plays while the pad is held.
-Slices loop inside their own boundaries; the pad's LOP does not apply to
-slices. Modes and LOP are saved per pad. Changing the trigger or playback mode
-stops an active ONE-SHOT loop; changing START, END or LOP applies to the next
-trigger, not to a voice that is already playing. Pads saved before these
-controls existed migrate automatically: ONE-SHOT becomes ONE-SHOT + FWD, GATE
-becomes GATE + FWD, and LOOP becomes ONE-SHOT + FWD LOOP. Switching to GATE
-leaves an already-playing one-shot sounding; subsequent triggers stop when
-released. REV LOOP with an interior LOP prepares a reversed copy of the region
-in memory, so very long samples use extra memory on iPad. Gate, loop, overlap,
-stop/pause, playhead and audio-interruption behavior have been checked on iPad
-Safari (9th generation) by the project owner.
+Tap the playback mode button to cycle ONE-SHOT (plays the selected region),
+GATE (plays while held, up to the end of the region), and LOOP (tap to start
+or stop the region). Modes are saved per pad. Switching to GATE leaves an
+already-playing one-shot sounding; subsequent triggers stop when released.
+Switching away from LOOP stops its active loop.
 On the first tap after a reload, a saved sample may need to decode; a gate
 released before loading completes will not play.
 
@@ -129,8 +113,7 @@ assign a loaded pad, note, velocity, microtiming and an optional table. Stop
 transport before changing pad assignments or the active phrase. NEW PHRASE
 creates another 32-step phrase; song arrangement is not implemented yet.
 The playhead highlights the playing step and page without switching the page
-you are editing. Each bar has 16 steps (four per beat); a 64-step phrase spans
-four bars. Swing presets briefly accent delayed step boundaries.
+you are editing.
 Existing single-track phrases are migrated to track 1 with a local-storage
 backup of the old project. Existing 64-step phrases are split into two named
 phrases. Each new phrase plays separately;
@@ -143,23 +126,16 @@ volume, or an FX command. FL (filter), DL (delay), and DR (drive) affect the
 triggered voice; FX OFF fades its wet level and feedback without stopping the
 dry sample. Phrase FX OFF targets sounding voices on that pad; NOTE OFF releases
 matching GATE voices on that track with a 4 ms fade, without stopping one-shots.
-Phrase events recorded with the trigger/playback controls above store the pad's
-trigger mode, playback mode and LOP position. Phrase events from earlier
-projects that were recorded as LOOP keep looping the pad's current START to END
-range (in reverse if they were recorded reversed). Ordinary events follow the
-pad's current START and END; sliced events keep their slice boundaries. When
-slice play-through is on, a recorded slice event plays on to the end of the
-buffer.
+Phrase playback treats LOOP pads as one-shots; the LOOP toggle remains live-only.
 The fixed delay node's internal buffer cannot be erased, so
 rapid reactivation or slot reuse can bring back an old echo. Pitch and volume
 events are scheduled on the audio clock; values hold until changed. The DEL/OP gesture clears selected populated table ticks after
 confirmation. Table changes affect newly scheduled voices, not voices already
 playing.
-While the transport runs, the Table playhead follows the phrase's grooved
-step and subtick clock and switches to the current 16-tick editor page. It
-continues to follow the clock even when no voice is sounding. Table automation
-for an already-triggered voice remains scheduled at that voice's original
-step rate.
+While the transport runs, the selected table highlights the ticks of sounding
+voices that use it; overlapping voices can highlight several ticks. The final
+tick remains highlighted while its value holds. Scroll the tick list to reach
+rows that do not fit; the current ticks also appear above the list.
 Other table commands, looping, adjustable table rates and phrase optcodes are
 not yet implemented.
 Changes inside the scheduler's lookahead may not play until the next loop.
