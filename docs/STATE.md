@@ -4,49 +4,65 @@ If it conflicts with live code, the code wins; report the conflict.
 
 ## Repository and deployment
 - Repo: patromeo21/SP-M8x. Deployment: Cloudflare Pages.
-- `fix/ipad-viewport` @ e91ad36 (Stage 2 complete + test baseline + stale-loop fix) is the current deployed build.
-- `feat/stage-2-ply-lop` @ b46c198 and `fix/stale-loop-ownership` @ e91ad36 are merged into it by fast-forward. `main` @ c715efce is not merged.
+- `fix/ipad-viewport` @ c5e3596 (Stage 2 + Stage 3 complete) is the current deployed build.
+- Preview branches already fast-forwarded into it (safe to delete later): `feat/stage-2-ply-lop`, `fix/stale-loop-ownership`, `fix/stage3-gain-ownership`, `fix/stage3-voice-cleanup`, `fix/stage3-master-order`, `fix/stage3-import-normalize`. `main` @ c715efce is not merged.
   Always verify branch and HEAD before any task.
+
+## Workflow (in use since 2026-12-03)
+- Director (Claude) specs each fix, builds and tests it in a separate clone, and hands over a patch with a SHA-256 checksum.
+- Copilot only applies the patch on a preview branch, runs `npm test` and `npm run build`, commits explicit paths, and pushes the preview branch. It does not explore or write fixes.
+- Owner tests the Cloudflare preview on iPad. Only then is `fix/ipad-viewport` fast-forwarded to it.
 
 ## Roadmap position
 - Governing roadmap: Stages 0–9 (dependency-ordered). Do not advance a stage without the owner's approval.
-- Stage 2 (sample playback modes, gate lifecycle, waveform accuracy): complete.
-  - 2.3 GATE restoration: done, owner-confirmed on iPad.
-  - 2.4 matrix (gate press/release, overlap, stop/pause, interruption): owner-confirmed on iPad, 2026-12-03.
-  - 2.6 playhead: owner-confirmed, including reverse and loops.
-  - 2.7 (approved addition): PLY/LOP — trigger mode (ONE-SHOT/GATE) separate from playback mode (FWD, REV, FWD LOOP, REV LOOP), LOP marker, legacy migration. Owner-confirmed with drums and long samples.
-- Done 2026-12-03: test-baseline harness cleanup (2e6b347); stale one-shot loop ownership fix (e91ad36, owner-confirmed on iPad).
-- Next: Stage 3 (ADSR and gain ownership). Spec first, owner questions before code.
+- Stage 2 (sample playback modes, gate lifecycle, waveform accuracy): complete, owner-confirmed on iPad (2.3 GATE, 2.4 matrix, 2.6 playhead, 2.7 PLY/LOP).
+- Done 2026-12-03, each owner-confirmed on iPad: test-baseline harness cleanup (2e6b347); stale one-shot loop ownership (e91ad36).
+- Stage 3 (audio lifecycle, envelopes, gain staging): complete, each fix owner-confirmed on iPad 2026-12-03.
+  - 3.3/3.4 gain ownership (7898b9e): envelope owns the voice gain; velocity x Table V x punch-in multiply on a separate preallocated event gain. Punch-in OFF returns to the envelope level.
+  - 3.9 voice cleanup (1815e18): a failed stop releases filters and slot like a normal voice end.
+  - 3.6 master order (548cd14): fixed 0.8 input trim into warmth -> glue -> tape -> peak compressor, then master volume, then safety clamp. Volume no longer changes the colour; meters and capture read the true output. Default 80% is about 2 dB quieter than before; 100% equals the old default. Passed the owner's ear test.
+  - 3.5 import normalization (c5e3596): file imports are peak-normalized to -1 dBFS as a stored gain (bounded +/-24 dB); audio is never rewritten. Copies, slices and crops keep it. Recordings, resamples and pads imported earlier are not normalized.
+  - Audited fine, no change: 3.1 filter cleanup on start failure; 3.2 exponential ramps (low risk).
+- Next: Stage 4 (tables, shared instruments). Spec first: read the M8 table, modulator and slicing chapters and the SP-404 chop sections, then owner questions before code.
 
-## Evidence at e91ad36
-- `npm run build`: passes. `npm test`: 77 tests, 60 pass, 17 fail.
+## Evidence at c5e3596
+- `npm run build`: passes. `npm test`: 81 tests, 64 pass, 17 fail.
 - Remaining 17 failures, all deferred, none edited to pass:
-  - audioEngine delay-node allocation (source 40, test 37): Stage 3.
+  - audioEngine.test.mjs main test: now passes the 40-node allocation count; still stops on an older stale assertion (step FX filter reset expectation). Review with the test rewrite.
   - 8 waveformCanvasRendering tests target a retired rendering API: need new tests, own task.
-  - 8 behavior assertions now reachable after the harness fix, each to be judged stale-or-bug at its owning stage: sub-tick offset range (validator ±8, comment ±4), polyphonic event velocity not rejected by step migration, `events: undefined` key in stored steps, table row gaining `subTickOffset: 8` on clear, control-all count (4 vs 0), trackerBridge gate stop times (likely stale after the GATE fix), groove `subAccent` field, voiceFxPool FL cutoff/ramp values.
+  - 8 behavior assertions, each to be judged stale-or-bug at its owning stage: sub-tick offset range (validator ±8, comment ±4), polyphonic event velocity not rejected by step migration, `events: undefined` key in stored steps, table row gaining `subTickOffset: 8` on clear, control-all count (4 vs 0), trackerBridge gate stop times (likely stale after the GATE fix), groove `subAccent` field, voiceFxPool FL cutoff/ramp values.
 
 ## Decisions in force
 - One audio engine, one master clock, one shared pad/phrase sound path. Events trigger voices; tables modulate them.
 - Hardware references: SP-404MKII, EP-133 K.O.II, Dirtywave M8 only.
-- Shared instruments (Stage 4): one instrument may be assigned to many pads; instrument owns sound settings, modulation and table.
+- Gain chain (M8 layering): sample -> envelope (instrument only) -> event (phrase velocity x Table V x punch-in) -> pad/instrument volume (x import normalization) -> track gain (also scales sends) -> bus FX decks -> master character stage -> master volume -> safety clamp. Each stage has one owner; stages multiply, none overwrites another.
+- Instrument model (owner-approved for Stage 4): pad controls are instrument controls. The instrument holds base values (PLY, LOP, AHDSR, filter, volume, slices); phrase FX commands and tables add per-voice offsets on top, on the master clock; live knob moves change the base and sounding voices glide. Knob-motion recording comes in Stage 6.
+- Copying a pad makes an independent copy (SP-404 behavior). Sharing one instrument across pads happens only by an explicit assign/link action, with linked pads visibly marked (Stage 4). Linked vs independent chops decided together with this.
+- Slicing belongs to the instrument: slices play M8-style from one pad via phrase steps, or SP-404-style across pads via chop-to-bank (independent copies by default).
+- Import normalization: file imports only (owner decision 2026-12-03).
+- Master output is a character stage you can hear and push (owner decision), not a transparent limiter.
 - Interim rule (until Stage 4/6.6): new Phrase events capture trigger mode, PLY and LOP; ordinary events follow the pad's current START/END; sliced events keep slice boundaries. Legacy Phrase LOOP events keep looping the pad's current range.
 - Slice play-through extends the played and recorded end to the buffer end (kept as is).
-- Oversized reverse intro-loop buffers (>32 MiB) are recomposed on each trigger. Documented limitation; revisit only if the iPad shows hitches.
-- No ADSR, release, limiter or DSP changes without evidence. Stage 3 is separate.
+- Oversized reverse intro-loop buffers (>32 MiB) are recomposed on each trigger. Documented limitation.
 
 ## Parked, each its own bounded task
-- Stage 6 entry (timing): phrase loop wrap cuts playback about 2 sub-ticks early before returning to step 1, in 16/32/64-step phrases and all trigger modes. Owner-observed on iPad 2026-12-03. Can be pulled earlier as its own task.
-- Stage 4 (ownership): the pad-panel HP/LP filter controls the whole track/bus, not the selected pad. Decide per-instrument filter (M8-style) vs bus filter (SP-404 FX, Stage 5).
-- Stage 4 entry question (owner): do PLY, AHDSR and the filter in the Pad matrix conflict with M8 instrument modulation, timing and filter behavior? Decide whether pad controls edit the instrument or override it.
+- Bug (sampler, pre-existing): cropping a pad saves a silent placeholder as its stored audio, so a cropped pad likely reloads silent. Fix before Stage 4 or with it.
+- Stage 4 (ownership): the pad-panel HP/LP filter controls the whole track/bus. Becomes the per-instrument filter; the bus filter moves to the Stage 5 FX decks.
+- Stage 5: custom AudioWorklet glue compressor for the master character stage (detector HPF, soft knee, adaptive release, mix), replacing the built-in compressor; designed with push/glue/tape controls.
+- Stage 5: read SP-404MKII v5.50 manual before FX work.
+- Stage 6 entry (timing): phrase loop wrap cuts playback about 2 sub-ticks early before step 1, in 16/32/64-step phrases and all trigger modes. Owner-observed 2026-12-03.
 - Microtiming range (±4 vs ±8 sub-ticks): owner decision at Stage 6.
-- `.gitignore` for dist/, node_modules/, *.tsbuildinfo. `package-lock.json` tracking decision (tests also rely on esbuild via Vite, not listed in package.json).
-- README line "A track has one event per step" is out of date (controller allows up to three events per step).
+- Two envelope formats (ADSR and AHDSR) are kept in sync; consolidate when the instrument model lands (Stage 4).
+- `.gitignore` for dist/, node_modules/, *.tsbuildinfo. `package-lock.json` tracking decision (tests rely on esbuild via Vite, not listed in package.json).
+- README: "A track has one event per step" is out of date (up to three); Stage 3 behavior (normalization, master order) not yet described.
+- Delete merged preview branches.
 - Loop crossfade, ping-pong direction, oscillator-style playback: candidates only, not authorized.
 
 ## Working rules for any agent
 - One bounded task per commit. Do not combine functional, docs and CSS changes.
 - Stage files by explicit path. Never `git add .`.
 - No commit/push/merge/reset/clean without the owner's approval. No force-push.
+- Patches are applied only after their SHA-256 checksum matches.
 - Label evidence: source, test, build, browser, iPad, Cloudflare, or not verified.
 - Do not claim device behavior without the owner's report. README describes only verified behavior.
 - Report format: task, branch/HEAD before and after, files changed, tests run (exact commands), what is unverified, next step.
