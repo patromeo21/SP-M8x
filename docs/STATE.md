@@ -4,23 +4,26 @@ If it conflicts with live code, the code wins; report the conflict.
 
 ## Repository and deployment
 - Repo: patromeo21/SP-M8x. Deployment: Cloudflare Pages.
-- `fix/ipad-viewport` @ b46c198 (Stage 2 complete: GATE fixes, PLY/LOP, docs) is the current deployed build.
-- `feat/stage-2-ply-lop` @ b46c198 is identical to it (fast-forwarded 2026-12-03); `main` @ c715efce is not merged.
+- `fix/ipad-viewport` @ e91ad36 (Stage 2 complete + test baseline + stale-loop fix) is the current deployed build.
+- `feat/stage-2-ply-lop` @ b46c198 and `fix/stale-loop-ownership` @ e91ad36 are merged into it by fast-forward. `main` @ c715efce is not merged.
   Always verify branch and HEAD before any task.
 
 ## Roadmap position
 - Governing roadmap: Stages 0–9 (dependency-ordered). Do not advance a stage without the owner's approval.
-- Stage 2 (sample playback modes, gate lifecycle, waveform accuracy):
+- Stage 2 (sample playback modes, gate lifecycle, waveform accuracy): complete.
   - 2.3 GATE restoration: done, owner-confirmed on iPad.
   - 2.4 matrix (gate press/release, overlap, stop/pause, interruption): owner-confirmed on iPad, 2026-12-03.
   - 2.6 playhead: owner-confirmed, including reverse and loops.
-  - 2.7 (approved addition, formerly mislabelled "2.3"): PLY/LOP — trigger mode (ONE-SHOT/GATE) separate from playback mode (FWD, REV, FWD LOOP, REV LOOP), LOP marker, legacy migration.
-- Next: test-baseline housekeeping, then the stale-loop-ownership fix, then Stage 3.
+  - 2.7 (approved addition): PLY/LOP — trigger mode (ONE-SHOT/GATE) separate from playback mode (FWD, REV, FWD LOOP, REV LOOP), LOP marker, legacy migration. Owner-confirmed with drums and long samples.
+- Done 2026-12-03: test-baseline harness cleanup (2e6b347); stale one-shot loop ownership fix (e91ad36, owner-confirmed on iPad).
+- Next: Stage 3 (ADSR and gain ownership). Spec first, owner questions before code.
 
-## Evidence at cf2fe74 (code unchanged through b46c198, which only adds docs)
-- `npm run build`: passes. `npm test`: 73 tests, 45 pass, 28 fail.
-- The same 28 tests fail at base 34cfebc: module-resolution (`../sampler/padIds` data-URL import, missing `src/audio/audioEngine.js`), stale expectations (sub-tick offset ±8, groove preset, voice filter, voiceFxPool fixture), waveform rendering API mismatches, and the audioEngine allocation test (source allocates 40 delay nodes, test expects 37; `tests/audioEngine.test.mjs` loader wiring is NOT committed).
-- Focused tests that pass: tests/audioEnginePly, waveformGesture, trackerGateTiming, padStorage, padBankSlices, sp8Bundle.
+## Evidence at e91ad36
+- `npm run build`: passes. `npm test`: 77 tests, 60 pass, 17 fail.
+- Remaining 17 failures, all deferred, none edited to pass:
+  - audioEngine delay-node allocation (source 40, test 37): Stage 3.
+  - 8 waveformCanvasRendering tests target a retired rendering API: need new tests, own task.
+  - 8 behavior assertions now reachable after the harness fix, each to be judged stale-or-bug at its owning stage: sub-tick offset range (validator ±8, comment ±4), polyphonic event velocity not rejected by step migration, `events: undefined` key in stored steps, table row gaining `subTickOffset: 8` on clear, control-all count (4 vs 0), trackerBridge gate stop times (likely stale after the GATE fix), groove `subAccent` field, voiceFxPool FL cutoff/ramp values.
 
 ## Decisions in force
 - One audio engine, one master clock, one shared pad/phrase sound path. Events trigger voices; tables modulate them.
@@ -32,9 +35,11 @@ If it conflicts with live code, the code wins; report the conflict.
 - No ADSR, release, limiter or DSP changes without evidence. Stage 3 is separate.
 
 ## Parked, each its own bounded task
-- Stale One-Shot loop ownership in usePadBank (tap consumed by a voice that was stolen/choked). Predates Stage 2.7.
-- Test-baseline cleanup (the 28 failures above; do not edit assertions merely to pass).
-- `.gitignore` for dist/, node_modules/, *.tsbuildinfo. `package-lock.json` tracking decision.
+- Stage 6 entry (timing): phrase loop wrap cuts playback about 2 sub-ticks early before returning to step 1, in 16/32/64-step phrases and all trigger modes. Owner-observed on iPad 2026-12-03. Can be pulled earlier as its own task.
+- Stage 4 (ownership): the pad-panel HP/LP filter controls the whole track/bus, not the selected pad. Decide per-instrument filter (M8-style) vs bus filter (SP-404 FX, Stage 5).
+- Stage 4 entry question (owner): do PLY, AHDSR and the filter in the Pad matrix conflict with M8 instrument modulation, timing and filter behavior? Decide whether pad controls edit the instrument or override it.
+- Microtiming range (±4 vs ±8 sub-ticks): owner decision at Stage 6.
+- `.gitignore` for dist/, node_modules/, *.tsbuildinfo. `package-lock.json` tracking decision (tests also rely on esbuild via Vite, not listed in package.json).
 - README line "A track has one event per step" is out of date (controller allows up to three events per step).
 - Loop crossfade, ping-pong direction, oscillator-style playback: candidates only, not authorized.
 
