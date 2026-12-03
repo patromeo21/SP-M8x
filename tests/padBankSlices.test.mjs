@@ -35,6 +35,7 @@ test('restored slices share a single decode and each receives the buffer', async
   let holdAssignment = false;
   let finishAssignment;
   const stopped = [];
+  const ended = new Set();
   const gateReleases = [];
   let nextVoice = 0;
   const triggered = [];
@@ -47,6 +48,7 @@ test('restored slices share a single decode and each receives the buffer', async
     getContext: () => ({ currentTime: 10 }),
     releaseGatedVoice: (id, time, useAdsrRelease) => { stopped.push(id); gateReleases.push({ id, time, useAdsrRelease }); },
     stopVoice: (id) => stopped.push(id), stopAllVoices: () => {},
+    hasVoice: (id) => !stopped.includes(id) && !ended.has(id),
   };
   const storage = {
     readStoredPads: async () => [pad('A1'), pad('A2'), pad('A3')],
@@ -142,6 +144,21 @@ test('restored slices share a single decode and each receives the buffer', async
     assert.equal(stopped.at(-1), lowLoop, 'retriggering a chromatic loop stops only that pitch');
     api.updatePad('A1', { plyMode: 'fwd' });
     assert.equal(stopped.at(-1), highLoop, 'changing mode releases remaining loops');
+    api.updatePad('A1', { plyMode: 'fwd-loop' });
+    api.triggerPad('A1');
+    await flush();
+    const endedLoop = triggered.at(-1).voice;
+    ended.add(endedLoop); // the loop voice ends elsewhere: stolen, choked or stopped by a phrase
+    const triggeredBefore = triggered.length;
+    const stoppedBefore = stopped.length;
+    api.triggerPad('A1');
+    await flush();
+    assert.equal(triggered.length, triggeredBefore + 1, 'a tap after an externally ended loop starts a new loop');
+    assert.equal(stopped.length, stoppedBefore, 'an already ended loop voice is not stopped again');
+    const restartedLoop = triggered.at(-1).voice;
+    api.triggerPad('A1');
+    assert.equal(stopped.at(-1), restartedLoop, 'the next tap still stops the live loop');
+    api.updatePad('A1', { plyMode: 'fwd' });
     assert.equal(api.slots.A1.buffer, buffer);
     assert.equal(api.slots.A2.buffer, buffer);
     assert.equal(registered.get('A1'), buffer);

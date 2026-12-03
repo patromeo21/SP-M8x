@@ -163,8 +163,11 @@ export function usePadBank(): PadBankApi {
     let stopped = false;
     for (const [key, voiceId] of loopVoices.current) {
       if (pitch === undefined ? !key.startsWith(`${padId}:`) : key !== `${padId}:${pitch}:${sliceIndex ?? 0}`) continue;
-      audioEngine.stopVoice(voiceId);
       loopVoices.current.delete(key);
+      // A loop voice can end without this tap (stolen, choked, phrase stop).
+      // A stale entry must not consume the next tap as a "stop".
+      if (!audioEngine.hasVoice(voiceId)) continue;
+      audioEngine.stopVoice(voiceId);
       stopped = true;
     }
     return stopped;
