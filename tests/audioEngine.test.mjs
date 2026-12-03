@@ -93,10 +93,12 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
   const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
   const typesUrl = asModuleUrl(await compile('../src/types.ts'));
+  const normalizeUrl = asModuleUrl(await compile('../src/audio/normalize.ts'));
   const source = (await compile('../src/audio/audioEngine.ts'))
     .replace("'./audioCache'", `'${cacheUrl}'`)
     .replace("'./ahdsr'", `'${ahdsrUrl}'`)
     .replace("'../types'", `'${typesUrl}'`)
+    .replace("'./normalize'", `'${normalizeUrl}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)

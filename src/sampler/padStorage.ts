@@ -16,6 +16,8 @@ export interface StoredPad {
   playbackMode?: PlaybackMode;
   audioKey?: string;
   sliceMarkers?: number[];
+  /** Import normalization gain (Stage 3.5); missing = not normalized. */
+  normalizeGain?: number;
 }
 
 const DATABASE = 'sp-m8x-samples';

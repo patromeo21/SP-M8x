@@ -49,8 +49,8 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   const [snapViewAction, setSnapViewAction] = useState<(() => void) | null>(null);
 
   const handleLoadSample = useCallback<PadBankApi['loadSample']>(
-    (padId, buffer, name, audio) => {
-      const result = onLoadSample(padId, buffer, name, audio);
+    (padId, buffer, name, audio, options) => {
+      const result = onLoadSample(padId, buffer, name, audio, options);
       onResetPadAdsr?.(padId);
       return result;
     },
@@ -118,7 +118,11 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         >
           {pad.loopStartFrame === undefined ? 'LOP +' : 'LOP CLR'}
         </button>
-        <AudioSampleDropzone padId={pad.id} onSampleLoaded={handleLoadSample} disabled={!storageReady} />
+        <AudioSampleDropzone
+          padId={pad.id}
+          onSampleLoaded={(padId, buffer, name, audio) => handleLoadSample(padId, buffer, name, audio, { normalize: true })}
+          disabled={!storageReady}
+        />
         <button
           type="button"
           disabled={!storageReady || recordingStatus.phase === 'processing'}

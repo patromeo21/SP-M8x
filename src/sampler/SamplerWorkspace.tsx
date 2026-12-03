@@ -115,8 +115,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   );
 
   const handleLoadSample = useCallback<PadBankApi['loadSample']>(
-    (padId, buffer, name, audio) => {
-      const result = padBank.loadSample(padId, buffer, name, audio);
+    (padId, buffer, name, audio, options) => {
+      const result = padBank.loadSample(padId, buffer, name, audio, options);
       resetPadAdsr(padId, 'sample-loaded');
       return result;
     },
@@ -163,7 +163,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             typeof Blob !== 'undefined'
               ? new Blob([new Float32Array(croppedLength)], { type: 'application/octet-stream' })
               : (undefined as unknown as Blob);
-          padBank.loadSample(padId, croppedBuffer, slot.name, fallbackAudio);
+          padBank.loadSample(padId, croppedBuffer, slot.name, fallbackAudio, { keepNormalization: true });
           padBank.updatePad(padId, {
             startPct: 0,
             endPct: 100,

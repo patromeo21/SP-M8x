@@ -4,6 +4,7 @@
  */
 
 import { audioCache } from './audioCache';
+import { sanitizeNormalizeGain } from './normalize';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
 import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
@@ -110,6 +111,7 @@ class AudioEngine {
   private outputMeters: [AnalyserNode, AnalyserNode] | null = null;
   private meterSamples = new Float32Array(2048);
   private masterVolume = 0.8;
+  private padNormalization = new Map<string, number>();
   private activeVoices = new Map<string, ActiveVoice>();
   private reversedBuffers = new WeakMap<AudioBuffer, AudioBuffer>();
   private reverseLoopBufferCache = new Map<string, { buffer: AudioBuffer; bytes: number }>();
@@ -482,12 +484,24 @@ class AudioEngine {
     return context.decodeAudioData(arrayBuffer.slice(0));
   }
 
-  public setPadBuffer(padId: string | number, buffer: AudioBuffer): void {
-    audioCache.set(normalizePadKey(padId), buffer);
+  /**
+   * Registers a pad's audio. normalizeGain (Stage 3.5) is the pad's stored
+   * import normalization; when omitted the pad keeps its current value.
+   */
+  public setPadBuffer(padId: string | number, buffer: AudioBuffer, normalizeGain?: number): void {
+    const key = normalizePadKey(padId);
+    audioCache.set(key, buffer);
+    if (normalizeGain !== undefined) this.padNormalization.set(key, sanitizeNormalizeGain(normalizeGain));
   }
 
   public clearPadBuffer(padId: string | number): void {
-    audioCache.remove(normalizePadKey(padId));
+    const key = normalizePadKey(padId);
+    audioCache.remove(key);
+    this.padNormalization.delete(key);
+  }
+
+  public getPadNormalization(padId: string | number): number {
+    return this.padNormalization.get(normalizePadKey(padId)) ?? 1;
   }
 
   public getPadBuffer(padId: string | number): AudioBuffer | undefined {
@@ -682,7 +696,10 @@ class AudioEngine {
     this.fxPool.prepare(slot, targetGainTime, normalizePadKey(padId));
     holdAudioParam(slot.trackGain.gain, targetGainTime);
     slot.trackGain.gain.setValueAtTime(this.trackVolumes[trackIndex], targetGainTime);
-    slot.padGain.gain.setValueAtTime(clamp(options.padVolume ?? 1, 0, 1), targetGainTime);
+    slot.padGain.gain.setValueAtTime(
+      clamp(options.padVolume ?? 1, 0, 1) * this.getPadNormalization(padId),
+      targetGainTime,
+    );
     this.setSlotDeck(slot, trackIndex, targetGainTime);
     const source = context.createBufferSource();
     const composedReverse = reverseIntroLoop
@@ -1005,7 +1022,7 @@ class AudioEngine {
 
   public setPadVolume(padId: string, volume: number): void {
     if (!Number.isFinite(volume)) throw new Error('Invalid pad volume.');
-    const value = clamp(volume, 0, 1);
+    const value = clamp(volume, 0, 1) * this.getPadNormalization(padId);
     const now = this.ctx?.currentTime;
     if (now === undefined) return;
     for (const voice of this.activeVoices.values()) {

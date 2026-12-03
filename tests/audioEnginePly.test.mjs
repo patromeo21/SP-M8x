@@ -79,6 +79,7 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
     const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
     const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
     const typesUrl = asModuleUrl(await compile('../src/types.ts'));
+    const normalizeUrl = asModuleUrl(await compile('../src/audio/normalize.ts'));
     const source = (await compile('../src/audio/audioEngine.ts'))
       .replace("'./audioCache'", `'${cacheUrl}'`)
       .replace("'./ahdsr'", `'${ahdsrUrl}'`)
@@ -86,7 +87,8 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
       .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
       .replace("'../fx/fxEngine'", `'${fxUrl}'`)
       .replace("'../fx/dspMath'", `'${dspUrl}'`)
-      .replace("'../types'", `'${typesUrl}'`);
+      .replace("'../types'", `'${typesUrl}'`)
+      .replace("'./normalize'", `'${normalizeUrl}'`);
     const { audioEngine } = await import(asModuleUrl(source));
     const context = await audioEngine.initialize();
     const buffer = context.createBuffer(1, 8, 8);

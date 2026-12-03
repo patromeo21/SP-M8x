@@ -95,10 +95,12 @@ async function loadEngine() {
   const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
   const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
   const typesUrl = asModuleUrl(await compile('../src/types.ts'));
+  const normalizeUrl = asModuleUrl(await compile('../src/audio/normalize.ts'));
   const source = (await compile('../src/audio/audioEngine.ts'))
     .replace("'./audioCache'", `'${cacheUrl}'`)
     .replace("'./ahdsr'", `'${ahdsrUrl}'`)
     .replace("'../types'", `'${typesUrl}'`)
+    .replace("'./normalize'", `'${normalizeUrl}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
@@ -181,6 +183,38 @@ test('master volume sits after the character stage and meters read the true outp
     audioEngine.setMasterVolume(0.3);
     assert.equal(volume.gain.value, 0.3, 'master volume changes level after the character stage');
     assert.equal(input.gain.events.length, inputEvents, 'master volume never changes the character stage input');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test('import normalization: peak to -1 dBFS, bounded, applied at the pad gain stage (Stage 3.5)', async () => {
+  const { computeNormalizeGain, sanitizeNormalizeGain } = await import(asModuleUrl(await compile('../src/audio/normalize.ts')));
+  const mono = (values) => ({ numberOfChannels: 1, getChannelData: () => new Float32Array(values) });
+  const target = 10 ** (-1 / 20);
+  assert.ok(Math.abs(computeNormalizeGain(mono([0, 0.5, -0.25])) - target / 0.5) < 1e-6, 'quiet sample is raised');
+  assert.ok(Math.abs(computeNormalizeGain(mono([0, -1.2, 0.3])) - target / 1.2) < 1e-6, 'hot sample is lowered');
+  assert.equal(computeNormalizeGain(mono([0, 0, 0])), 1, 'silence is left alone');
+  assert.equal(computeNormalizeGain(mono([0, 0.001])), 16, 'boost is capped at +24 dB');
+  assert.equal(sanitizeNormalizeGain(undefined), 1);
+  assert.equal(sanitizeNormalizeGain(Number.NaN), 1);
+  assert.equal(sanitizeNormalizeGain(100), 16);
+
+  try {
+    const audioEngine = await loadEngine();
+    audioEngine.setPadBuffer('A1', { duration: 2 }, 2);
+    let id = audioEngine.triggerPad('A1', { padVolume: 0.5 });
+    assert.equal(audioEngine.activeVoices.get(id).slot.padGain.gain.value, 1, 'pad volume x normalization');
+    audioEngine.setPadVolume('A1', 0.25);
+    const padGainEvents = audioEngine.activeVoices.get(id).slot.padGain.gain.events;
+    assert.deepEqual(padGainEvents.at(-1).slice(0, 2), ['target', 0.5], 'live pad volume keeps the normalization');
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    assert.equal(audioEngine.getPadNormalization('A1'), 2, 'registering a buffer without a gain keeps the stored one');
+    audioEngine.clearPadBuffer('A1');
+    assert.equal(audioEngine.getPadNormalization('A1'), 1, 'clearing a pad resets its normalization');
+    audioEngine.setPadBuffer('A1', { duration: 2 }, 1);
+    id = audioEngine.triggerPad('A1', { padVolume: 0.5 });
+    assert.equal(audioEngine.activeVoices.get(id).slot.padGain.gain.value, 0.5, 'unnormalized pads are unchanged');
   } finally {
     delete globalThis.window;
   }

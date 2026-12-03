@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
+import { computeNormalizeGain } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
 import { deletePads, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
@@ -28,6 +29,15 @@ export interface PadSlot {
   plyMode: PlyMode;
   loopStartFrame?: number;
   sliceMarkers: number[];
+  /** Import normalization gain (Stage 3.5); undefined = not normalized. */
+  normalizeGain?: number;
+}
+
+export interface LoadSampleOptions {
+  /** File import: peak-normalize this sample (Stage 3.5). */
+  normalize?: boolean;
+  /** Edit of the same sample (e.g. crop): keep the pad's existing normalization. */
+  keepNormalization?: boolean;
 }
 
 export type PadSlotPatch = Partial<Pick<PadSlot, 'startPct' | 'endPct' | 'pitch' | 'triggerMode' | 'plyMode' | 'loopStartFrame'>>;
@@ -44,7 +54,7 @@ export interface PadBankApi {
   setActiveBank: (bank: BankId) => void;
   stopGatedVoices: () => void;
   selectPad: (padId: string) => void;
-  loadSample: (padId: string, buffer: AudioBuffer, name: string, audio: Blob) => void;
+  loadSample: (padId: string, buffer: AudioBuffer, name: string, audio: Blob, options?: LoadSampleOptions) => void;
   updatePad: (padId: string, patch: PadSlotPatch) => void;
   previewRange: (padId: string, startPct: number, endPct: number) => void;
   chopToBank: (padId: string, bank: BankId, count: number) => Promise<string[]>;
@@ -88,6 +98,7 @@ function storedPad(slot: PadSlot): StoredPad {
     playbackMode: slot.triggerMode, triggerMode: slot.triggerMode, plyMode: slot.plyMode,
     ...(slot.loopStartFrame === undefined ? {} : { loopStartFrame: slot.loopStartFrame }),
     sliceMarkers: slot.sliceMarkers,
+    ...(slot.normalizeGain === undefined ? {} : { normalizeGain: slot.normalizeGain }),
   };
 }
 
@@ -209,7 +220,7 @@ export function usePadBank(): PadBankApi {
     });
   }, [putSlot]);
 
-  const loadSample = useCallback((padId: string, buffer: AudioBuffer, name: string, audio: Blob) => {
+  const loadSample = useCallback((padId: string, buffer: AudioBuffer, name: string, audio: Blob, options?: LoadSampleOptions) => {
     const current = slotsRef.current[padId];
     if (!current) return;
     if (reservedPads.current.has(padId)) {
@@ -219,8 +230,11 @@ export function usePadBank(): PadBankApi {
     }
     stopLoop(padId);
     const sampleKey = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const next = { ...current, buffer, name, sampleKey, loading: false, startPct: 0, endPct: 100, loopStartFrame: undefined, sliceMarkers: [] };
-    audioEngine.setPadBuffer(padId, buffer);
+    const normalizeGain = options?.normalize
+      ? computeNormalizeGain(buffer)
+      : options?.keepNormalization ? current.normalizeGain : undefined;
+    const next = { ...current, buffer, name, sampleKey, loading: false, startPct: 0, endPct: 100, loopStartFrame: undefined, sliceMarkers: [], normalizeGain };
+    audioEngine.setPadBuffer(padId, buffer, normalizeGain ?? 1);
     putSlot(next);
     persist(saveSample(storedPad(next), audio));
   }, [persist, putSlot, stopLoop]);
@@ -244,7 +258,7 @@ export function usePadBank(): PadBankApi {
       .then((buffer) => {
         const current = slotsRef.current[padId];
         if (current.sampleKey !== sampleKey) throw new Error(`Sample on ${padId} changed while loading.`);
-        audioEngine.setPadBuffer(padId, buffer);
+        audioEngine.setPadBuffer(padId, buffer, current.normalizeGain ?? 1);
         const range = rangeFromPercent(current.startPct, current.endPct, buffer.length);
         const loopStartFrame = current.loopStartFrame === undefined
           ? undefined
@@ -302,7 +316,7 @@ export function usePadBank(): PadBankApi {
     const slices = destinations.map((id, index): PadSlot => ({
       ...slotsRef.current[id], ...ranges[index], name: `${current.name} ${index + 1}/${count}`,
       buffer, sampleKey, loading: false, pitch: current.pitch, triggerMode: current.triggerMode,
-      plyMode: current.plyMode, loopStartFrame: undefined, sliceMarkers: [],
+      plyMode: current.plyMode, loopStartFrame: undefined, sliceMarkers: [], normalizeGain: current.normalizeGain,
     }));
     pendingWrites.current++;
     setStorageStatus('SAVING');
@@ -311,7 +325,7 @@ export function usePadBank(): PadBankApi {
       const next = { ...slotsRef.current };
       for (const slice of slices) {
         next[slice.id] = slice;
-        audioEngine.setPadBuffer(slice.id, buffer);
+        audioEngine.setPadBuffer(slice.id, buffer, slice.normalizeGain ?? 1);
       }
       slotsRef.current = next;
       setSlots(next);
@@ -348,7 +362,7 @@ export function usePadBank(): PadBankApi {
       if (current.sampleKey !== sampleKey) throw new Error('Source sample changed.');
       const copy: PadSlot = { ...current, id: destinationId, buffer, loading: false };
       await saveSlices(sourceId, sampleKey, [storedPad(copy)]);
-      audioEngine.setPadBuffer(destinationId, buffer);
+      audioEngine.setPadBuffer(destinationId, buffer, copy.normalizeGain ?? 1);
       putSlot(copy);
       if (!failedWrite.current) {
         setStorageError(false);
