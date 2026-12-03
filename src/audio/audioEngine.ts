@@ -1095,20 +1095,7 @@ class AudioEngine {
     this.activeVoices.set(voiceId, voice);
     this.slotOwners.set(slot, voiceId);
 
-    source.onended = () => {
-      source.disconnect();
-      const filterPair = this.voiceFilters.get(voiceId);
-      if (filterPair) {
-        filterPair.hpf.disconnect();
-        filterPair.lpf.disconnect();
-        this.voiceFilters.delete(voiceId);
-      }
-      if (slot.generationId === voice.generationId && this.slotOwners.get(slot) === voiceId) {
-        this.slotOwners.delete(slot);
-        slot.padId = null;
-      }
-      if (this.activeVoices.delete(voiceId)) this.notifyVoiceChanges();
-    };
+    source.onended = () => this.disposeVoice(voiceId, voice);
 
     try {
       if (loop || duration === undefined) {
@@ -1125,6 +1112,23 @@ class AudioEngine {
       console.error('[SP-M8x AudioEngine] Could not start voice:', error);
       return null;
     }
+  }
+
+  /** Disconnects a finished voice and frees its filters and slot (Stage 3.9). */
+  private disposeVoice(voiceId: string, voice: ActiveVoice): void {
+    voice.source.disconnect();
+    const filterPair = this.voiceFilters.get(voiceId);
+    if (filterPair) {
+      filterPair.hpf.disconnect();
+      filterPair.lpf.disconnect();
+      this.voiceFilters.delete(voiceId);
+    }
+    const slot = voice.slot;
+    if (slot.generationId === voice.generationId && this.slotOwners.get(slot) === voiceId) {
+      this.slotOwners.delete(slot);
+      slot.padId = null;
+    }
+    if (this.activeVoices.delete(voiceId)) this.notifyVoiceChanges();
   }
 
   private releaseVoice(voiceId: string, voice: ActiveVoice): void {
@@ -1164,9 +1168,7 @@ class AudioEngine {
       }
     } catch (error) {
       console.warn('[SP-M8x AudioEngine] Could not stop voice:', error);
-      voice.source.disconnect();
-      this.activeVoices.delete(voiceId);
-      if (this.slotOwners.get(voice.slot) === voiceId) this.slotOwners.delete(voice.slot);
+      this.disposeVoice(voiceId, voice);
     }
   }
 

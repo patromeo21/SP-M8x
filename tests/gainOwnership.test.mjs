@@ -140,3 +140,25 @@ test('envelope, Table V and punch-in write separate gain stages and multiply', a
     delete globalThis.window;
   }
 });
+
+test('a voice whose stop throws still releases its filters, slot and listeners (Stage 3.9)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    let changes = 0;
+    audioEngine.subscribeVoiceChanges(() => { changes++; });
+    const id = audioEngine.triggerPad('A1', { loop: true });
+    const voice = audioEngine.activeVoices.get(id);
+    const { hpf, lpf } = audioEngine.voiceFilters.get(id);
+    voice.source.stop = () => { throw new Error('stop failed'); };
+    const changesBefore = changes;
+    audioEngine.stopVoice(id);
+    assert.equal(audioEngine.activeVoices.has(id), false);
+    assert.equal(audioEngine.voiceFilters.has(id), false, 'filters are not left in the lookup map');
+    assert.ok(hpf.disconnected && lpf.disconnected, 'filters are disconnected');
+    assert.equal(audioEngine.slotOwners.has(voice.slot), false, 'slot is free for reuse');
+    assert.ok(changes > changesBefore, 'listeners hear the voice end');
+  } finally {
+    delete globalThis.window;
+  }
+});
