@@ -4,8 +4,8 @@ If it conflicts with live code, the code wins; report the conflict.
 
 ## Repository and deployment
 - Repo: patromeo21/SP-M8x. Deployment: Cloudflare Pages.
-- `fix/ipad-viewport` @ 34cfebc (GATE fixes) is the last deployed build.
-- `feat/stage-2-ply-lop` @ cf2fe74 (Stage 2 PLY/LOP) is pushed, not merged.
+- `fix/ipad-viewport` @ b46c198 (Stage 2 complete: GATE fixes, PLY/LOP, docs) is the current deployed build.
+- `feat/stage-2-ply-lop` @ b46c198 is identical to it (fast-forwarded 2026-12-03); `main` @ c715efce is not merged.
   Always verify branch and HEAD before any task.
 
 ## Roadmap position
@@ -17,7 +17,7 @@ If it conflicts with live code, the code wins; report the conflict.
   - 2.7 (approved addition, formerly mislabelled "2.3"): PLY/LOP — trigger mode (ONE-SHOT/GATE) separate from playback mode (FWD, REV, FWD LOOP, REV LOOP), LOP marker, legacy migration.
 - Next: test-baseline housekeeping, then the stale-loop-ownership fix, then Stage 3.
 
-## Evidence at cf2fe74
+## Evidence at cf2fe74 (code unchanged through b46c198, which only adds docs)
 - `npm run build`: passes. `npm test`: 73 tests, 45 pass, 28 fail.
 - The same 28 tests fail at base 34cfebc: module-resolution (`../sampler/padIds` data-URL import, missing `src/audio/audioEngine.js`), stale expectations (sub-tick offset ±8, groove preset, voice filter, voiceFxPool fixture), waveform rendering API mismatches, and the audioEngine allocation test (source allocates 40 delay nodes, test expects 37; `tests/audioEngine.test.mjs` loader wiring is NOT committed).
 - Focused tests that pass: tests/audioEnginePly, waveformGesture, trackerGateTiming, padStorage, padBankSlices, sp8Bundle.
