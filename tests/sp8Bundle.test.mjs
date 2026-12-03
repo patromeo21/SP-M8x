@@ -20,19 +20,25 @@ test('SP8 bundle export includes samples and import hydrates the project vault',
     }
   `;
   const vaultUrl = dataUrl(vaultSource);
-  const padStorageUrl = dataUrl('export async function saveSample() {}');
+  const padStorageUrl = dataUrl('export const savedPads = []; export async function saveSample(pad) { savedPads.push(pad); }');
   const bundleSource = (await compile('../src/project/sp8Bundle.ts'))
     .replace("'./sessionVault'", `'${vaultUrl}'`)
     .replace("'../sampler/padStorage'", `'${padStorageUrl}'`);
   const { SPM8BundleManager } = await import(dataUrl(bundleSource));
+  const { savedPads } = await import(padStorageUrl);
   const { SessionVault } = await import(vaultUrl);
   const originalSample = new Blob([new Uint8Array([0, 1, 2, 255])], { type: 'audio/wav' });
   SessionVault.samples.set('kick-hash', originalSample);
 
+  const legacyPad = {
+    id: 'A1', sampleKey: 'kick-hash', name: 'Kick', startPct: 0, endPct: 100,
+    pitch: 0, loop: true, playbackMode: 'loop',
+  };
   const bundle = await SPM8BundleManager.exportBundle(
     'project-1',
     JSON.stringify({ meta: { id: 'project-1' }, bpm: 120 }),
     ['kick-hash'],
+    [{ hash: 'kick-hash', pad: legacyPad }],
   );
   const projectId = await SPM8BundleManager.importBundleJson(await bundle.text());
 
@@ -41,6 +47,7 @@ test('SP8 bundle export includes samples and import hydrates the project vault',
   const restoredSample = SessionVault.samples.get('kick-hash');
   assert.equal(restoredSample.type, 'audio/wav');
   assert.deepEqual(new Uint8Array(await restoredSample.arrayBuffer()), new Uint8Array([0, 1, 2, 255]));
+  assert.deepEqual(savedPads, [legacyPad], 'legacy .sp8 pad settings are retained for deterministic migration on restore');
 });
 
 test('SP8 bundle import rejects missing bundled sample data', async () => {

@@ -9,6 +9,7 @@ import {
   type Waveform2DContext,
   type WaveformCanvasLayout,
 } from './waveformCanvasRendering';
+import { clampLoopStartNorm } from './waveformGesture';
 
 export interface AudioWaveformCanvasProps {
   /** Audio buffer from the loaded sample */
@@ -21,12 +22,15 @@ export interface AudioWaveformCanvasProps {
   playheadNorm?: number;
   /** Optional slice points (startNorm, endNorm) in 0-1 range */
   slicePoints?: { startNorm: number; endNorm: number };
+  loopStartNorm?: number;
+  loopStartBounds?: { startNorm: number; endNorm: number };
   /** Optional normalized positions for interior slice markers */
   sliceMarkers?: readonly number[];
   /** Callback when slice points change via drag */
   onSliceChange?: (startNorm: number, endNorm: number) => void;
   /** Callback when a slice start marker is dragged */
   onSliceStartChange?: (startNorm: number, markerIndex?: number) => void;
+  onLoopStartChange?: (startNorm: number) => void;
   /** Callback when scrubbing/seeking to a normalized position */
   onScrubNormalized?: (normPos: number) => void;
   /** Canvas height in pixels */
@@ -48,9 +52,12 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
   isPlaying = false,
   playheadNorm = 0,
   slicePoints,
+  loopStartNorm,
+  loopStartBounds,
   sliceMarkers,
   onSliceChange,
   onSliceStartChange,
+  onLoopStartChange,
   onScrubNormalized,
   height = 96,
   viewStartNorm = 0,
@@ -66,16 +73,18 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
   const peaksCacheRef = useRef(new Map());
   const activeDragRef = useRef<{
     pointerId: number;
-    kind: 'start' | 'end' | 'sliceStart';
+    kind: 'start' | 'end' | 'sliceStart' | 'loopStart';
     markerIndex: number;
     startNorm: number;
     endNorm: number;
+    loopStartNorm: number;
     markers: number[];
   } | null>(null);
 
   const [dragStartNorm, setDragStartNorm] = useState<number | null>(null);
   const [dragEndNorm, setDragEndNorm] = useState<number | null>(null);
   const [dragMarkers, setDragMarkers] = useState<number[] | null>(null);
+  const [dragLoopStartNorm, setDragLoopStartNorm] = useState<number | null>(null);
 
   const safeViewStart = Math.max(0, Math.min(1 - 1e-6, viewStartNorm));
   const safeViewEnd = Math.max(safeViewStart + 1e-6, Math.min(1, viewEndNorm));
@@ -88,6 +97,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
     dragEndNorm ??
     (slicePoints ? clampNorm(Math.max(slicePoints.startNorm, slicePoints.endNorm)) : undefined);
   const effectiveMarkers = dragMarkers ?? (sliceMarkers ? [...sliceMarkers] : []);
+  const effectiveLoopStartNorm = dragLoopStartNorm ?? loopStartNorm;
 
   const layout = useMemo<WaveformCanvasLayout>(
     () => ({
@@ -156,6 +166,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
         playheadNorm,
         slicePoints: activeSlicePoints,
         sliceMarkers: effectiveMarkers,
+        loopStartNorm: effectiveLoopStartNorm,
         viewStartNorm: safeViewStart,
         viewEndNorm: safeViewEnd,
       });
@@ -165,6 +176,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
         playheadNorm,
         slicePoints: activeSlicePoints,
         sliceMarkers: effectiveMarkers,
+        loopStartNorm: effectiveLoopStartNorm,
         viewStartNorm: safeViewStart,
         viewEndNorm: safeViewEnd,
         accentColor,
@@ -179,6 +191,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
     backgroundColor,
     effectiveEndNorm,
     effectiveMarkers,
+    effectiveLoopStartNorm,
     effectiveStartNorm,
     height,
     isPlaying,
@@ -198,7 +211,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
 
   const beginHandleDrag = (
     event: React.PointerEvent<HTMLButtonElement>,
-    kind: 'start' | 'end' | 'sliceStart',
+    kind: 'start' | 'end' | 'sliceStart' | 'loopStart',
     markerIndex = -1,
   ) => {
     if (!audioBuffer) return;
@@ -206,8 +219,12 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
 
-    const startVal = effectiveStartNorm ?? 0;
-    const endVal = effectiveEndNorm ?? 1;
+    const startVal = kind === 'loopStart'
+      ? loopStartBounds?.startNorm ?? effectiveStartNorm ?? 0
+      : effectiveStartNorm ?? 0;
+    const endVal = kind === 'loopStart'
+      ? loopStartBounds?.endNorm ?? effectiveEndNorm ?? 1
+      : effectiveEndNorm ?? 1;
     const markersCopy = [...effectiveMarkers];
 
     activeDragRef.current = {
@@ -216,6 +233,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
       markerIndex,
       startNorm: startVal,
       endNorm: endVal,
+      loopStartNorm: effectiveLoopStartNorm ?? startVal,
       markers: markersCopy,
     };
   };
@@ -249,6 +267,10 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
       nextMarkers[active.markerIndex] = clampedMarker;
       active.markers = nextMarkers;
       setDragMarkers(nextMarkers);
+    } else if (active.kind === 'loopStart') {
+      const clampedLoopStart = clampLoopStartNorm(nextNorm, active.startNorm, active.endNorm);
+      active.loopStartNorm = clampedLoopStart;
+      setDragLoopStartNorm(clampedLoopStart);
     }
   };
 
@@ -268,6 +290,9 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
       if (finalVal !== undefined) {
         onSliceStartChange?.(finalVal, active.markerIndex);
       }
+    } else if (active.kind === 'loopStart') {
+      setDragLoopStartNorm(null);
+      onLoopStartChange?.(active.loopStartNorm);
     }
   };
 
@@ -277,6 +302,7 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
     setDragStartNorm(null);
     setDragEndNorm(null);
     setDragMarkers(null);
+    setDragLoopStartNorm(null);
   };
 
   const handleSurfacePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -296,6 +322,25 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
       onPointerDown={handleSurfacePointerDown}
     >
       <div ref={hostRef} className="w-full h-full pointer-events-none" />
+
+      {effectiveLoopStartNorm !== undefined && (
+        <button
+          type="button"
+          aria-label="Loop start marker"
+          disabled={!audioBuffer}
+          style={{ left: `${toViewPercent(effectiveLoopStartNorm)}%`, touchAction: 'none' }}
+          className="waveform-loop-start-handle pointer-events-auto absolute top-0 bottom-0 -translate-x-1/2 z-10 w-3.5 flex items-start justify-center bg-violet-400/15 border-l-2 border-violet-400 cursor-ew-resize disabled:opacity-40"
+          onPointerDown={(event) => beginHandleDrag(event, 'loopStart')}
+          onPointerMove={updateHandleDrag}
+          onPointerUp={commitHandleDrag}
+          onPointerCancel={cancelHandleDrag}
+          onLostPointerCapture={cancelHandleDrag}
+        >
+          <span className="mt-0.5 px-0.5 text-[9px] font-mono font-bold leading-none bg-violet-400 text-zinc-950 rounded-xs">
+            L
+          </span>
+        </button>
+      )}
 
       {effectiveStartNorm !== undefined && (
         <button

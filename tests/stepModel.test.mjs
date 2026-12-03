@@ -23,10 +23,17 @@ test('createRecordedStepEvent stamps pad settings and rejects invalid values', a
   assert.equal(event.sliceEndFrame, 44100);
   assert.ok(event.id.length > 0);
   assert.equal(createRecordedStepEvent(base).id === event.id, false);
+  const plyEvent = createRecordedStepEvent({
+    ...base, triggerMode: 'gate', plyMode: 'rev-loop', loopStartFrame: 120,
+  });
+  assert.equal(plyEvent.triggerMode, 'gate');
+  assert.equal(plyEvent.plyMode, 'rev-loop');
+  assert.equal(plyEvent.loopStartFrame, 120);
   assert.throws(() => createRecordedStepEvent({ ...base, velocity: 128 }), /velocity/);
   assert.throws(() => createRecordedStepEvent({ ...base, subTickOffset: 5 }), /microtiming/);
   assert.throws(() => createRecordedStepEvent({ ...base, sliceEndFrame: 0 }), /Slice end/);
   assert.throws(() => createRecordedStepEvent({ ...base, playMode: 'stutter' }), /play mode/);
+  assert.throws(() => createRecordedStepEvent({ ...base, loopStartFrame: -1 }), /LOP marker/);
 });
 
 test('polyphonic events persist and round-trip through undo/redo', async () => {
@@ -50,6 +57,19 @@ test('polyphonic events persist and round-trip through undo/redo', async () => {
     assert.equal(restored.length, 2);
     assert.deepEqual(restored[1].note, 'E-4');
     assert.equal(restored[1].playMode, 'gate');
+
+    const restoredPlyEvent = createRecordedStepEvent({
+      ...base, triggerMode: 'gate', plyMode: 'rev-loop', loopStartFrame: 120,
+    });
+    controller.updateStep(0, 1, {
+      note: 'C-4', instrumentId: 3, events: [restoredPlyEvent],
+    });
+    const afterSave = JSON.parse(saved.get('SP_M8X_PROJECT_STATE_V1'));
+    const savedPlyEvent = afterSave.tracker.patterns[0].tracks[0].steps[1].events[0];
+    assert.deepEqual(
+      { triggerMode: savedPlyEvent.triggerMode, plyMode: savedPlyEvent.plyMode, loopStartFrame: savedPlyEvent.loopStartFrame },
+      { triggerMode: 'gate', plyMode: 'rev-loop', loopStartFrame: 120 },
+    );
   } finally {
     delete globalThis.window;
     delete globalThis.localStorage;

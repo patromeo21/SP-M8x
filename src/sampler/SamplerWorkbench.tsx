@@ -77,22 +77,46 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         <button
           type="button"
           disabled={!pad.buffer}
-          onClick={() =>
-            onUpdatePad(pad.id, {
-              playbackMode:
-                pad.playbackMode === 'one-shot'
-                  ? 'gate'
-                  : pad.playbackMode === 'gate'
-                    ? 'loop'
-                    : 'one-shot',
-            })
-          }
-          aria-label={`Playback mode ${pad.playbackMode}`}
+          onClick={() => onUpdatePad(pad.id, { triggerMode: pad.triggerMode === 'one-shot' ? 'gate' : 'one-shot' })}
+          aria-label={`Trigger mode ${pad.triggerMode}`}
           className={`sampler-mode chop-action text-[9px] font-bold disabled:opacity-40 ${
-            pad.playbackMode !== 'one-shot' ? 'text-purple-300' : 'text-zinc-400'
+            pad.triggerMode === 'gate' ? 'text-purple-300' : 'text-zinc-400'
           }`}
         >
-          {pad.playbackMode.toUpperCase()}
+          {pad.triggerMode.toUpperCase()}
+        </button>
+        <button
+          type="button"
+          disabled={!pad.buffer}
+          onClick={() => {
+            const modes = ['fwd', 'rev', 'fwd-loop', 'rev-loop'] as const;
+            const next = modes[(modes.indexOf(pad.plyMode) + 1) % modes.length];
+            onUpdatePad(pad.id, { plyMode: next });
+          }}
+          aria-label={`Sample playback mode ${pad.plyMode}`}
+          className={`sampler-mode chop-action text-[9px] font-bold disabled:opacity-40 ${
+            pad.plyMode.endsWith('-loop') ? 'text-cyan-300' : 'text-zinc-400'
+          }`}
+        >
+          PLY {pad.plyMode.toUpperCase()}
+        </button>
+        <button
+          type="button"
+          disabled={!pad.buffer}
+          onClick={() => {
+            if (pad.loopStartFrame !== undefined) {
+              onUpdatePad(pad.id, { loopStartFrame: undefined });
+              return;
+            }
+            const length = pad.buffer?.length ?? 0;
+            const start = Math.max(0, Math.min(length - 1, Math.round(pad.startPct * length / 100)));
+            const end = Math.max(start + 1, Math.min(length, Math.round(pad.endPct * length / 100)));
+            onUpdatePad(pad.id, { loopStartFrame: Math.floor((start + end) / 2) });
+          }}
+          aria-label={pad.loopStartFrame === undefined ? 'Set loop start marker' : 'Clear loop start marker'}
+          className="sampler-mode chop-action text-[9px] font-bold text-violet-300 disabled:opacity-40"
+        >
+          {pad.loopStartFrame === undefined ? 'LOP +' : 'LOP CLR'}
         </button>
         <AudioSampleDropzone padId={pad.id} onSampleLoaded={handleLoadSample} disabled={!storageReady} />
         <button

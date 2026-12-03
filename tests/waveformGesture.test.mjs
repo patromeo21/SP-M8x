@@ -7,8 +7,18 @@ const code = ts.transpileModule(
   await readFile(new URL('../src/sampler/waveformGesture.ts', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
-const { markerRangeAtPointer, intermediateMarkerFrameAtPointer } =
+const { clampLoopStartNorm, loopStartFrameFromNorm, markerRangeAtPointer, intermediateMarkerFrameAtPointer } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+
+test('LOP preview stays within trim bounds and can equal START for one-frame ranges', () => {
+  assert.equal(clampLoopStartNorm(0.1, 0.2, 0.8), 0.2);
+  assert.equal(clampLoopStartNorm(0.5, 0.2, 0.8), 0.5);
+  assert.equal(clampLoopStartNorm(0.9, 0.2, 0.8), 0.8);
+
+  assert.equal(loopStartFrameFromNorm(0.4, 10, { start: 4, end: 5 }), 4);
+  assert.equal(loopStartFrameFromNorm(0.4, 10, { start: 4, end: 8 }), 4);
+  assert.equal(loopStartFrameFromNorm(1, 10, { start: 4, end: 8 }), 7);
+});
 
 test('marker taps preserve an offscreen trim point and empty bounds are ignored', () => {
   const range = { start: 100, end: 900 };

@@ -1,3 +1,5 @@
+import type { PlyMode, TriggerMode } from '../types';
+
 export type PlaybackMode = 'one-shot' | 'gate' | 'loop';
 
 export interface StoredPad {
@@ -8,6 +10,9 @@ export interface StoredPad {
   endPct: number;
   pitch: number;
   loop: boolean;
+  triggerMode?: TriggerMode;
+  plyMode?: PlyMode;
+  loopStartFrame?: number;
   playbackMode?: PlaybackMode;
   audioKey?: string;
   sliceMarkers?: number[];
@@ -65,6 +70,10 @@ function validPad(value: unknown): value is StoredPad {
     typeof record.endPct === 'number' && Number.isFinite(record.endPct) &&
     typeof record.pitch === 'number' && Number.isFinite(record.pitch) &&
     typeof record.loop === 'boolean' &&
+    (record.triggerMode === undefined || record.triggerMode === 'one-shot' || record.triggerMode === 'gate') &&
+    (record.plyMode === undefined || record.plyMode === 'fwd' || record.plyMode === 'rev' ||
+      record.plyMode === 'fwd-loop' || record.plyMode === 'rev-loop') &&
+    (record.loopStartFrame === undefined || (Number.isSafeInteger(record.loopStartFrame) && record.loopStartFrame >= 0)) &&
     (record.sliceMarkers === undefined || (Array.isArray(record.sliceMarkers) &&
       (record.sliceMarkers.length === 0 || (record.sliceMarkers.length >= 3 && record.sliceMarkers.length <= 33)) &&
       record.sliceMarkers.every((frame, index, markers) => Number.isSafeInteger(frame) && frame >= 0 && (index === 0 || frame > markers[index - 1])))) &&
@@ -81,11 +90,18 @@ export async function readStoredPads(): Promise<StoredPad[]> {
       if (!records.every(validPad)) {
         reject(new Error('Saved pad metadata is invalid.'));
       } else {
-        resolve(records);
+        resolve(records.map(migrateStoredPad));
       }
     };
     request.onerror = () => reject(request.error ?? new Error('Could not read saved pads.'));
   });
+}
+
+export function migrateStoredPad(pad: StoredPad): StoredPad & { triggerMode: TriggerMode; plyMode: PlyMode } {
+  const legacyMode = pad.playbackMode ?? (pad.loop ? 'loop' : 'one-shot');
+  const triggerMode = pad.triggerMode ?? (legacyMode === 'gate' ? 'gate' : 'one-shot');
+  const plyMode = pad.plyMode ?? (legacyMode === 'loop' ? 'fwd-loop' : 'fwd');
+  return { ...pad, triggerMode, plyMode };
 }
 
 export async function readStoredAudio(id: string, sampleKey: string): Promise<Blob> {

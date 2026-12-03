@@ -19,6 +19,7 @@ export interface DrawWaveformOverlayOptions {
   playheadNorm?: number;
   slicePoints?: { startNorm: number; endNorm: number };
   sliceMarkers?: number[];
+  loopStartNorm?: number;
   viewStartNorm?: number;
   viewEndNorm?: number;
   accentColor?: string;
@@ -348,6 +349,7 @@ export function drawWaveformCanvas(
     playheadNorm: opts.playheadNorm,
     slicePoints: opts.slicePoints,
     sliceMarkers: opts.sliceMarkers,
+    loopStartNorm: opts.loopStartNorm,
     viewStartNorm,
     viewEndNorm,
     accentColor,
@@ -399,6 +401,7 @@ export function drawWaveformOverlay(
   const playheadNorm = opts.playheadNorm ?? 0;
   const slicePoints = opts.slicePoints;
   const sliceMarkers = opts.sliceMarkers;
+  const loopStartNorm = opts.loopStartNorm;
   const viewStartNorm = opts.viewStartNorm ?? 0;
   const viewEndNorm = opts.viewEndNorm ?? 1;
   const accentColor = opts.accentColor ?? '#f59e0b';
@@ -440,6 +443,20 @@ export function drawWaveformOverlay(
       }
     }
     ctx.restore();
+  }
+
+  if (loopStartNorm !== undefined) {
+    const x = ((loopStartNorm - viewStartNorm) / span) * width;
+    if (x >= 0 && x <= width) {
+      ctx.save();
+      ctx.strokeStyle = '#a78bfa';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   if (isPlaying || playheadNorm > 0) {

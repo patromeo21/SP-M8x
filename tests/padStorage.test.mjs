@@ -85,10 +85,16 @@ test('samples and settings restore atomically and failed replacements preserve o
     const pad = { id: 'B8', sampleKey: 'old', name: 'original', startPct: 0, endPct: 100, pitch: 0, loop: false };
     await storage.saveSample(pad, new Blob(['original audio']));
     await storage.savePadSettings({ ...pad, pitch: 4, loop: true });
-    assert.deepEqual(await storage.readStoredPads(), [{ ...pad, pitch: 4, loop: true, audioKey: 'source:old' }]);
+    assert.deepEqual(await storage.readStoredPads(), [{
+      ...pad, pitch: 4, loop: true, audioKey: 'source:old', triggerMode: 'one-shot', plyMode: 'fwd-loop',
+    }]);
     assert.equal(await (await storage.readStoredAudio('B8', 'old')).text(), 'original audio');
     await storage.savePadSettings({ ...pad, playbackMode: 'gate' });
     assert.equal((await storage.readStoredPads())[0].playbackMode, 'gate');
+    assert.deepEqual(
+      (({ triggerMode, plyMode }) => ({ triggerMode, plyMode }))( (await storage.readStoredPads())[0] ),
+      { triggerMode: 'gate', plyMode: 'fwd' },
+    );
     await storage.savePadSettings({ ...pad, playbackMode: 'invalid' });
     await assert.rejects(storage.readStoredPads(), /metadata is invalid/);
     await storage.savePadSettings(pad);
@@ -103,6 +109,34 @@ test('samples and settings restore atomically and failed replacements preserve o
   } finally {
     delete globalThis.indexedDB;
   }
+});
+
+test('saved pad migration preserves legacy trigger/loop behavior and honors canonical PLY values', async () => {
+  const code = ts.transpileModule(
+    await readFile(new URL('../src/sampler/padStorage.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const storage = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}#playback-migration`);
+  const base = { id: 'A1', sampleKey: 'sample', name: 'pad', startPct: 0, endPct: 100, pitch: 0, loop: false };
+  assert.deepEqual(
+    [base, { ...base, playbackMode: 'gate' }, { ...base, playbackMode: 'loop', loop: true }]
+      .map((pad) => {
+        const { triggerMode, plyMode } = storage.migrateStoredPad(pad);
+        return { triggerMode, plyMode };
+      }),
+    [
+      { triggerMode: 'one-shot', plyMode: 'fwd' },
+      { triggerMode: 'gate', plyMode: 'fwd' },
+      { triggerMode: 'one-shot', plyMode: 'fwd-loop' },
+    ],
+  );
+  const modern = storage.migrateStoredPad({
+    ...base, playbackMode: 'loop', loop: true, triggerMode: 'gate', plyMode: 'rev-loop', loopStartFrame: 42,
+  });
+  assert.deepEqual(
+    { triggerMode: modern.triggerMode, plyMode: modern.plyMode, loopStartFrame: modern.loopStartFrame },
+    { triggerMode: 'gate', plyMode: 'rev-loop', loopStartFrame: 42 },
+  );
 });
 
 test('legacy slices migrate atomically, protect occupied pads, and retain shared audio through replacements', async () => {

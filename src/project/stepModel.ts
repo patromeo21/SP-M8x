@@ -1,3 +1,5 @@
+import type { PlyMode, TriggerMode } from '../types';
+
 // src/project/stepModel.ts
 export type PlayMode = 'one-shot' | 'gate' | 'loop' | 'reverse';
 
@@ -12,6 +14,9 @@ export interface StepEvent {
   fxValue?: number;
   // Snapshot inheritance: pad playback settings stamped at record time
   playMode: PlayMode;
+  triggerMode?: TriggerMode;
+  plyMode?: PlyMode;
+  loopStartFrame?: number;
   sliceStartFrame: number;
   sliceEndFrame: number;
   isReversed: boolean;
@@ -38,6 +43,18 @@ export function validateStepEvent(event: StepEvent): void {
     throw new Error('Step event microtiming must be -8 to 8.');
   }
   if (!PLAY_MODES.includes(event.playMode)) throw new Error(`Invalid play mode: ${event.playMode}`);
+  if (event.triggerMode !== undefined && event.triggerMode !== 'one-shot' && event.triggerMode !== 'gate') {
+    throw new Error('Invalid event trigger mode.');
+  }
+  if (event.plyMode !== undefined &&
+      event.plyMode !== 'fwd' && event.plyMode !== 'rev' &&
+      event.plyMode !== 'fwd-loop' && event.plyMode !== 'rev-loop') {
+    throw new Error('Invalid event PLY mode.');
+  }
+  if (event.loopStartFrame !== undefined &&
+      (!Number.isSafeInteger(event.loopStartFrame) || event.loopStartFrame < 0)) {
+    throw new Error('Invalid event LOP marker.');
+  }
   if (!Number.isSafeInteger(event.sliceStartFrame) || event.sliceStartFrame < 0) throw new Error('Invalid slice start frame.');
   if (!Number.isSafeInteger(event.sliceEndFrame) || event.sliceEndFrame <= event.sliceStartFrame) {
     throw new Error('Slice end must be a frame after the slice start.');

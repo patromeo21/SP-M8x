@@ -1,5 +1,18 @@
 import type { SampleRange } from './sampleRange';
 
+export function clampLoopStartNorm(value: number, startNorm: number, endNorm: number): number {
+  const start = Number.isFinite(startNorm) ? Math.max(0, Math.min(1, startNorm)) : 0;
+  const end = Number.isFinite(endNorm) ? Math.max(start, Math.min(1, endNorm)) : start;
+  const position = Number.isFinite(value) ? value : start;
+  return Math.max(start, Math.min(end, position));
+}
+
+export function loopStartFrameFromNorm(norm: number, length: number, range: SampleRange): number {
+  if (!Number.isSafeInteger(length) || length <= 0) return range.start;
+  const boundedNorm = clampLoopStartNorm(norm, range.start / length, range.end / length);
+  return Math.max(range.start, Math.min(range.end - 1, Math.round(boundedNorm * length)));
+}
+
 export function markerRangeAtPointer(
   original: SampleRange,
   edge: 'start' | 'end',

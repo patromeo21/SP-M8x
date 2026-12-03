@@ -81,6 +81,9 @@ export interface Pad {
   adsr?: AdsrEnvelope;
 }
 
+export type TriggerMode = 'one-shot' | 'gate';
+export type PlyMode = 'fwd' | 'rev' | 'fwd-loop' | 'rev-loop';
+
 export interface PunchInFXState {
   filterCutoff: number; // Hz (20 to 20000)
   filterResonance: number; // 0.1 to 20

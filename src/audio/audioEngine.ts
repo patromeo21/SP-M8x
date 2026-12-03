@@ -10,6 +10,7 @@ import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
 import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
 import { createDefaultAHDSRParams, normalizeAHDSR, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
 import { DEFAULT_HARDWARE_ADSR, normalizeAdsrEnvelope, type AdsrEnvelope } from '../types';
+import type { PlyMode } from '../types';
 import type { PunchInSlotFxCode } from '../project/projectController';
 
 declare global {
@@ -33,7 +34,7 @@ export interface ActiveVoice {
   end: number;
   loop: boolean;
   playbackRate: number;
-  rateChanges?: { time: number; rate: number }[];
+  rateChanges?: { time: number; rate: number; linear?: boolean }[];
   gainChanges?: { time: number; gain: number }[];
   stopTime?: number;
   slot: VoiceFxSlot;
@@ -43,6 +44,15 @@ export interface ActiveVoice {
   chokeGroup: number | null;
   envelope?: AHDSRParams;
   adsr?: AdsrEnvelope;
+  playbackPosition?: {
+    originalBuffer: AudioBuffer;
+    direction: 1 | -1;
+    start: number;
+    end: number;
+    loopStart: number;
+    introDuration: number;
+    loopDuration: number;
+  };
 }
 
 export interface VoiceModulation {
@@ -96,6 +106,11 @@ class AudioEngine {
   private masterVolume = 0.8;
   private activeVoices = new Map<string, ActiveVoice>();
   private reversedBuffers = new WeakMap<AudioBuffer, AudioBuffer>();
+  private reverseLoopBufferCache = new Map<string, { buffer: AudioBuffer; bytes: number }>();
+  private reverseLoopBufferBytes = 0;
+  private reverseLoopBufferIds = new WeakMap<AudioBuffer, number>();
+  private nextReverseLoopBufferId = 1;
+  private readonly maxReverseLoopBufferBytes = 32 * 1024 * 1024;
   private voiceListeners = new Set<() => void>();
   private overloadListeners = new Set<(message: string) => void>();
   private fxPool: VoiceFxPool | null = null;
@@ -358,7 +373,7 @@ class AudioEngine {
     for (const voice of this.activeVoices.values()) {
       if (
         voice.padId === padId &&
-        voice.source.buffer === buffer &&
+          (voice.playbackPosition?.originalBuffer === buffer || voice.source.buffer === buffer) &&
         (voice.stopTime === undefined || voice.stopTime > (this.ctx?.currentTime ?? 0))
       ) {
         return true;
@@ -390,7 +405,8 @@ class AudioEngine {
     if (!context || context.state !== 'running') return null;
     let position: number | null = null;
     for (const voice of this.activeVoices.values()) {
-      if (voice.padId !== padId || voice.source.buffer !== buffer) continue;
+      if (voice.padId !== padId ||
+          (voice.playbackPosition?.originalBuffer !== buffer && voice.source.buffer !== buffer)) continue;
       const current = this.voicePosition(voice, context.currentTime);
       if (current !== null) position = current;
     }
@@ -405,12 +421,47 @@ class AudioEngine {
     let cursor = voice.startTime;
     let rate = voice.playbackRate;
     for (const change of voice.rateChanges ?? []) {
-      if (change.time > now) break;
-      elapsed += (change.time - cursor) * rate;
-      cursor = change.time;
-      rate = change.rate;
+      if (change.linear) {
+        const rampEnd = Math.min(now, change.time);
+        const rampDuration = change.time - cursor;
+        const progress = rampDuration > 0 ? (rampEnd - cursor) / rampDuration : 1;
+        const endRate = rate + (change.rate - rate) * progress;
+        elapsed += ((rate + endRate) / 2) * Math.max(0, rampEnd - cursor);
+        cursor = rampEnd;
+        if (change.time > now) {
+          rate = endRate;
+          break;
+        }
+        rate = change.rate;
+      } else {
+        if (change.time > now) break;
+        elapsed += (change.time - cursor) * rate;
+        cursor = change.time;
+        rate = change.rate;
+      }
     }
     elapsed += (now - cursor) * rate;
+    if (voice.playbackPosition) {
+      const position = voice.playbackPosition;
+      const positionElapsed = Math.max(0, elapsed);
+      if (!voice.loop && positionElapsed >= position.introDuration) return null;
+      if (position.direction > 0) {
+        if (voice.loop && position.loopStart > position.start && positionElapsed >= position.introDuration) {
+          return position.loopStart + ((positionElapsed - position.introDuration) % position.loopDuration);
+        }
+        if (voice.loop && position.loopStart === position.start) {
+          return position.start + (positionElapsed % position.loopDuration);
+        }
+        return position.start + positionElapsed;
+      }
+      if (voice.loop && position.loopStart > position.start && positionElapsed >= position.introDuration) {
+        return position.end - ((positionElapsed - position.introDuration) % position.loopDuration);
+      }
+      if (voice.loop && position.loopStart === position.start) {
+        return position.end - (positionElapsed % position.loopDuration);
+      }
+      return position.end - positionElapsed;
+    }
     const length = voice.end - voice.offset;
     if (length <= 0 || (!voice.loop && elapsed >= length)) return null;
     return voice.offset + (voice.loop ? elapsed % length : elapsed);
@@ -453,6 +504,57 @@ class AudioEngine {
     return reversed;
   }
 
+  private getReverseIntroLoopBuffer(
+    buffer: AudioBuffer,
+    startFrame: number,
+    endFrame: number,
+    loopStartFrame: number,
+  ): AudioBuffer {
+    let bufferId = this.reverseLoopBufferIds.get(buffer);
+    if (bufferId === undefined) {
+      bufferId = this.nextReverseLoopBufferId++;
+      this.reverseLoopBufferIds.set(buffer, bufferId);
+    }
+    const cacheKey = `${bufferId}:${startFrame}:${endFrame}:${loopStartFrame}`;
+    const cached = this.reverseLoopBufferCache.get(cacheKey);
+    if (cached) {
+      this.reverseLoopBufferCache.delete(cacheKey);
+      this.reverseLoopBufferCache.set(cacheKey, cached);
+      return cached.buffer;
+    }
+
+    const introFrames = endFrame - startFrame;
+    const loopFrames = endFrame - loopStartFrame;
+    const totalFrames = introFrames + loopFrames;
+    const bytes = totalFrames * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT;
+    const context = this.ctx;
+    if (!context) throw new Error('AudioContext is unavailable.');
+    const prepared = context.createBuffer(buffer.numberOfChannels, totalFrames, buffer.sampleRate);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const source = buffer.getChannelData(channel);
+      const destination = prepared.getChannelData(channel);
+      for (let index = 0; index < introFrames; index++) {
+        destination[index] = source[endFrame - 1 - index];
+      }
+      for (let index = 0; index < loopFrames; index++) {
+        destination[introFrames + index] = source[endFrame - 1 - index];
+      }
+    }
+
+    if (bytes <= this.maxReverseLoopBufferBytes) {
+      while (this.reverseLoopBufferBytes + bytes > this.maxReverseLoopBufferBytes) {
+        const oldestKey = this.reverseLoopBufferCache.keys().next().value as string | undefined;
+        if (oldestKey === undefined) break;
+        const oldest = this.reverseLoopBufferCache.get(oldestKey);
+        if (oldest) this.reverseLoopBufferBytes -= oldest.bytes;
+        this.reverseLoopBufferCache.delete(oldestKey);
+      }
+      this.reverseLoopBufferCache.set(cacheKey, { buffer: prepared, bytes });
+      this.reverseLoopBufferBytes += bytes;
+    }
+    return prepared;
+  }
+
   private applyPunchInAt(
     voiceGain: GainNode,
     baseVolume: number,
@@ -489,6 +591,8 @@ class AudioEngine {
     options: {
       sliceStart?: number;
       sliceEnd?: number;
+      plyMode?: PlyMode;
+      loopStartFrame?: number;
       volume?: number;
       semitoneOffset?: number;
       loop?: boolean;
@@ -516,6 +620,30 @@ class AudioEngine {
     const sliceStart = clamp(options.sliceStart ?? 0, 0, buffer.duration);
     const sliceEnd = clamp(options.sliceEnd ?? buffer.duration, 0, buffer.duration);
     if (sliceEnd <= sliceStart) return null;
+    const hasPlyMode = options.plyMode !== undefined;
+    const plyMode = options.plyMode;
+    const sampleRate = buffer.sampleRate || context.sampleRate || 44100;
+    const bufferLength = Number.isSafeInteger(buffer.length) && buffer.length > 0
+      ? buffer.length
+      : Math.max(1, Math.round(buffer.duration * sampleRate));
+    const playbackStartFrame = Math.max(0, Math.min(bufferLength - 1, Math.round(sliceStart * sampleRate)));
+    const playbackEndFrame = Math.max(playbackStartFrame + 1, Math.min(bufferLength, Math.round(sliceEnd * sampleRate)));
+    const loopStartFrame = options.loopStartFrame === undefined
+      ? playbackStartFrame
+      : Math.max(playbackStartFrame, Math.min(playbackEndFrame - 1,
+        Number.isFinite(options.loopStartFrame) ? Math.round(options.loopStartFrame) : playbackStartFrame));
+    const sourceLoop = hasPlyMode ? Boolean(plyMode?.endsWith('-loop')) : options.loop ?? false;
+    const reverse = hasPlyMode ? Boolean(plyMode?.startsWith('rev')) : Boolean(options.reverse);
+    const playbackPosition = hasPlyMode ? {
+      originalBuffer: buffer,
+      direction: reverse ? -1 as const : 1 as const,
+      start: playbackStartFrame / sampleRate,
+      end: playbackEndFrame / sampleRate,
+      loopStart: loopStartFrame / sampleRate,
+      introDuration: (playbackEndFrame - playbackStartFrame) / sampleRate,
+      loopDuration: (playbackEndFrame - loopStartFrame) / sampleRate,
+    } : undefined;
+    const reverseIntroLoop = plyMode === 'rev-loop' && loopStartFrame > playbackStartFrame;
     const trackIndex = options.trackIndex ?? 0;
     if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= 8) {
       throw new Error('Track must be between 1 and 8.');
@@ -566,15 +694,29 @@ class AudioEngine {
     slot.padGain.gain.setValueAtTime(clamp(options.padVolume ?? 1, 0, 1), targetGainTime);
     this.setSlotDeck(slot, trackIndex, targetGainTime);
     const source = context.createBufferSource();
-    source.buffer = options.reverse ? this.getReversedBuffer(buffer) : buffer;
-    source.loop = options.loop ?? false;
+    const composedReverse = reverseIntroLoop
+      ? this.getReverseIntroLoopBuffer(buffer, playbackStartFrame, playbackEndFrame, loopStartFrame)
+      : null;
+    source.buffer = composedReverse ?? (reverse ? this.getReversedBuffer(buffer) : buffer);
+    source.loop = sourceLoop;
 
-    const duration = sliceEnd - sliceStart;
-    const playbackStart = options.reverse ? buffer.duration - sliceEnd : sliceStart;
-    const playbackEnd = options.reverse ? buffer.duration - sliceStart : sliceEnd;
-    if (source.loop) {
-      source.loopStart = playbackStart;
-      source.loopEnd = playbackEnd;
+    const frameStartSeconds = playbackStartFrame / sampleRate;
+    const frameEndSeconds = playbackEndFrame / sampleRate;
+    const duration = frameEndSeconds - frameStartSeconds;
+    const reverseOffset = buffer.duration - frameEndSeconds;
+    let playbackOffset = reverse ? reverseOffset : frameStartSeconds;
+    if (source.loop && hasPlyMode && !reverse) {
+      source.loopStart = loopStartFrame / sampleRate;
+      source.loopEnd = frameEndSeconds;
+    } else if (source.loop && hasPlyMode && reverse && composedReverse) {
+      source.loopStart = duration;
+      source.loopEnd = duration + (playbackEndFrame - loopStartFrame) / sampleRate;
+      playbackOffset = 0;
+    } else if (source.loop) {
+      source.loopStart = reverse ? reverseOffset : frameStartSeconds;
+      source.loopEnd = reverse
+        ? buffer.duration - (hasPlyMode ? loopStartFrame / sampleRate : frameStartSeconds)
+        : frameEndSeconds;
     }
 
     const semitones = clamp(options.semitoneOffset ?? 0, -48, 48);
@@ -595,7 +737,7 @@ class AudioEngine {
     } else {
       scheduleAdsr(voiceGain.gain, targetGainTime, volume, adsr);
     }
-    const rateChanges: { time: number; rate: number }[] = [];
+    const rateChanges: { time: number; rate: number; linear?: boolean }[] = [];
     if (options.fx) this.fxPool.applyTableOpcode(slot, options.fx, targetGainTime);
     if (options.fx2 && options.fx2.code !== options.fx?.code) {
       this.fxPool.applyTableOpcode(slot, options.fx2, targetGainTime);
@@ -623,12 +765,12 @@ class AudioEngine {
         if (nextChange && Number.isFinite(nextChange.offset) && nextChange.offset > change.offset) {
           const nextTime = targetGainTime + nextChange.offset;
           source.playbackRate.linearRampToValueAtTime(slideRate, nextTime);
-          rateChanges.push({ time: nextTime, rate: slideRate });
+          rateChanges.push({ time: nextTime, rate: slideRate, linear: true });
         } else {
           const fallbackEndTime = Math.min(targetGainTime + duration, time + 0.125);
           if (fallbackEndTime > time) {
             source.playbackRate.linearRampToValueAtTime(slideRate, fallbackEndTime);
-            rateChanges.push({ time: fallbackEndTime, rate: slideRate });
+            rateChanges.push({ time: fallbackEndTime, rate: slideRate, linear: true });
           } else {
             source.playbackRate.setValueAtTime(slideRate, time);
             rateChanges.push({ time, rate: slideRate });
@@ -672,7 +814,7 @@ class AudioEngine {
       source,
       voiceGain,
       padKey,
-      playbackStart,
+      playbackOffset,
       duration,
       source.loop,
       targetGainTime,
@@ -684,6 +826,7 @@ class AudioEngine {
       trackIndex,
       options.gated ?? false,
       chokeGroup,
+      playbackPosition,
     );
     if (voiceId) {
       this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
@@ -936,6 +1079,7 @@ class AudioEngine {
     trackIndex = 0,
     gated = false,
     chokeGroup: number | null = null,
+    playbackPosition?: ActiveVoice['playbackPosition'],
   ): string | null {
     const context = this.ctx;
     if (!context || !slot) return null;
@@ -960,6 +1104,7 @@ class AudioEngine {
       trackIndex,
       gated,
       chokeGroup,
+      playbackPosition,
     };
     this.activeVoices.set(voiceId, voice);
     this.slotOwners.set(slot, voiceId);

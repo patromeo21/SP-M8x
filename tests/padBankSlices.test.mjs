@@ -50,6 +50,11 @@ test('restored slices share a single decode and each receives the buffer', async
   };
   const storage = {
     readStoredPads: async () => [pad('A1'), pad('A2'), pad('A3')],
+    migrateStoredPad: (item) => ({
+      ...item,
+      triggerMode: item.triggerMode ?? (item.playbackMode === 'gate' ? 'gate' : 'one-shot'),
+      plyMode: item.plyMode ?? (item.playbackMode === 'loop' || (!item.playbackMode && item.loop) ? 'fwd-loop' : 'fwd'),
+    }),
     readStoredAudio: async () => new Blob(['audio']),
     savePadSettings: async (pad) => { savedSettings.push(pad); }, saveSample: async () => {},
     deletePads: async () => {
@@ -74,7 +79,7 @@ test('restored slices share a single decode and each receives the buffer', async
               ? 'export const {useState,useRef,useCallback,useEffect} = globalThis.__padTest.react;'
               : args.path.endsWith('audioEngine')
                 ? 'export const audioEngine = globalThis.__padTest.engine;'
-                : 'export const {readStoredPads,readStoredAudio,savePadSettings,saveSample,saveSlices,deletePads} = globalThis.__padTest.storage;',
+                : 'export const {readStoredPads,migrateStoredPad,readStoredAudio,savePadSettings,saveSample,saveSlices,deletePads} = globalThis.__padTest.storage;',
             loader: 'js',
           }));
         },
@@ -94,7 +99,7 @@ test('restored slices share a single decode and each receives the buffer', async
     releaseDecode();
     await flush();
     api = render();
-    api.updatePad('A1', { playbackMode: 'gate' });
+    api.updatePad('A1', { triggerMode: 'gate' });
     assert.deepEqual(stopped, [], 'changing to gate must not stop existing one-shot voices');
     const releaseGate = api.triggerPad('A1');
     await flush();
@@ -114,10 +119,18 @@ test('restored slices share a single decode and each receives the buffer', async
     assert.notEqual(stopped.at(-1), secondGateVoice, 'a stale release cannot stop a newer voice');
     secondGateRelease();
     assert.equal(stopped.at(-1), secondGateVoice);
+    api.updatePad('A1', { plyMode: 'rev-loop' });
+    const gateLoopRelease = api.triggerPad('A1');
+    await flush();
+    assert.equal(triggered.at(-1).options.gated, true);
+    assert.equal(triggered.at(-1).options.loop, true);
+    assert.equal(triggered.at(-1).options.reverse, true);
+    gateLoopRelease();
+    assert.equal(gateReleases.at(-1).id, triggered.at(-1).voice, 'Gate + LOOP releases only its own voice');
     api.triggerPad('A1', undefined, -7);
     await flush();
     assert.equal(triggered.at(-1).options.semitoneOffset, -7, 'chromatic offset is applied to playback');
-    api.updatePad('A1', { playbackMode: 'loop' });
+    api.updatePad('A1', { triggerMode: 'one-shot', plyMode: 'fwd-loop' });
     api.triggerPad('A1', undefined, -7);
     await flush();
     const lowLoop = triggered.at(-1).voice;
@@ -127,7 +140,7 @@ test('restored slices share a single decode and each receives the buffer', async
     assert.notEqual(lowLoop, highLoop);
     api.triggerPad('A1', undefined, -7);
     assert.equal(stopped.at(-1), lowLoop, 'retriggering a chromatic loop stops only that pitch');
-    api.updatePad('A1', { playbackMode: 'one-shot' });
+    api.updatePad('A1', { plyMode: 'fwd' });
     assert.equal(stopped.at(-1), highLoop, 'changing mode releases remaining loops');
     assert.equal(api.slots.A1.buffer, buffer);
     assert.equal(api.slots.A2.buffer, buffer);
@@ -175,10 +188,10 @@ test('restored slices share a single decode and each receives the buffer', async
     api = render();
     assert.deepEqual([api.slots.A6.startPct, api.slots.A6.endPct], [20, 50]);
     assert.deepEqual([api.slots.A7.startPct, api.slots.A7.endPct], [50, 80]);
-    api.updatePad('A4', { endPct: 20, playbackMode: 'loop' });
+    api.updatePad('A4', { endPct: 20, plyMode: 'fwd-loop' });
     api = render();
     assert.equal(api.slots.A5.startPct, 50);
-    assert.equal(api.slots.A5.playbackMode, 'one-shot');
+    assert.equal(api.slots.A5.triggerMode, 'one-shot');
     holdAssignment = true;
     const assignment = api.chopToBank('A1', 'B', 2);
     await flush();

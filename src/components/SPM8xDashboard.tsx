@@ -72,7 +72,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const selectedPadContext: EditorProps['linkedPad'] = padBank.selectedPad ? {
     padId: padBank.selectedPadId,
     name: padBank.selectedPad.name,
-    playMode: padBank.selectedPad.playbackMode,
+    playMode: padBank.selectedPad.triggerMode,
     sliActive: projectController.getState().sampler.pads[padBank.selectedPadId]?.sliActive,
     sliceMarkers: padBank.selectedPad.sliceMarkers,
   } : undefined;
@@ -277,7 +277,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           pad: {
             id: slot.id, sampleKey: slot.sampleKey, name: slot.name,
             startPct: slot.startPct, endPct: slot.endPct, pitch: slot.pitch,
-            loop: slot.playbackMode === 'loop', playbackMode: slot.playbackMode, sliceMarkers: slot.sliceMarkers,
+            loop: slot.plyMode.endsWith('-loop'), playbackMode: slot.triggerMode,
+            triggerMode: slot.triggerMode, plyMode: slot.plyMode, loopStartFrame: slot.loopStartFrame,
+            sliceMarkers: slot.sliceMarkers,
           },
           audio,
         });
@@ -488,7 +490,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     }
 
     let captured: { patternIndex: number; track: number; instrumentId: number; generation: number } | null = null;
-    const gated = padBank.getPadSettings(padId)?.playbackMode === 'gate';
+    const gated = padBank.getPadSettings(padId)?.triggerMode === 'gate';
     const release = padBank.triggerPad(padId, (time) => {
       if (!recordingRef.current) return;
       const position = trackerEngine.recordPosition(captureTime ?? time);
@@ -510,10 +512,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           padId: instrumentId,
           velocity: 127,
           subTickOffset: position.subTickOffset,
-          playMode: padSettings.playbackMode,
+          playMode: padSettings.triggerMode,
+          triggerMode: padSettings.triggerMode,
+          plyMode: padSettings.plyMode,
+          ...(resolvedSlice === undefined && padSettings.loopStartFrame !== undefined
+            ? { loopStartFrame: padSettings.loopStartFrame }
+            : {}),
           sliceStartFrame: range.start,
           sliceEndFrame: playThrough && resolvedSlice !== undefined ? buffer.length : range.end,
-          isReversed: false,
+          isReversed: padSettings.plyMode.startsWith('rev'),
         }),
         ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
       };

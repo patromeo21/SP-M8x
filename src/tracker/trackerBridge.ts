@@ -15,6 +15,7 @@ import {
   type VoiceSlotFxCode,
 } from '../project/projectController';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
+import type { PlyMode, TriggerMode } from '../types';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
 
@@ -31,6 +32,9 @@ export interface BridgeStepEvent {
   velocity?: number;
   subTickOffset?: number;
   playMode?: PadPlaybackMode;
+  triggerMode?: TriggerMode;
+  plyMode?: PlyMode;
+  loopStartFrame?: number;
   sliceIndex?: number;
   sliceStartFrame?: number;
   sliceEndFrame?: number;
@@ -50,6 +54,9 @@ export interface PadSettings {
   endPct?: number;
   pitch?: number;
   playbackMode?: PadPlaybackMode;
+  triggerMode?: TriggerMode;
+  plyMode?: PlyMode;
+  loopStartFrame?: number;
   sliceMarkers?: number[];
   targetTrack?: number;
 }
@@ -281,8 +288,16 @@ export class TrackerBridge {
     if (!buffer || !ctx) return;
 
     const semitoneOffset = noteToSemitoneOffset(note);
-    const playMode = event?.playMode ?? settings?.playbackMode ?? 'one-shot';
+    const legacyMode = event?.playMode ?? settings?.playbackMode ?? 'one-shot';
     const isReversed = Boolean(event?.isReversed);
+    const triggerMode = event?.triggerMode ??
+      (event?.playMode !== undefined
+        ? legacyMode === 'gate' ? 'gate' : 'one-shot'
+        : settings?.triggerMode ?? (legacyMode === 'gate' ? 'gate' : 'one-shot'));
+    const plyMode = event?.plyMode ?? (event?.playMode === undefined ? settings?.plyMode : undefined) ??
+      (legacyMode === 'loop'
+        ? isReversed ? 'rev-loop' : 'fwd-loop'
+        : legacyMode === 'reverse' || isReversed ? 'rev' : 'fwd');
     const velocityNorm =
       typeof event?.velocity === 'number' && Number.isFinite(event.velocity)
         ? Math.max(0, Math.min(1, event.velocity / 127))
@@ -299,7 +314,7 @@ export class TrackerBridge {
 
     const padData = projectController.getState().sampler.pads[padId];
     const gateKey = `${routedTrack}:${padId}`;
-    if (playMode === 'gate') this.stopGateVoice(gateKey, when);
+    if (triggerMode === 'gate') this.stopGateVoice(gateKey, when);
 
     const fx = toVoiceFxCommand(event?.fx ?? step.fx, event?.fxValue ?? step.fxValue);
     const fx2 = toVoiceFxCommand(event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value);
@@ -311,20 +326,24 @@ export class TrackerBridge {
       sliceEnd: endFrame / sampleRate,
       volume: velocityNorm,
       semitoneOffset: (settings?.pitch ?? 0) + semitoneOffset,
-      loop: playMode === 'loop',
-      reverse: isReversed,
+      plyMode,
+      loopStartFrame: step.sliceIndex !== undefined || event?.sliceIndex !== undefined
+        ? startFrame
+        : event ? event.loopStartFrame : settings?.loopStartFrame,
+      loop: plyMode.endsWith('-loop'),
+      reverse: plyMode.startsWith('rev'),
       scheduledTime: when,
       modulation,
       fx,
       fx2,
       punchIn,
       trackIndex: routedTrack,
-      gated: playMode === 'gate',
+      gated: triggerMode === 'gate',
       padVolume: padData?.volume ?? 1,
       chokeGroup: padData?.chokeGroup ?? null,
     });
 
-    if (voiceId && playMode === 'gate') {
+    if (voiceId && triggerMode === 'gate') {
       this.activeGateVoices.set(gateKey, (releaseTime) => {
         audioEngine.releaseGatedVoice(voiceId, releaseTime ?? audioEngine.getContext()?.currentTime ?? when);
       });

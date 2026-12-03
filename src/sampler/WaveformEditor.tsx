@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { percentFromFrame, rangeFromPercent, type SampleRange } from './sampleRange';
-import { intermediateMarkerFrameAtPointer, markerRangeAtPointer } from './waveformGesture';
+import { intermediateMarkerFrameAtPointer, loopStartFrameFromNorm, markerRangeAtPointer } from './waveformGesture';
 import type { PadBankApi, PadSlot, PadSlotPatch } from './usePadBank';
 import type { AudioWaveformCanvasProps } from './AudioWaveformCanvas';
 
@@ -77,6 +77,11 @@ export const WaveformEditor: React.FC<Props> = ({
   }, [sliceCount, range.start, range.end, pad.sliceMarkers, sliceMarkerFrames, sliceMarkerPreview]);
   const sliceMarkerNorms = useMemo(() => length ? sliceMarkerFrames.map((frame) => frame / length) : [],
     [sliceMarkerFrames, length]);
+  const loopStartNorm = useMemo(() => {
+    if (!length || pad.loopStartFrame === undefined) return undefined;
+    const frame = Math.max(range.start, Math.min(range.end - 1, pad.loopStartFrame));
+    return frame / length;
+  }, [length, pad.loopStartFrame, range.end, range.start]);
 
   useEffect(() => {
     if (drag.current?.frame !== null && drag.current?.frame !== undefined) cancelAnimationFrame(drag.current.frame);
@@ -367,6 +372,15 @@ export const WaveformEditor: React.FC<Props> = ({
           isPlaying: waveformPlaying,
           playheadNorm,
           slicePoints: undefined,
+          loopStartNorm,
+          loopStartBounds: length
+            ? { startNorm: range.start / length, endNorm: range.end / length }
+            : undefined,
+          onLoopStartChange: (norm) => {
+            if (!length) return;
+            const frame = loopStartFrameFromNorm(norm, length, range);
+            onUpdatePad(pad.id, { loopStartFrame: frame });
+          },
           sliceMarkers: sliceMarkerNorms,
           viewStartNorm: length ? viewStart / length : 0,
           viewEndNorm: length ? viewEnd / length : 1,
