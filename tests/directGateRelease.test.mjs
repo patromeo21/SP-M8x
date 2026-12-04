@@ -15,7 +15,7 @@ test('direct Gate release uses a short fade without changing phrase release', as
       linearRampToValueAtTime(value, time) { calls.push(['ramp', value, time]); },
     };
     const source = { stop(time) { calls.push(['stop', time]); } };
-    return { gated: true, startTime: 1, generationId: 1, slot: { generationId: 1 }, gainNode: { gain }, source, adsr: { releaseMs: 2000 }, calls };
+    return { gated: true, startTime: 1, generationId: 1, slot: { generationId: 1 }, gainNode: { gain }, source, envelope: { releaseTime: 2 }, calls };
   };
   audioEngine.ctx = { currentTime: 10 };
   const direct = makeVoice();

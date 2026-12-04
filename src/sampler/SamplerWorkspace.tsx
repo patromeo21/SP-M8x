@@ -13,7 +13,7 @@ import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
 import { FINE_TUNE_LIMIT_CENTS, instrumentLabel } from '../project/instruments';
 import { audioEngine } from '../audio/audioEngine';
-import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import { normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
 import { PerformanceDeckControls } from '../fx/PerformanceDeckControls';
 import { FxStrip } from '../fx/FxStrip';
@@ -77,35 +77,19 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     selectedInstrument?.adsr ?? projectController.getPadAdsr(selectedPadId),
   );
 
-  const applyPadAdsrToEngine = useCallback((padId: string, params: AHDSRParams) => {
-    const normalized = normalizeAHDSR(params);
-    const engine = audioEngine as unknown as {
-      setPadAdsr?: (id: string, env: AHDSRParams) => void;
-      setPadEnvelope?: (id: string, env: AHDSRParams) => void;
-    };
-    engine.setPadAdsr?.(padId, normalized);
-    engine.setPadEnvelope?.(padId, normalized);
-  }, []);
-
-  useEffect(() => {
-    applyPadAdsrToEngine(selectedPadId, activeAhdsr);
-  }, [activeAhdsr, applyPadAdsrToEngine, selectedPadId]);
-
+  // The envelope lives on the instrument; every note reads it from there (Stage 4.1c).
   const updateAhdsr = useCallback(
     (patch: Partial<AHDSRParams>) => {
-      const next = normalizeAHDSR(projectController.setPadAdsr(selectedPadId, patch));
-      applyPadAdsrToEngine(selectedPadId, next);
+      projectController.setPadAdsr(selectedPadId, patch);
     },
-    [applyPadAdsrToEngine, selectedPadId],
+    [selectedPadId],
   );
 
   const resetPadAdsr = useCallback(
     (padId: string, reason: 'pad-cleared' | 'sample-loaded' | 'manual-reset' = 'manual-reset') => {
-      const result = projectController.resetPadAdsr(padId, reason);
-      const next = normalizeAHDSR(result?.adsr ?? createDefaultAHDSRParams());
-      applyPadAdsrToEngine(padId, next);
+      projectController.resetPadAdsr(padId, reason);
     },
-    [applyPadAdsrToEngine],
+    [],
   );
 
   const resetPadsAdsr = useCallback(
@@ -303,8 +287,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       }
 
       const effectiveSemitoneOffset = canRouteSourceSlices ? 0 : semitoneOffset;
-      const padEnvelope = normalizeAHDSR(projectController.getPadAdsr(targetPadId));
-      applyPadAdsrToEngine(targetPadId, padEnvelope);
       applySampleFiltersToEngine(targetPadId, lpfCutoff, hpfCutoff);
 
       const release = triggerPad(
@@ -325,7 +307,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       return release;
     },
     [
-      applyPadAdsrToEngine,
       applySampleFiltersToEngine,
       hpfCutoff,
       lpfCutoff,

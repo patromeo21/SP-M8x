@@ -26,7 +26,6 @@ import {
 import {
   canLiveErasePad,
   createInitialLivePadEraseState,
-  resolveAdsrOnPadEvent,
   setPadHold,
   type LivePadEraseState,
 } from '../tracker/padEraseAndClear';
@@ -158,20 +157,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     setLiveEraseState(projectController.getLiveEraseState());
   }, [liveEraseState, playhead, playing, subtick]);
 
-  const resetPadAdsrToDefault = useCallback((padId: string, eventType: 'pad-cleared' | 'sample-loaded' | 'manual-reset') => {
-    const resolution = resolveAdsrOnPadEvent(eventType);
-    if (resolution.shouldReset) audioEngine.setPadAdsr(padId, null);
-  }, []);
-
   const handleClearSelectedPad = useCallback((padId: string) => {
     const patternIndex = projectController.getState().settings.activePatternIndex;
+    // Clearing steps also resets the envelope; the engine reads it from the instrument (Stage 4.1c).
     const cleared = projectController.clearPadSteps(patternIndex, padId);
-    if (cleared > 0) resetPadAdsrToDefault(padId, 'pad-cleared');
-    else {
-      projectController.resetPadAdsr(padId, 'pad-cleared');
-      resetPadAdsrToDefault(padId, 'pad-cleared');
-    }
-  }, [resetPadAdsrToDefault]);
+    if (cleared === 0) projectController.resetPadAdsr(padId, 'pad-cleared');
+  }, []);
 
   useEffect(() => {
     if (document.activeElement !== bpmInputRef.current) setBpmDraft(String(currentBpm));

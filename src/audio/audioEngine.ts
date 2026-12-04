@@ -10,7 +10,6 @@ import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
 import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
 import { createDefaultAHDSRParams, normalizeAHDSR, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
-import { DEFAULT_HARDWARE_ADSR, normalizeAdsrEnvelope, type AdsrEnvelope } from '../types';
 import type { PlyMode } from '../types';
 import type { PunchInSlotFxCode } from '../project/projectController';
 
@@ -44,7 +43,6 @@ export interface ActiveVoice {
   gated: boolean;
   chokeGroup: number | null;
   envelope?: AHDSRParams;
-  adsr?: AdsrEnvelope;
   playbackPosition?: {
     originalBuffer: AudioBuffer;
     direction: 1 | -1;
@@ -68,30 +66,6 @@ export interface VoiceModulation {
 const normalizePadKey = (padId: string | number): string => String(padId);
 const clamp = (value: number, min: number, max: number): number =>
   Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
-
-function scheduleAdsr(
-  gain: AudioParam,
-  startTime: number,
-  peakGain: number,
-  envelope: AdsrEnvelope,
-): void {
-  const attackEnd = startTime + envelope.attackMs / 1000;
-  const decayEnd = attackEnd + envelope.decayMs / 1000;
-  const sustainGain = peakGain * envelope.sustain;
-  gain.cancelScheduledValues(startTime);
-
-  if (envelope.attackMs === 0) {
-    gain.setValueAtTime(peakGain, startTime);
-  } else {
-    gain.setValueAtTime(0, startTime);
-    gain.linearRampToValueAtTime(peakGain, attackEnd);
-  }
-  if (sustainGain === peakGain) {
-    gain.setValueAtTime(sustainGain, decayEnd);
-  } else {
-    gain.linearRampToValueAtTime(sustainGain, decayEnd);
-  }
-}
 
 /** Input level into the master character stage (Stage 3.6). */
 const MASTER_CHARACTER_INPUT_TRIM = 0.8;
@@ -126,8 +100,6 @@ class AudioEngine {
   private macroBuses: Record<FxBus, MacroFxBus> | null = null;
   private slotOwners = new Map<VoiceFxSlot, string>();
   private trackVolumes = Array.from({ length: 8 }, () => 1);
-  private padEnvelopes = new Map<string, AdsrEnvelope>();
-  private padAhdsrEnvelopes = new Map<string, AHDSRParams>();
   private padLowpassHz = new Map<string, number>();
   private padHighpassHz = new Map<string, number>();
   private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode }>();
@@ -249,52 +221,6 @@ class AudioEngine {
 
   public getContext(): AudioContext | null {
     return this.ctx;
-  }
-
-  public getPadAdsr(padId: string | number): AdsrEnvelope {
-    return this.padEnvelopes.get(normalizePadKey(padId)) ?? { ...DEFAULT_HARDWARE_ADSR };
-  }
-
-  public getPadAhdsr(padId: string | number): AHDSRParams {
-    return this.padAhdsrEnvelopes.get(normalizePadKey(padId)) ?? createDefaultAHDSRParams();
-  }
-
-  public setPadAdsr(
-    padId: string | number,
-    envelope: Partial<AdsrEnvelope> | Partial<AHDSRParams> | null,
-  ): void {
-    const key = normalizePadKey(padId);
-    if (envelope && ('attackTime' in envelope || 'holdTime' in envelope || 'sustainLevel' in envelope)) {
-      const normalizedAhdsr = normalizeAHDSR(envelope as Partial<AHDSRParams>);
-      this.padAhdsrEnvelopes.set(key, normalizedAhdsr);
-      this.padEnvelopes.set(
-        key,
-        normalizeAdsrEnvelope({
-          attackMs: normalizedAhdsr.attackTime * 1000,
-          decayMs: (normalizedAhdsr.holdTime + normalizedAhdsr.decayTime) * 1000,
-          sustain: normalizedAhdsr.sustainLevel,
-          releaseMs: normalizedAhdsr.releaseTime * 1000,
-        }),
-      );
-      return;
-    }
-    const normalizedAdsr = normalizeAdsrEnvelope(envelope as Partial<AdsrEnvelope> | null);
-    this.padEnvelopes.set(key, normalizedAdsr);
-    this.padAhdsrEnvelopes.set(
-      key,
-      normalizeAHDSR({
-        attackTime: normalizedAdsr.attackMs / 1000,
-        holdTime: 0,
-        decayTime: normalizedAdsr.decayMs / 1000,
-        sustainLevel: normalizedAdsr.sustain,
-        releaseTime: normalizedAdsr.releaseMs / 1000,
-      }),
-    );
-  }
-
-  public setPadEnvelope(padId: string | number, params: Partial<AHDSRParams> | null): void {
-    const key = normalizePadKey(padId);
-    this.padAhdsrEnvelopes.set(key, normalizeAHDSR(params));
   }
 
   public setPadLowpass(padId: string | number, hz: number): void {
@@ -617,7 +543,6 @@ class AudioEngine {
       chokeGroup?: number | null;
       chokeTrackRange?: { firstTrack: number; lastTrack: number };
       envelope?: AHDSRParams;
-      adsr?: Partial<AdsrEnvelope> | null;
     } = {},
   ): string | null {
     const context = this.ctx;
@@ -743,16 +668,10 @@ class AudioEngine {
     const voiceGain = slot.voiceGain;
     const eventGain = slot.eventGain;
     const volume = clamp(options.volume ?? 1, 0, 1);
-    const ahdsrEnvelope: AHDSRParams | undefined = options.envelope
-      ? normalizeAHDSR(options.envelope)
-      : this.padAhdsrEnvelopes.get(padKey);
-    const adsr = normalizeAdsrEnvelope(options.adsr ?? this.getPadAdsr(padId));
-    if (ahdsrEnvelope) {
-      validateAHDSR(ahdsrEnvelope);
-      scheduleAHDSR(voiceGain.gain, targetGainTime, 1, ahdsrEnvelope);
-    } else {
-      scheduleAdsr(voiceGain.gain, targetGainTime, 1, adsr);
-    }
+    // One envelope format (Stage 4.1c): the caller passes the instrument's envelope.
+    const ahdsrEnvelope: AHDSRParams = normalizeAHDSR(options.envelope ?? createDefaultAHDSRParams());
+    validateAHDSR(ahdsrEnvelope);
+    scheduleAHDSR(voiceGain.gain, targetGainTime, 1, ahdsrEnvelope);
     let tableVolume = 1;
     let punchFactor = this.punchInFactor(options.punchIn) ?? 1;
     const eventGainValue = () => clamp(volume * tableVolume * punchFactor, 0, 1);
@@ -850,11 +769,7 @@ class AudioEngine {
     if (voiceId) {
       this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
       const voice = this.activeVoices.get(voiceId);
-      if (voice && ahdsrEnvelope) {
-        voice.envelope = ahdsrEnvelope;
-      } else if (voice) {
-        voice.adsr = adsr;
-      }
+      if (voice) voice.envelope = ahdsrEnvelope;
     } else {
       source.disconnect();
       hpfNode.disconnect();
@@ -927,15 +842,14 @@ class AudioEngine {
     const stopTime = Math.max(context.currentTime, time);
     if (voice.stopTime !== undefined && voice.stopTime <= stopTime) return;
     if (voice.slot.generationId !== voice.generationId) return;
+    // Envelope release: the instrument's release time, linear to silence (Stage 4.1c).
     const fade = !useAdsrRelease
       ? clamp(fadeSeconds, 0.001, 0.05)
-      : voice.adsr
-        ? clamp(voice.adsr.releaseMs / 1000, 0.001, 5)
-        : voice.envelope
-          ? clamp(Math.max(voice.envelope.releaseTime, fadeSeconds), 0.005, 2)
-          : clamp(fadeSeconds, 0.001, 0.05);
+      : voice.envelope
+        ? clamp(voice.envelope.releaseTime, 0.001, 5)
+        : clamp(fadeSeconds, 0.001, 0.05);
     holdAudioParam(voice.gainNode.gain, stopTime);
-    if (voice.adsr || !useAdsrRelease) {
+    if (voice.envelope || !useAdsrRelease) {
       voice.gainNode.gain.linearRampToValueAtTime(0, stopTime + fade);
     } else if (exponential) {
       if (voice.gainNode.gain.value <= 0) voice.gainNode.gain.setValueAtTime(0.0001, stopTime);
@@ -1195,19 +1109,11 @@ class AudioEngine {
           voice.source.stop(now);
           return;
         }
-        const fade = voice.adsr
-          ? clamp(voice.adsr.releaseMs / 1000, 0.001, 5)
-          : voice.envelope
-            ? clamp(Math.max(voice.envelope.releaseTime, 0.01), 0.005, 2)
-            : 0.01;
+        const fade = voice.envelope ? clamp(voice.envelope.releaseTime, 0.001, 5) : 0.01;
         voice.stopTime = now;
         this.notifyVoiceChanges();
         holdAudioParam(voice.gainNode.gain, now);
-        if (voice.adsr) {
-          voice.gainNode.gain.linearRampToValueAtTime(0, now + fade);
-        } else {
-          voice.gainNode.gain.linearRampToValueAtTime(0.0001, now + fade);
-        }
+        voice.gainNode.gain.linearRampToValueAtTime(0, now + fade);
         voice.source.stop(now + fade);
         return;
       } else {

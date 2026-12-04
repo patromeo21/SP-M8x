@@ -42,9 +42,10 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
     releaseGatedVoice: (id, time) => calls.push(['release', id, time]),
     releaseTrackGatedVoicesAt: (pad, track, time) => calls.push(['off', pad, track, time]),
   };
+  const envelope = { attackTime: 0.01, holdTime: 0, decayTime: 0.2, sustainLevel: 0.5, releaseTime: 0.4 };
   const controller = {
     getState: () => ({ sampler: { pads: {} }, tracker: { tables: [] } }),
-    getPadInstrument: () => ({ volume: 1, fineTune: 0, pan: 0 }),
+    getPadInstrument: () => ({ volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope }),
   };
   try {
     const bridge = await createBridge(engine, controller);
@@ -54,6 +55,12 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
     const note = { note: 'C-4', instrumentId: 0 };
     const off = { note: 'OFF', instrumentId: 0 };
     bridge.triggerEvent(note, 10.1, 0);
+    // Stage 4.1c: phrase notes carry the instrument's envelope, volume, fine tune and pan,
+    // even for a pad that was never selected or tapped.
+    assert.deepEqual(
+      [calls[0][3].envelope, calls[0][3].padVolume, calls[0][3].fineTuneCents, calls[0][3].pan],
+      [envelope, 0.9, 12, -0.25],
+    );
     assert.equal(calls[0][3].gated, true);
     assert.equal(calls[0][3].loop, false);
     assert.equal(calls[0][3].sliceStart, 0.5);

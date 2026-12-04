@@ -120,7 +120,7 @@ test('envelope, Table V and punch-in write separate gain stages and multiply', a
     const t = context.currentTime;
     const id = audioEngine.triggerPad('A1', {
       volume: 0.8,
-      adsr: { attackMs: 0, decayMs: 100, sustain: 0.5, releaseMs: 100 },
+      envelope: { attackTime: 0, holdTime: 0, decayTime: 0.1, sustainLevel: 0.5, releaseTime: 0.1 },
       punchIn: { code: 'PM' },
       modulation: [
         { offset: 0.05, volume: 0.5 },
@@ -130,7 +130,9 @@ test('envelope, Table V and punch-in write separate gain stages and multiply', a
     assert.ok(id);
     const slot = audioEngine.activeVoices.get(id).slot;
     const envelopeWrites = slot.voiceGain.gain.events.filter((event) => event[0] === 'set' || event[0] === 'linear');
-    assert.deepEqual(envelopeWrites, [['set', 1, t], ['linear', 0.5, t + 0.1]],
+    const rounded = (events) => events.map(([kind, value, time]) => [kind, Math.round(value * 1e4) / 1e4, Math.round((time - t) * 1e6) / 1e6]);
+    // One envelope format (AHDSR, Stage 4.1c): a 1 ms anti-click attack, then decay to sustain.
+    assert.deepEqual(rounded(envelopeWrites), [['set', 0.0001, 0], ['linear', 1, 0.001], ['linear', 0.5, 0.101]],
       'only the envelope writes the envelope stage, peaking at 1');
     const eventWrites = slot.eventGain.gain.events.filter((event) => event[0] === 'set');
     assert.deepEqual(eventWrites.map(([, gain, time]) => [Math.round(gain * 1000) / 1000, time]), [

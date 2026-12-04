@@ -159,16 +159,17 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
     assert.ok(Math.abs(audioEngine.getPadPlaybackPosition('REV_LOOP', buffer) - 0.7) < 1e-8,
       'reverse playhead maps through the intro and wraps END-to-LOP');
     audioEngine.stopVoice(reverseLoop);
-    assert.ok(Math.abs(reverseVoice.source.stopTime - (context.currentTime + 0.015)) < 1e-8,
-      'the logical reverse-loop voice owns its source stop after the default 15 ms fade');
+    // Stage 4.1c: one envelope format, so the default release is the instrument default (30 ms).
+    assert.ok(Math.abs(reverseVoice.source.stopTime - (context.currentTime + 0.03)) < 1e-8,
+      'the logical reverse-loop voice owns its source stop after the default 30 ms release');
 
     const gateLoop = audioEngine.triggerPad('GATE_LOOP', {
       sliceStart: 2 / 8, sliceEnd: 6 / 8, plyMode: 'fwd-loop', loopStartFrame: 4, gated: true,
     });
     const gateSource = audioEngine.activeVoices.get(gateLoop).source;
     audioEngine.releaseGatedVoice(gateLoop, context.currentTime);
-    assert.ok(Math.abs(gateSource.stopTime - (context.currentTime + 0.015)) < 1e-8,
-      'Gate release stops a looping source after the default 15 ms ADSR release');
+    assert.ok(Math.abs(gateSource.stopTime - (context.currentTime + 0.03)) < 1e-8,
+      'Gate release stops a looping source after the default 30 ms instrument release');
 
     const future = audioEngine.triggerPad('FUTURE', {
       scheduledTime: 13, plyMode: 'fwd-loop', gated: true,

@@ -343,6 +343,7 @@ export class TrackerBridge {
       padVolume: instrument.volume,
       fineTuneCents: instrument.fineTune,
       pan: instrument.pan,
+      envelope: instrument.adsr,
       chokeGroup: padData?.chokeGroup ?? null,
     });
 

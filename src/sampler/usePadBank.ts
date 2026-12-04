@@ -476,6 +476,7 @@ export function usePadBank(): PadBankApi {
         padVolume: instrument.volume,
         fineTuneCents: instrument.fineTune,
         pan: instrument.pan,
+        envelope: instrument.adsr,
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
       });
