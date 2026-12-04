@@ -3,19 +3,26 @@
  * trackerBridge.ts — Connects Tracker Playhead Steps to Sampler Audio Triggers
  */
 
-import { audioEngine, type PunchInCommand, type VoiceModulation } from '../audio/audioEngine';
+import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
 import {
   projectController,
-  type PunchInSlotFxCode,
   type TableStep,
   type TrackerStepItem,
-  type VoiceSlotFxCode,
 } from '../project/projectController';
-import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { resolveModulators } from '../project/instruments';
+import {
+  SUBTICKS_PER_STEP,
+  buildInstrumentTableModulation,
+  clampSubTickOffset,
+  mergeVoiceModulation,
+  noteWindowSeconds,
+  tableRowToModulation,
+  toPunchInCommand,
+  toVoiceFxCommand,
+} from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
@@ -64,9 +71,6 @@ export interface PadSettings {
 
 export type PadSettingsProvider = (padId: string) => PadSettings | null | undefined;
 
-const SUBTICKS_PER_STEP = 8;
-const VOICE_CODES = new Set<string>(['FL', 'DL', 'PS', 'OFF']);
-const PUNCH_IN_CODES = new Set<string>(['PM', 'LF', 'BC', 'OFF']);
 
 const NOTE_SEMITONES: Record<string, number> = {
   C: 0,
@@ -96,39 +100,6 @@ const toInstrumentNumberOrNull = (raw: number | string | null | undefined): numb
 };
 
 // Preserve full -8..+8 signed offset even at loop boundaries so -8 never collapses to 0.
-function clampSubTickOffset(raw: unknown): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
-  return Math.max(-8, Math.min(8, Math.round(raw)));
-}
-
-const clampFxValue = (raw: unknown): number | undefined =>
-  typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(127, Math.round(raw))) : undefined;
-
-function normalizeVoiceFxCode(raw: unknown): VoiceSlotFxCode | undefined {
-  if (typeof raw !== 'string' || raw === '' || raw === '00') return undefined;
-  if (raw === 'DR') return 'OFF';
-  return VOICE_CODES.has(raw) ? (raw as VoiceSlotFxCode) : undefined;
-}
-
-function normalizePunchInFxCode(raw: unknown): PunchInSlotFxCode | undefined {
-  if (typeof raw !== 'string' || raw === '' || raw === '00') return undefined;
-  return PUNCH_IN_CODES.has(raw) ? (raw as PunchInSlotFxCode) : undefined;
-}
-
-function toVoiceFxCommand(rawCode: unknown, rawValue: unknown): VoiceFxCommand | undefined {
-  const code = normalizeVoiceFxCode(rawCode);
-  if (!code) return undefined;
-  const value = clampFxValue(rawValue);
-  return value === undefined ? { code } : { code, value };
-}
-
-function toPunchInCommand(rawCode: unknown, rawValue: unknown): PunchInCommand | undefined {
-  const code = normalizePunchInFxCode(rawCode);
-  if (!code) return undefined;
-  const value = clampFxValue(rawValue);
-  return value === undefined ? { code } : { code, value };
-}
-
 export function getNormalizedTableStepIndex(currentStep: number): number {
   return Math.max(0, Math.floor(currentStep)) * SUBTICKS_PER_STEP;
 }
@@ -211,29 +182,8 @@ function buildTableModulation(
   for (let sub = 0; sub < SUBTICKS_PER_STEP; sub++) {
     const rawIdx = (baseTick + sub) % table.steps.length;
     const row: TableStep | undefined = table.steps[rawIdx];
-    if (!row) continue;
-
-    const fx = toVoiceFxCommand(row.fx, row.fxValue);
-    const fx2 = toVoiceFxCommand(row.fx2, row.fx2Value);
-    const punchIn = toPunchInCommand(row.fx3, row.fx3Value);
-    const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
-    const volume =
-      typeof row.volume === 'number' && Number.isFinite(row.volume)
-        ? Math.max(0, Math.min(1, row.volume / 127))
-        : undefined;
-
-    if (fx !== undefined || fx2 !== undefined || punchIn !== undefined || semitoneOffset !== undefined || volume !== undefined) {
-      const tickOffset = clampSubTickOffset(row.subTickOffset);
-      const offsetSec = Math.max(0, sub * subTickSec + (tickOffset * subTickSec) / SUBTICKS_PER_STEP);
-      modulation.push({
-        offset: offsetSec,
-        ...(semitoneOffset !== undefined ? { semitoneOffset } : {}),
-        ...(volume !== undefined ? { volume } : {}),
-        ...(fx !== undefined ? { fx } : {}),
-        ...(fx2 !== undefined ? { fx2 } : {}),
-        ...(punchIn !== undefined ? { punchIn } : {}),
-      });
-    }
+    const change = tableRowToModulation(row, sub * subTickSec, subTickSec);
+    if (change) modulation.push(change);
   }
 
   return modulation.length > 0 ? modulation : undefined;
@@ -321,7 +271,20 @@ export class TrackerBridge {
     const fx = toVoiceFxCommand(event?.fx ?? step.fx, event?.fxValue ?? step.fxValue);
     const fx2 = toVoiceFxCommand(event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value);
     const punchIn = toPunchInCommand(event?.fx3 ?? step.fx3, event?.fx3Value ?? step.fx3Value);
-    const modulation = buildTableModulation(step.tableId, stepIndex, safeDuration);
+    const trackTable = buildTableModulation(step.tableId, stepIndex, safeDuration);
+    // The instrument's own table starts with the note (Stage 4.4b).
+    const noteSemitones = (settings?.pitch ?? 0) + semitoneOffset;
+    const instrumentTable = buildInstrumentTableModulation(
+      instrument,
+      safeDuration / SUBTICKS_PER_STEP,
+      noteWindowSeconds(
+        (endFrame - startFrame) / sampleRate,
+        noteSemitones,
+        plyMode.endsWith('-loop') || triggerMode === 'gate',
+      ),
+      stepIndex * SUBTICKS_PER_STEP,
+    );
+    const modulation = mergeVoiceModulation(instrumentTable, trackTable);
 
     const voiceId = audioEngine.triggerPad(padId, {
       sliceStart: startFrame / sampleRate,

@@ -73,7 +73,11 @@ test('restored slices share a single decode and each receives the buffer', async
   globalThis.__padTest = { react, engine, storage };
   try {
     const result = await build({
-      entryPoints: ['src/sampler/usePadBank.ts'], bundle: true, write: false, format: 'esm', platform: 'node',
+      stdin: {
+        contents: "export { usePadBank } from './src/sampler/usePadBank.ts'; export { projectController } from './src/project/projectController.ts';",
+        resolveDir: process.cwd(), loader: 'ts',
+      },
+      bundle: true, write: false, format: 'esm', platform: 'node',
       plugins: [{
         name: 'hook-mocks',
         setup(build) {
@@ -89,7 +93,7 @@ test('restored slices share a single decode and each receives the buffer', async
         },
       }],
     });
-    const { usePadBank } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
+    const { usePadBank, projectController } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
     const render = () => { cursor = 0; return usePadBank(); };
     const flush = async () => { for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve)); };
     render();
@@ -257,6 +261,21 @@ test('restored slices share a single decode and each receives the buffer', async
     await render().copyPad('C1', 'B15');
     assert.ok(Math.abs(normalizeGains.get('B15') - expectedGain) < 1e-9, 'a copy keeps the import gain');
     assert.equal(render().slots.A1.sampleKey, 'shared');
+    // Stage 4.4b: a live hit runs the instrument's own table from row 0.
+    api = render();
+    api.updatePad('A1', { triggerMode: 'one-shot', plyMode: 'fwd' });
+    api.triggerPad('A1');
+    await flush();
+    assert.equal(triggered.at(-1).options.modulation, undefined, 'no instrument table: no table changes');
+    projectController.updatePadTableStep('A1', 0, { pitch: 7 });
+    projectController.updatePadTableStep('A1', 2, { pitch: -3 });
+    projectController.setPadTableTic('A1', 4);
+    api.triggerPad('A1');
+    await flush();
+    const tableChanges = triggered.at(-1).options.modulation;
+    const tick = 60 / projectController.getState().settings.bpm / 4 / 8;
+    assert.deepEqual(tableChanges.slice(0, 2).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 7], [8, -3]],
+      'rows advance every 4 ticks from row 0');
   } finally {
     delete globalThis.__padTest;
   }

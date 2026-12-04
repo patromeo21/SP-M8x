@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { computeNormalizeGain } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
-import { resolveModulators } from '../project/instruments';
+import { resolveModulators, tickSeconds } from '../project/instruments';
+import { buildInstrumentTableModulation, noteWindowSeconds } from '../tracker/tableModulation';
 import { deletePads, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 import { gridSliceMarkers, gridSliceRanges, sliceRange } from './gridSlices';
@@ -464,6 +465,14 @@ export function usePadBank(): PadBankApi {
       const { start, end } = range;
       const padProjectMeta = projectController.getState().sampler.pads[padId];
       const instrument = projectController.getPadInstrument(padId);
+      const bpm = projectController.getState().settings.bpm;
+      // The instrument's own table starts with the note (Stage 4.4b).
+      const tableChanges = buildInstrumentTableModulation(
+        instrument,
+        tickSeconds(bpm),
+        noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
+          current.pitch + semitoneOffset, isLoop || triggerMode === 'gate'),
+      );
       const voiceId = audioEngine.triggerPad(padId, {
         sliceStart: start / buffer.sampleRate,
         sliceEnd: (playThrough && resolvedSlice !== undefined ? buffer.length : end) / buffer.sampleRate,
@@ -481,7 +490,8 @@ export function usePadBank(): PadBankApi {
         lowpassHz: instrument.lowpassHz,
         highpassHz: instrument.highpassHz,
         resonance: instrument.resonance,
-        modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
+        modulators: resolveModulators(instrument, bpm),
+        ...(tableChanges ? { modulation: tableChanges } : {}),
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
       });

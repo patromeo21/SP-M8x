@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+
+globalThis.window ??= {};
+globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const bundle = await build({
+  stdin: {
+    contents: [
+      "export { audioEngine } from './src/audio/audioEngine.ts';",
+      "export { projectController } from './src/project/projectController.ts';",
+      "export { trackerBridge } from './src/tracker/trackerBridge.ts';",
+      "export * from './src/tracker/tableModulation.ts';",
+    ].join('\n'),
+    resolveDir: new URL('..', import.meta.url).pathname,
+    loader: 'ts',
+  },
+  bundle: true, write: false, format: 'esm', platform: 'node',
+});
+const {
+  audioEngine, projectController, trackerBridge,
+  buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation,
+  MAX_TABLE_CHANGES_PER_NOTE,
+} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+
+const row = (pitch = null, volume = null, extra = {}) => ({ pitch, volume, ...extra });
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+
+test('a TRIG table starts at row 0 on the note and advances every TIC ticks (Stage 4.4b)', () => {
+  const instrument = { tableTic: 2, table: { start: 'trig', steps: [row(12), row(), row(-5)] } };
+  const changes = buildInstrumentTableModulation(instrument, 0.01, 0.2);
+  assert.deepEqual(changes.map((c) => [Math.round(c.offset * 1000) / 1000, c.semitoneOffset]),
+    [[0, 12], [0.04, -5], [0.06, 12], [0.1, -5], [0.12, 12], [0.16, -5], [0.18, 12]],
+    'empty rows add nothing and the table wraps at its end');
+  assert.ok(changes.every((c) => c.offset < 0.2), 'nothing is scheduled past the note window');
+  const fastest = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', steps: [row(7)] } }, 0.01, 0.035);
+  assert.deepEqual(fastest.map((c) => Math.round(c.offset * 1000)), [0, 10, 20, 30], 'TIC 1 is one row per tick');
+});
+
+test('a GRID table stays locked to the song position (Stage 4.4b)', () => {
+  const instrument = { tableTic: 2, table: { start: 'grid', steps: [row(12), row(), row(-5)] } };
+  // The note starts on tick 8: row index 4 (empty) is mid-play, row 5 (-5) starts 2 ticks in.
+  const locked = buildInstrumentTableModulation(instrument, 0.01, 0.1, 8);
+  assert.deepEqual(locked.map((c) => [Math.round(c.offset * 1000), c.semitoneOffset]), [[20, -5], [40, 12], [80, -5]]);
+  const first = buildInstrumentTableModulation(instrument, 0.01, 0.1, 12);
+  assert.deepEqual([first[0].offset, first[0].semitoneOffset], [0, 12], 'a note starting on a row boundary plays that row at once');
+  const live = buildInstrumentTableModulation(instrument, 0.01, 0.05);
+  assert.deepEqual([live[0].offset, live[0].semitoneOffset], [0, 12], 'a note with no song position starts at row 0');
+  const trig = buildInstrumentTableModulation({ ...instrument, table: { ...instrument.table, start: 'trig' } }, 0.01, 0.1, 8);
+  assert.deepEqual([trig[0].offset, trig[0].semitoneOffset], [0, 12], 'TRIG ignores the song position');
+});
+
+test('table rows convert like track table rows, and edge cases stay quiet (Stage 4.4b)', () => {
+  const tick = 0.08;
+  const change = tableRowToModulation(row(3, 127, { subTickOffset: 4, fx: 'FL', fxValue: 40, fx3: 'PM', fx3Value: 9 }), 0.5, tick);
+  assert.ok(near(change.offset, 0.5 + (4 * tick) / 8), 'microtiming moves the row within its tick');
+  assert.deepEqual([change.semitoneOffset, change.volume, change.fx, change.punchIn],
+    [3, 1, { code: 'FL', value: 40 }, { code: 'PM', value: 9 }]);
+  assert.equal(tableRowToModulation(row(), 0, tick), null, 'an empty row changes nothing');
+  assert.equal(tableRowToModulation(undefined, 0, tick), null);
+  assert.ok(tableRowToModulation(row(1, null, { subTickOffset: -8 }), 0, tick).offset >= 0, 'offsets never go negative');
+  assert.equal(buildInstrumentTableModulation({ tableTic: 1, table: null }, 0.01, 1), undefined, 'no table, no changes');
+  assert.equal(buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', steps: [] } }, 0.01, 1), undefined);
+  assert.equal(buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', steps: [row(1)] } }, 0.01, 0), undefined, 'no window, no changes');
+  const long = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', steps: [row(1)] } }, 0.001, 60);
+  assert.equal(long.length, MAX_TABLE_CHANGES_PER_NOTE, 'a held note on a short table is capped');
+  assert.deepEqual(mergeVoiceModulation(undefined, undefined), undefined);
+  assert.deepEqual(mergeVoiceModulation([{ offset: 0 }], undefined), [{ offset: 0 }]);
+  assert.deepEqual(mergeVoiceModulation([{ offset: 0 }], [{ offset: 1 }]), [{ offset: 0 }, { offset: 1 }]);
+});
+
+test('the note window is the play length, or the cap for loops and held gates (Stage 4.4b)', () => {
+  assert.equal(noteWindowSeconds(2, 0, false), 2);
+  assert.ok(near(noteWindowSeconds(2, 12, false), 1), 'an octave up halves the length');
+  assert.equal(noteWindowSeconds(2, 0, true), 60);
+  assert.equal(noteWindowSeconds(500, 0, false), 60);
+  assert.equal(noteWindowSeconds(-1, 0, false), 0);
+});
+
+test('phrase notes run the instrument table from the note start (Stage 4.4b)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const triggered = [];
+  const instrument = {
+    volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 2,
+    table: { start: 'trig', steps: [row(12), row(), row(-5)] },
+  };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { triggered.push(options); return 'voice'; };
+    projectController.getPadInstrument = () => instrument;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    const tick = 0.125 / 8;
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
+    const changes = triggered[0].modulation;
+    assert.deepEqual(changes.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 12], [4, -5], [6, 12]],
+      'a TRIG table starts at row 0 whatever step the note is on');
+    assert.ok(changes.at(-1).offset < 1, 'rows stop at the end of the 1 s sample');
+
+    instrument.table = { start: 'grid', steps: instrument.table.steps };
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
+    assert.deepEqual(triggered[1].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[2, -5], [4, 12], [8, -5]],
+      'a GRID table keeps its place on the song grid (note on tick 8)');
+
+    instrument.table = null;
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
+    assert.equal(triggered[2].modulation, undefined, 'an instrument without a table plays as before');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
