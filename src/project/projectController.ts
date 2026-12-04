@@ -35,9 +35,14 @@ import {
   validateModSlot,
   validatePan,
   validateResonance,
+  validateTableStart,
+  validateTableTic,
+  MAX_TABLE_ROWS,
   MOD_SLOT_COUNT,
   type Instrument,
+  type InstrumentTable,
   type ModSlot,
+  type TableStart,
 } from './instruments';
 import type { FxBus } from '../fx/fxEngine';
 
@@ -96,6 +101,8 @@ export interface TrackerTable {
   id: number;
   name: string;
   trackIndex: number;
+  /** Where the first row plays (Stage 4.4a). Tables saved before 4.4 are GRID: locked to the song position. */
+  start?: TableStart;
   steps: TableStep[];
 }
 
@@ -485,6 +492,13 @@ function normalizeTablePages(state: ProjectState): boolean {
     } else if (!validTrack(table.trackIndex)) {
       throw new Error('Invalid table track index.');
     }
+    // Tables saved before Stage 4.4 stay locked to the song position.
+    if (table.start === undefined) {
+      table.start = 'grid';
+      changed = true;
+    } else {
+      validateTableStart(table.start);
+    }
     if (table.steps.length === TABLE_PAGE_TICKS * TABLE_PAGES) {
       for (const step of table.steps) {
         if ((step.fx as string | undefined) === 'DR') {
@@ -542,6 +556,54 @@ function normalizeTablePages(state: ProjectState): boolean {
     }
   }
   return changed;
+}
+
+/** Validates and normalizes edits to one table row. Throws on an invalid value. */
+function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableStep> {
+  if (
+    changes.pitch !== undefined &&
+    changes.pitch !== null &&
+    (!Number.isInteger(changes.pitch) || changes.pitch < -24 || changes.pitch > 24)
+  ) {
+    throw new Error('Table pitch must be -24 to 24.');
+  }
+  if (
+    changes.volume !== undefined &&
+    changes.volume !== null &&
+    (!Number.isInteger(changes.volume) || changes.volume < 0 || changes.volume > 127)
+  ) {
+    throw new Error('Table volume must be 0 to 127.');
+  }
+  if (
+    changes.subTickOffset !== undefined &&
+    (!Number.isInteger(changes.subTickOffset) || changes.subTickOffset < -8 || changes.subTickOffset > 8)
+  ) {
+    throw new Error('Table microtiming must be -8 to 8.');
+  }
+  const sanitizedChanges: Partial<TableStep> = { ...changes };
+  if ((sanitizedChanges.fx as string | undefined) === 'DR') sanitizedChanges.fx = 'OFF';
+  if ((sanitizedChanges.fx2 as string | undefined) === 'DR') sanitizedChanges.fx2 = 'OFF';
+  if (sanitizedChanges.fx !== undefined && sanitizedChanges.fx !== null && !VOICE_SLOT_CODES.has(sanitizedChanges.fx)) {
+    throw new Error(`Invalid Table FX1 opcode: ${String(sanitizedChanges.fx)}`);
+  }
+  if (
+    sanitizedChanges.fx2 !== undefined &&
+    sanitizedChanges.fx2 !== null &&
+    !VOICE_SLOT_CODES.has(sanitizedChanges.fx2)
+  ) {
+    throw new Error(`Invalid Table FX2 opcode: ${String(sanitizedChanges.fx2)}`);
+  }
+  if (
+    sanitizedChanges.fx3 !== undefined &&
+    sanitizedChanges.fx3 !== null &&
+    !PUNCH_IN_SLOT_CODES.has(sanitizedChanges.fx3)
+  ) {
+    throw new Error(`Invalid Table FX3 punch-in opcode: ${String(sanitizedChanges.fx3)}`);
+  }
+  if (sanitizedChanges.fxValue !== undefined) sanitizedChanges.fxValue = sanitizeFxSlotValue(sanitizedChanges.fxValue);
+  if (sanitizedChanges.fx2Value !== undefined) sanitizedChanges.fx2Value = sanitizeFxSlotValue(sanitizedChanges.fx2Value);
+  if (sanitizedChanges.fx3Value !== undefined) sanitizedChanges.fx3Value = sanitizeFxSlotValue(sanitizedChanges.fx3Value);
+  return sanitizedChanges;
 }
 
 class ProjectController {
@@ -770,6 +832,42 @@ class ProjectController {
     instrument.modSlots[slotIndex] = next;
     this.notify();
     return next;
+  }
+
+  /** Instrument table (Stage 4.4a): data only; the table plays from Stage 4.4b. */
+  public getPadInstrumentTable(padId: string): InstrumentTable | null {
+    return this.getPadInstrument(padId).table;
+  }
+
+  public setPadTableTic(padId: string, tic: number): void {
+    this.assertWritable();
+    validateTableTic(tic);
+    this.getPadInstrument(padId).tableTic = tic;
+    this.notify();
+  }
+
+  /** Sets when the instrument table starts; creates an empty table if there is none. */
+  public setPadTableStart(padId: string, start: TableStart): void {
+    this.assertWritable();
+    validateTableStart(start);
+    const instrument = this.getPadInstrument(padId);
+    if (!instrument.table) instrument.table = { start, steps: [] };
+    else instrument.table.start = start;
+    this.notify();
+  }
+
+  /** Edits one row of the instrument table, creating the table (TRIG start) on first use. */
+  public updatePadTableStep(padId: string, stepIndex: number, changes: Partial<TableStep>): void {
+    this.assertWritable();
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= MAX_TABLE_ROWS) {
+      throw new Error(`Table row must be 0 to ${MAX_TABLE_ROWS - 1}.`);
+    }
+    const sanitizedChanges = sanitizeTableStepChanges(changes);
+    const instrument = this.getPadInstrument(padId);
+    const table = instrument.table ?? (instrument.table = { start: 'trig', steps: [] });
+    while (table.steps.length <= stepIndex) table.steps.push({ pitch: null, volume: null });
+    Object.assign(table.steps[stepIndex], sanitizedChanges);
+    this.notify();
   }
 
   public resetPadAdsr(
@@ -1455,6 +1553,7 @@ class ProjectController {
       id,
       name: `Table ${String(id).padStart(2, '0')}`,
       trackIndex,
+      start: 'grid',
       steps: Array.from({ length: TABLE_PAGE_TICKS * TABLE_PAGES }, () => ({ pitch: null, volume: null })),
     });
     this.notify();
@@ -1473,49 +1572,7 @@ class ProjectController {
     if (table && table.trackIndex !== trackIndex) throw new Error('Table is bound to a different track.');
     const step = table?.steps[stepIndex];
     if (!step) return;
-    if (
-      changes.pitch !== undefined &&
-      changes.pitch !== null &&
-      (!Number.isInteger(changes.pitch) || changes.pitch < -24 || changes.pitch > 24)
-    ) {
-      throw new Error('Table pitch must be -24 to 24.');
-    }
-    if (
-      changes.volume !== undefined &&
-      changes.volume !== null &&
-      (!Number.isInteger(changes.volume) || changes.volume < 0 || changes.volume > 127)
-    ) {
-      throw new Error('Table volume must be 0 to 127.');
-    }
-    if (
-      changes.subTickOffset !== undefined &&
-      (!Number.isInteger(changes.subTickOffset) || changes.subTickOffset < -8 || changes.subTickOffset > 8)
-    ) {
-      throw new Error('Table microtiming must be -8 to 8.');
-    }
-    const sanitizedChanges: Partial<TableStep> = { ...changes };
-    if ((sanitizedChanges.fx as string | undefined) === 'DR') sanitizedChanges.fx = 'OFF';
-    if ((sanitizedChanges.fx2 as string | undefined) === 'DR') sanitizedChanges.fx2 = 'OFF';
-    if (sanitizedChanges.fx !== undefined && sanitizedChanges.fx !== null && !VOICE_SLOT_CODES.has(sanitizedChanges.fx)) {
-      throw new Error(`Invalid Table FX1 opcode: ${String(sanitizedChanges.fx)}`);
-    }
-    if (
-      sanitizedChanges.fx2 !== undefined &&
-      sanitizedChanges.fx2 !== null &&
-      !VOICE_SLOT_CODES.has(sanitizedChanges.fx2)
-    ) {
-      throw new Error(`Invalid Table FX2 opcode: ${String(sanitizedChanges.fx2)}`);
-    }
-    if (
-      sanitizedChanges.fx3 !== undefined &&
-      sanitizedChanges.fx3 !== null &&
-      !PUNCH_IN_SLOT_CODES.has(sanitizedChanges.fx3)
-    ) {
-      throw new Error(`Invalid Table FX3 punch-in opcode: ${String(sanitizedChanges.fx3)}`);
-    }
-    if (sanitizedChanges.fxValue !== undefined) sanitizedChanges.fxValue = sanitizeFxSlotValue(sanitizedChanges.fxValue);
-    if (sanitizedChanges.fx2Value !== undefined) sanitizedChanges.fx2Value = sanitizeFxSlotValue(sanitizedChanges.fx2Value);
-    if (sanitizedChanges.fx3Value !== undefined) sanitizedChanges.fx3Value = sanitizeFxSlotValue(sanitizedChanges.fx3Value);
+    const sanitizedChanges = sanitizeTableStepChanges(changes);
     Object.assign(step, sanitizedChanges);
     this.notify();
   }

@@ -12,6 +12,7 @@ import {
   LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS,
   type AnyResolvedModulator, type LfoShape, type LfoTrigger, type ModDestination,
 } from '../audio/modulation';
+import type { TableStep } from './projectController';
 
 export const INSTRUMENT_COUNT = 128;
 export const INSTRUMENTS_PER_BANK = 16;
@@ -29,6 +30,24 @@ export const MAX_MOD_TICKS = 255;
 export const MIN_LFO_PERIOD_TICKS = 1;
 /** Sequencer resolution: 8 ticks per 16th-note step. */
 export const TICKS_PER_STEP = 8;
+
+/** Longest table, in rows (4 pages of 128). */
+export const MAX_TABLE_ROWS = 512;
+/** Table speed in ticks per row, as on the M8 (TIC 01-FE). 1 = a row every tick. */
+export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
+
+/**
+ * When a table's first row plays. TRIG starts at row 0 on every note (M8 style).
+ * GRID stays locked to the song position, as tables did before Stage 4.4.
+ */
+export type TableStart = 'trig' | 'grid';
+export const TABLE_STARTS: readonly TableStart[] = ['trig', 'grid'];
+
+/** An instrument's own table (Stage 4.4a). Rows beyond steps.length are empty. */
+export interface InstrumentTable {
+  start: TableStart;
+  steps: TableStep[];
+}
 
 export type ModSlotType = 'off' | 'ahd' | 'lfo';
 
@@ -138,6 +157,10 @@ export interface Instrument {
   resonance: number;
   /** Four modulation slots (Stage 4.3). */
   modSlots: ModSlot[];
+  /** Ticks per table row (Stage 4.4a); the table itself plays from 4.4b. */
+  tableTic: number;
+  /** The instrument's own table, created when first edited (Stage 4.4a). */
+  table: InstrumentTable | null;
 }
 
 export function isValidInstrumentId(id: unknown): id is number {
@@ -163,7 +186,35 @@ export function createInstrument(id: number, from: Partial<Omit<Instrument, 'id'
     highpassHz: from.highpassHz ?? HIGHPASS_RANGE_HZ.min,
     resonance: from.resonance ?? 0,
     modSlots: from.modSlots ? from.modSlots.map(validateModSlot) : Array.from({ length: MOD_SLOT_COUNT }, createModSlot),
+    tableTic: from.tableTic ?? TABLE_TIC_RANGE.min,
+    table: from.table ? validateInstrumentTable(from.table) : null,
   };
+}
+
+export function validateTableTic(tic: unknown): asserts tic is number {
+  if (typeof tic !== 'number' || !Number.isInteger(tic) || tic < TABLE_TIC_RANGE.min || tic > TABLE_TIC_RANGE.max) {
+    throw new Error(`Table tick rate must be a whole number from ${TABLE_TIC_RANGE.min} to ${TABLE_TIC_RANGE.max}.`);
+  }
+}
+
+export function validateTableStart(start: unknown): asserts start is TableStart {
+  if (!TABLE_STARTS.includes(start as TableStart)) throw new Error('Table start must be TRIG or GRID.');
+}
+
+/** Checks an instrument table's shape. Row contents are checked when a row is edited. */
+export function validateInstrumentTable(raw: unknown): InstrumentTable {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid instrument table.');
+  const table = raw as Partial<InstrumentTable>;
+  validateTableStart(table.start);
+  const steps = table.steps;
+  if (
+    !Array.isArray(steps) ||
+    steps.length > MAX_TABLE_ROWS ||
+    steps.some((step) => !step || typeof step !== 'object' || Array.isArray(step))
+  ) {
+    throw new Error(`An instrument table has at most ${MAX_TABLE_ROWS} rows.`);
+  }
+  return { start: table.start, steps: steps.map((step) => ({ ...step })) };
 }
 
 export function validateInstrumentVolume(volume: unknown): asserts volume is number {
@@ -222,9 +273,13 @@ export function sanitizeInstrument(raw: unknown, id: number): Instrument {
   validateResonance(resonance);
   const rawSlots = value.modSlots ?? Array.from({ length: MOD_SLOT_COUNT }, createModSlot);
   if (!Array.isArray(rawSlots) || rawSlots.length !== MOD_SLOT_COUNT) throw new Error(`Invalid modulation slots for instrument ${id}.`);
+  // Instruments saved before 4.4a have no table and the default tick rate.
+  const tableTic = value.tableTic ?? TABLE_TIC_RANGE.min;
+  validateTableTic(tableTic);
+  const table = value.table == null ? null : validateInstrumentTable(value.table);
   return {
     id, name: value.name, volume, adsr: normalizeAHDSR(value.adsr ?? createDefaultAHDSRParams()), fineTune, pan,
-    lowpassHz, highpassHz, resonance, modSlots: rawSlots.map(validateModSlot),
+    lowpassHz, highpassHz, resonance, modSlots: rawSlots.map(validateModSlot), tableTic, table,
   };
 }
 
