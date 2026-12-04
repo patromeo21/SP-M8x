@@ -111,7 +111,7 @@ test('restored slices share a single decode and each receives the buffer', async
     assert.equal(triggered.at(-1).options.gated, true, 'Gate remains enabled for polyphonic pads');
     releaseGate();
     assert.deepEqual(stopped, [gateVoice], 'only the newly triggered gate voice stops on release');
-    assert.equal(gateReleases.at(-1).useAdsrRelease, false, 'direct Gate release uses the short stop fade');
+    assert.notEqual(gateReleases.at(-1).useAdsrRelease, false, 'direct Gate release follows the envelope release');
     const firstGateRelease = api.triggerPad('A1');
     await flush();
     const firstGateVoice = triggered.at(-1).voice;

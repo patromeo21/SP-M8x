@@ -504,7 +504,8 @@ export function usePadBank(): PadBankApi {
       if (released) return;
       released = true;
       if (gateVoice) {
-        audioEngine.releaseGatedVoice(gateVoice, audioEngine.getContext()?.currentTime ?? 0, false);
+        // Follows the instrument's envelope release, like phrase playback (a fixed 4 ms fade clicked).
+        audioEngine.releaseGatedVoice(gateVoice, audioEngine.getContext()?.currentTime ?? 0);
         gateVoice = null;
       }
       activeGates.current.delete(release);

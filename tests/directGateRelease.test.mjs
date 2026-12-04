@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 
-test('direct Gate release uses a short fade without changing phrase release', async () => {
+test('Gate release follows the envelope release; the short fade stays available on request', async () => {
   const result = await build({
     entryPoints: ['src/audio/audioEngine.ts'], bundle: true, write: false, format: 'esm', platform: 'node',
   });
@@ -22,8 +22,12 @@ test('direct Gate release uses a short fade without changing phrase release', as
   const phrase = makeVoice();
   audioEngine.activeVoices.set('direct', direct);
   audioEngine.activeVoices.set('phrase', phrase);
-  audioEngine.releaseGatedVoice('direct', 10, false);
+  audioEngine.releaseGatedVoice('direct', 10);
   audioEngine.releaseGatedVoice('phrase', 10);
-  assert.deepEqual(direct.calls, [['hold', 10], ['ramp', 0, 10.004], ['stop', 10.004]]);
+  assert.deepEqual(direct.calls, [['hold', 10], ['ramp', 0, 12], ['stop', 12]], 'a live Gate tap releases over the instrument release (no 4 ms click)');
   assert.deepEqual(phrase.calls, [['hold', 10], ['ramp', 0, 12], ['stop', 12]]);
+  const short = makeVoice();
+  audioEngine.activeVoices.set('short', short);
+  audioEngine.releaseGatedVoice('short', 10, false);
+  assert.deepEqual(short.calls, [['hold', 10], ['ramp', 0, 10.004], ['stop', 10.004]], 'the explicit short fade is unchanged');
 });
