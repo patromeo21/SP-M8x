@@ -456,11 +456,16 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           </div>
         )}
         {volumeOpen && (
-          <div className="volume-drawer">
-            <label>
-              PAD {selectedPadId} · {instrumentLabel(selectedInstrumentId)}
+          <div
+            className="pad-sound-drawer grid grid-cols-2 gap-x-4 gap-y-1 px-2 py-1 border-y border-zinc-800 text-[9px] text-zinc-300"
+            aria-label="Pad and track level controls"
+          >
+            {/* Two-column grid so all four sliders stay inside the pad panel (no shared CSS changes). */}
+            <label className="flex items-center gap-2 min-w-0">
+              <span className="w-24 shrink-0 whitespace-nowrap">PAD {selectedPadId} · {instrumentLabel(selectedInstrumentId)}</span>
               <input
                 aria-label="Selected pad volume"
+                className="w-full min-w-0"
                 type="range"
                 min="0"
                 max="1"
@@ -473,10 +478,28 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 }}
               />
             </label>
-            <label>
-              FINE {(selectedInstrument?.fineTune ?? 0) > 0 ? '+' : ''}{selectedInstrument?.fineTune ?? 0}c
+            <label className="flex items-center gap-2 min-w-0">
+              <span className="w-24 shrink-0 whitespace-nowrap">TRACK {(selectedPad?.targetTrack ?? 0) + 1}</span>
+              <input
+                aria-label="Selected track volume"
+                className="w-full min-w-0"
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={trackVolume}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  projectController.setTrackVolume(selectedPad?.targetTrack ?? 0, value);
+                  audioEngine.setTrackVolume(selectedPad?.targetTrack ?? 0, value);
+                }}
+              />
+            </label>
+            <label className="flex items-center gap-2 min-w-0">
+              <span className="w-24 shrink-0 whitespace-nowrap">FINE {(selectedInstrument?.fineTune ?? 0) > 0 ? '+' : ''}{selectedInstrument?.fineTune ?? 0}c</span>
               <input
                 aria-label="Selected instrument fine tune in cents"
+                className="w-full min-w-0"
                 type="range"
                 min={-FINE_TUNE_LIMIT_CENTS}
                 max={FINE_TUNE_LIMIT_CENTS}
@@ -486,10 +509,11 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 onDoubleClick={() => projectController.setPadFineTune(selectedPadId, 0)}
               />
             </label>
-            <label>
-              PAN {formatPan(selectedInstrument?.pan ?? 0)}
+            <label className="flex items-center gap-2 min-w-0">
+              <span className="w-24 shrink-0 whitespace-nowrap">PAN {formatPan(selectedInstrument?.pan ?? 0)}</span>
               <input
                 aria-label="Selected instrument pan"
+                className="w-full min-w-0"
                 type="range"
                 min="-1"
                 max="1"
@@ -503,22 +527,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 onDoubleClick={() => {
                   projectController.setPadPan(selectedPadId, 0);
                   audioEngine.setPadPan(selectedPadId, 0);
-                }}
-              />
-            </label>
-            <label>
-              TRACK {(selectedPad?.targetTrack ?? 0) + 1}
-              <input
-                aria-label="Selected track volume"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={trackVolume}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  projectController.setTrackVolume(selectedPad?.targetTrack ?? 0, value);
-                  audioEngine.setTrackVolume(selectedPad?.targetTrack ?? 0, value);
                 }}
               />
             </label>
