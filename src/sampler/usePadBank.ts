@@ -477,6 +477,8 @@ export function usePadBank(): PadBankApi {
         fineTuneCents: instrument.fineTune,
         pan: instrument.pan,
         envelope: instrument.adsr,
+        lowpassHz: instrument.lowpassHz,
+        highpassHz: instrument.highpassHz,
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
       });

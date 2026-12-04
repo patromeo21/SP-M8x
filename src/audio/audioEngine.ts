@@ -100,8 +100,6 @@ class AudioEngine {
   private macroBuses: Record<FxBus, MacroFxBus> | null = null;
   private slotOwners = new Map<VoiceFxSlot, string>();
   private trackVolumes = Array.from({ length: 8 }, () => 1);
-  private padLowpassHz = new Map<string, number>();
-  private padHighpassHz = new Map<string, number>();
   private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode }>();
 
   /** Lazily create the one app AudioContext and request resume after user interaction. */
@@ -223,10 +221,10 @@ class AudioEngine {
     return this.ctx;
   }
 
+  /** Live low-pass change for a pad's sounding voices; new notes take it from the instrument. */
   public setPadLowpass(padId: string | number, hz: number): void {
     const key = normalizePadKey(padId);
     const clampedHz = clamp(hz, 80, 20000);
-    this.padLowpassHz.set(key, clampedHz);
     const now = this.ctx?.currentTime;
     if (now === undefined) return;
     for (const [voiceId, voice] of this.activeVoices) {
@@ -239,10 +237,10 @@ class AudioEngine {
     }
   }
 
+  /** Live high-pass change for a pad's sounding voices; new notes take it from the instrument. */
   public setPadHighpass(padId: string | number, hz: number): void {
     const key = normalizePadKey(padId);
     const clampedHz = clamp(hz, 20, 8000);
-    this.padHighpassHz.set(key, clampedHz);
     const now = this.ctx?.currentTime;
     if (now === undefined) return;
     for (const [voiceId, voice] of this.activeVoices) {
@@ -253,11 +251,6 @@ class AudioEngine {
         pair.hpf.frequency.setTargetAtTime(clampedHz, now, 0.01);
       }
     }
-  }
-
-  public setSampleFilter(padId: string | number, opts: { lpfHz?: number; hpfHz?: number }): void {
-    if (opts.lpfHz !== undefined) this.setPadLowpass(padId, opts.lpfHz);
-    if (opts.hpfHz !== undefined) this.setPadHighpass(padId, opts.hpfHz);
   }
 
   public scheduleMetronomeClick(time: number, volume: number, downbeat = false): void {
@@ -540,6 +533,9 @@ class AudioEngine {
       fineTuneCents?: number;
       /** Instrument pan, -1 to +1 (Stage 4.1a). */
       pan?: number;
+      /** Instrument filter cutoffs in Hz (Stage 4.2). */
+      lowpassHz?: number;
+      highpassHz?: number;
       chokeGroup?: number | null;
       chokeTrackRange?: { firstTrack: number; lastTrack: number };
       envelope?: AHDSRParams;
@@ -736,12 +732,12 @@ class AudioEngine {
 
     const hpfNode = context.createBiquadFilter();
     hpfNode.type = 'highpass';
-    hpfNode.frequency.setValueAtTime(clamp(this.padHighpassHz.get(padKey) ?? 20, 20, 8000), targetGainTime);
+    hpfNode.frequency.setValueAtTime(clamp(options.highpassHz ?? 20, 20, 8000), targetGainTime);
     hpfNode.Q.setValueAtTime(0.707, targetGainTime);
 
     const lpfNode = context.createBiquadFilter();
     lpfNode.type = 'lowpass';
-    lpfNode.frequency.setValueAtTime(clamp(this.padLowpassHz.get(padKey) ?? 20000, 80, 20000), targetGainTime);
+    lpfNode.frequency.setValueAtTime(clamp(options.lowpassHz ?? 20000, 80, 20000), targetGainTime);
     lpfNode.Q.setValueAtTime(0.707, targetGainTime);
 
     source.connect(hpfNode);

@@ -30,6 +30,8 @@ import {
   isValidInstrumentId,
   sanitizeInstrument,
   validateFineTune,
+  validateHighpass,
+  validateLowpass,
   validatePan,
   type Instrument,
 } from './instruments';
@@ -730,6 +732,21 @@ class ProjectController {
     this.assertWritable();
     validatePan(pan);
     this.getPadInstrument(padId).pan = pan;
+    this.notify();
+  }
+
+  /** Instrument filter (Stage 4.2): each instrument keeps its own cutoffs. */
+  public setPadLowpass(padId: string, hz: number): void {
+    this.assertWritable();
+    validateLowpass(hz);
+    this.getPadInstrument(padId).lowpassHz = hz;
+    this.notify();
+  }
+
+  public setPadHighpass(padId: string, hz: number): void {
+    this.assertWritable();
+    validateHighpass(hz);
+    this.getPadInstrument(padId).highpassHz = hz;
     this.notify();
   }
 

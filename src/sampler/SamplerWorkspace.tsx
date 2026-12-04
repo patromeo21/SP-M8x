@@ -11,7 +11,7 @@ import { PadBankManager } from './PadBankManager';
 import SamplerWorkbench from './SamplerWorkbench';
 import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
-import { FINE_TUNE_LIMIT_CENTS, instrumentLabel } from '../project/instruments';
+import { FINE_TUNE_LIMIT_CENTS, HIGHPASS_RANGE_HZ, LOWPASS_RANGE_HZ, instrumentLabel } from '../project/instruments';
 import { audioEngine } from '../audio/audioEngine';
 import { normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
@@ -170,8 +170,17 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     [padBank],
   );
 
-  const [lpfCutoff, setLpfCutoff] = useState(20000);
-  const [hpfCutoff, setHpfCutoff] = useState(20);
+  // Instrument filter (Stage 4.2): each instrument keeps its own cutoffs.
+  const lpfCutoff = selectedInstrument?.lowpassHz ?? LOWPASS_RANGE_HZ.max;
+  const hpfCutoff = selectedInstrument?.highpassHz ?? HIGHPASS_RANGE_HZ.min;
+  const setLpfCutoff = useCallback((hz: number) => {
+    projectController.setPadLowpass(selectedPadId, hz);
+    audioEngine.setPadLowpass(selectedPadId, hz);
+  }, [selectedPadId]);
+  const setHpfCutoff = useCallback((hz: number) => {
+    projectController.setPadHighpass(selectedPadId, hz);
+    audioEngine.setPadHighpass(selectedPadId, hz);
+  }, [selectedPadId]);
 
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
   const selectedPadSliceCount = getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers);
@@ -221,26 +230,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     [padBank, selectedPadId, selectedPadSliEnabled],
   );
 
-  const applySampleFiltersToEngine = useCallback(
-    (padId: string, lowpassHz: number, highpassHz: number) => {
-      const clampedLpf = Math.max(80, Math.min(20000, Math.round(lowpassHz)));
-      const clampedHpf = Math.max(20, Math.min(8000, Math.round(highpassHz)));
-      const engine = audioEngine as unknown as {
-        setPadLowpass?: (id: string, hz: number) => void;
-        setPadHighpass?: (id: string, hz: number) => void;
-        setSampleFilter?: (id: string, opts: { lpfHz: number; hpfHz: number }) => void;
-      };
-      engine.setPadLowpass?.(padId, clampedLpf);
-      engine.setPadHighpass?.(padId, clampedHpf);
-      engine.setSampleFilter?.(padId, { lpfHz: clampedLpf, hpfHz: clampedHpf });
-    },
-    [],
-  );
-
-  useEffect(() => {
-    applySampleFiltersToEngine(selectedPadId, lpfCutoff, hpfCutoff);
-  }, [applySampleFiltersToEngine, hpfCutoff, lpfCutoff, selectedPadId]);
-
   const handleTriggerPad = useCallback<PadBankApi['triggerPad']>(
     (triggerKeyPadId, onTriggered, semitoneOffset = 0, pointerTime, sliceIndex, playThrough = false) => {
       // Keep physical trigger-key identity distinct from the source pad/sample identity when SLI is active.
@@ -287,7 +276,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       }
 
       const effectiveSemitoneOffset = canRouteSourceSlices ? 0 : semitoneOffset;
-      applySampleFiltersToEngine(targetPadId, lpfCutoff, hpfCutoff);
 
       const release = triggerPad(
         targetPadId,
@@ -307,9 +295,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       return release;
     },
     [
-      applySampleFiltersToEngine,
-      hpfCutoff,
-      lpfCutoff,
       padBank.padPlayMode,
       padBank.slots,
       selectedPadId,
@@ -416,6 +401,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
         <FxStrip />
         {!compact && (
           <div className="sample-filter-strip flex flex-wrap items-center gap-3 px-2 py-1 rounded border border-zinc-800 bg-zinc-950/80 text-[10px]">
+            <span className="text-zinc-500">FILTER {instrumentLabel(selectedInstrumentId)}</span>
             <label className="flex items-center gap-2">
               <span className="text-zinc-400">LPF {lpfCutoff >= 1000 ? `${(lpfCutoff / 1000).toFixed(1)}kHz` : `${lpfCutoff}Hz`}</span>
               <input

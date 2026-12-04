@@ -45,7 +45,7 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
   const envelope = { attackTime: 0.01, holdTime: 0, decayTime: 0.2, sustainLevel: 0.5, releaseTime: 0.4 };
   const controller = {
     getState: () => ({ sampler: { pads: {} }, tracker: { tables: [] } }),
-    getPadInstrument: () => ({ volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope }),
+    getPadInstrument: () => ({ volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope, lowpassHz: 900, highpassHz: 120 }),
   };
   try {
     const bridge = await createBridge(engine, controller);
@@ -58,8 +58,9 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
     // Stage 4.1c: phrase notes carry the instrument's envelope, volume, fine tune and pan,
     // even for a pad that was never selected or tapped.
     assert.deepEqual(
-      [calls[0][3].envelope, calls[0][3].padVolume, calls[0][3].fineTuneCents, calls[0][3].pan],
-      [envelope, 0.9, 12, -0.25],
+      [calls[0][3].envelope, calls[0][3].padVolume, calls[0][3].fineTuneCents, calls[0][3].pan,
+        calls[0][3].lowpassHz, calls[0][3].highpassHz],
+      [envelope, 0.9, 12, -0.25, 900, 120],
     );
     assert.equal(calls[0][3].gated, true);
     assert.equal(calls[0][3].loop, false);

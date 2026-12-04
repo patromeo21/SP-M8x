@@ -14,6 +14,9 @@ export const INSTRUMENTS_PER_BANK = 16;
 export const INSTRUMENT_BANKS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
 /** Fine tune range in cents (one semitone each way). */
 export const FINE_TUNE_LIMIT_CENTS = 100;
+/** Instrument filter ranges in Hz (Stage 4.2). Defaults leave the sound open. */
+export const LOWPASS_RANGE_HZ = { min: 80, max: 20000 } as const;
+export const HIGHPASS_RANGE_HZ = { min: 20, max: 8000 } as const;
 
 export interface Instrument {
   id: number;
@@ -25,6 +28,10 @@ export interface Instrument {
   fineTune: number;
   /** -1 (left) to +1 (right). */
   pan: number;
+  /** Instrument low-pass cutoff in Hz (Stage 4.2). */
+  lowpassHz: number;
+  /** Instrument high-pass cutoff in Hz (Stage 4.2). */
+  highpassHz: number;
 }
 
 export function isValidInstrumentId(id: unknown): id is number {
@@ -46,6 +53,8 @@ export function createInstrument(id: number, from: Partial<Omit<Instrument, 'id'
     adsr: from.adsr ? normalizeAHDSR(from.adsr) : createDefaultAHDSRParams(),
     fineTune: from.fineTune ?? 0,
     pan: from.pan ?? 0,
+    lowpassHz: from.lowpassHz ?? LOWPASS_RANGE_HZ.max,
+    highpassHz: from.highpassHz ?? HIGHPASS_RANGE_HZ.min,
   };
 }
 
@@ -58,6 +67,18 @@ export function validateInstrumentVolume(volume: unknown): asserts volume is num
 export function validateFineTune(cents: unknown): asserts cents is number {
   if (typeof cents !== 'number' || !Number.isFinite(cents) || Math.abs(cents) > FINE_TUNE_LIMIT_CENTS) {
     throw new Error(`Fine tune must be between -${FINE_TUNE_LIMIT_CENTS} and ${FINE_TUNE_LIMIT_CENTS} cents.`);
+  }
+}
+
+export function validateLowpass(hz: unknown): asserts hz is number {
+  if (typeof hz !== 'number' || !Number.isFinite(hz) || hz < LOWPASS_RANGE_HZ.min || hz > LOWPASS_RANGE_HZ.max) {
+    throw new Error(`Low-pass cutoff must be ${LOWPASS_RANGE_HZ.min}-${LOWPASS_RANGE_HZ.max} Hz.`);
+  }
+}
+
+export function validateHighpass(hz: unknown): asserts hz is number {
+  if (typeof hz !== 'number' || !Number.isFinite(hz) || hz < HIGHPASS_RANGE_HZ.min || hz > HIGHPASS_RANGE_HZ.max) {
+    throw new Error(`High-pass cutoff must be ${HIGHPASS_RANGE_HZ.min}-${HIGHPASS_RANGE_HZ.max} Hz.`);
   }
 }
 
@@ -76,10 +97,17 @@ export function sanitizeInstrument(raw: unknown, id: number): Instrument {
   const volume = value.volume ?? 1;
   const fineTune = value.fineTune ?? 0;
   const pan = value.pan ?? 0;
+  const lowpassHz = value.lowpassHz ?? LOWPASS_RANGE_HZ.max;
+  const highpassHz = value.highpassHz ?? HIGHPASS_RANGE_HZ.min;
   validateInstrumentVolume(volume);
   validateFineTune(fineTune);
   validatePan(pan);
-  return { id, name: value.name, volume, adsr: normalizeAHDSR(value.adsr ?? createDefaultAHDSRParams()), fineTune, pan };
+  validateLowpass(lowpassHz);
+  validateHighpass(highpassHz);
+  return {
+    id, name: value.name, volume, adsr: normalizeAHDSR(value.adsr ?? createDefaultAHDSRParams()), fineTune, pan,
+    lowpassHz, highpassHz,
+  };
 }
 
 /** Playback-rate factor for a fine tune in cents. */

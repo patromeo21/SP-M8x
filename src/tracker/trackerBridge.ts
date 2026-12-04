@@ -344,6 +344,8 @@ export class TrackerBridge {
       fineTuneCents: instrument.fineTune,
       pan: instrument.pan,
       envelope: instrument.adsr,
+      lowpassHz: instrument.lowpassHz,
+      highpassHz: instrument.highpassHz,
       chokeGroup: padData?.chokeGroup ?? null,
     });
 

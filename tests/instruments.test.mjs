@@ -20,6 +20,11 @@ test('instrument labels run iA1-iH16 and values are validated (Stage 4.1a)', asy
   assert.throws(() => instrumentLabel(128), /instrument/i);
   const fresh = createInstrument(64);
   assert.deepEqual([fresh.name, fresh.volume, fresh.fineTune, fresh.pan], ['EMPTY iE1', 1, 0, 0]);
+  assert.deepEqual([fresh.lowpassHz, fresh.highpassHz], [20000, 20], 'the instrument filter starts open (Stage 4.2)');
+  const older = sanitizeInstrument({ id: 3, name: 'kick', volume: 0.5 }, 3);
+  assert.deepEqual([older.lowpassHz, older.highpassHz], [20000, 20], 'instruments saved before 4.2 get an open filter');
+  assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', lowpassHz: 50 }, 3), /Low-pass/);
+  assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', highpassHz: 9000 }, 3), /High-pass/);
   assert.deepEqual(sanitizeInstrument({ id: 3, name: 'kick' }, 3).fineTune, 0, 'missing new fields get defaults');
   assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', fineTune: 101 }, 3), /Fine tune/);
   assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', pan: -1.5 }, 3), /Pan/);
@@ -63,6 +68,12 @@ test('old projects move pad volume and envelope into instruments once, with a ba
     projectController.setPadVolume('A1', 0.9);
     assert.throws(() => projectController.setPadFineTune('A1', 150), /Fine tune/);
     assert.throws(() => projectController.setPadPan('A1', 2), /Pan/);
+    projectController.setPadLowpass('A1', 1200);
+    projectController.setPadHighpass('B1', 300);
+    assert.deepEqual([projectController.getPadInstrument('A1').lowpassHz, projectController.getPadInstrument('A1').highpassHz], [1200, 20]);
+    assert.deepEqual([projectController.getPadInstrument('B1').lowpassHz, projectController.getPadInstrument('B1').highpassHz], [20000, 300],
+      'each instrument keeps its own filter; editing A1 does not touch B1 (Stage 4.2)');
+    assert.throws(() => projectController.setPadLowpass('A1', 30000), /Low-pass/);
     const saved = JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1'));
     assert.deepEqual([saved.sampler.instruments[0].fineTune, saved.sampler.instruments[0].pan, saved.sampler.instruments[0].volume], [-25, 0.5, 0.9]);
 

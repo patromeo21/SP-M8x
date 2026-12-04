@@ -239,3 +239,26 @@ test('instrument fine tune and pan reach each voice; live pan glides sounding vo
     delete globalThis.window;
   }
 });
+
+test('each voice gets its own instrument filter; live changes only touch that pad (Stage 4.2)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    audioEngine.setPadBuffer('B1', { duration: 2 });
+    const a = audioEngine.triggerPad('A1', { lowpassHz: 1000, highpassHz: 200 });
+    const b = audioEngine.triggerPad('B1');
+    const filters = (id) => audioEngine.voiceFilters.get(id);
+    assert.equal(filters(a).lpf.frequency.events.find((event) => event[0] === 'set')[1], 1000);
+    assert.equal(filters(a).hpf.frequency.events.find((event) => event[0] === 'set')[1], 200);
+    assert.equal(filters(b).lpf.frequency.events.find((event) => event[0] === 'set')[1], 20000, 'B1 stays open');
+    assert.equal(filters(b).hpf.frequency.events.find((event) => event[0] === 'set')[1], 20);
+    audioEngine.setPadLowpass('A1', 500);
+    assert.deepEqual(filters(a).lpf.frequency.events.at(-1).slice(0, 2), ['target', 500], 'live change glides on A1');
+    assert.equal(filters(b).lpf.frequency.events.some((event) => event[0] === 'target'), false, 'B1 is untouched');
+    const next = audioEngine.triggerPad('A1');
+    assert.equal(filters(next).lpf.frequency.events.find((event) => event[0] === 'set')[1], 20000,
+      'the engine keeps no hidden per-pad filter; new notes use what the caller passes');
+  } finally {
+    delete globalThis.window;
+  }
+});
