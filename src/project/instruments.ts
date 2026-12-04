@@ -8,7 +8,10 @@
  */
 
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
-import { MOD_DESTINATIONS, type ModDestination, type ResolvedModulator } from '../audio/modulation';
+import {
+  LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS,
+  type AnyResolvedModulator, type LfoShape, type LfoTrigger, type ModDestination,
+} from '../audio/modulation';
 
 export const INSTRUMENT_COUNT = 128;
 export const INSTRUMENTS_PER_BANK = 16;
@@ -22,10 +25,12 @@ export const HIGHPASS_RANGE_HZ = { min: 20, max: 8000 } as const;
 export const MOD_SLOT_COUNT = 4;
 /** Envelope times are tempo-synced ticks, 0-255 (M8 00-FF). */
 export const MAX_MOD_TICKS = 255;
+/** LFO rate is one cycle in whole ticks, at least one tick. */
+export const MIN_LFO_PERIOD_TICKS = 1;
 /** Sequencer resolution: 8 ticks per 16th-note step. */
 export const TICKS_PER_STEP = 8;
 
-export type ModSlotType = 'off' | 'ahd';
+export type ModSlotType = 'off' | 'ahd' | 'lfo';
 
 export interface ModSlot {
   type: ModSlotType;
@@ -35,16 +40,23 @@ export interface ModSlot {
   attackTicks: number;
   holdTicks: number;
   decayTicks: number;
+  lfoShape: LfoShape;
+  lfoTrigger: LfoTrigger;
+  /** One LFO cycle in ticks. */
+  lfoPeriodTicks: number;
 }
 
 export function createModSlot(): ModSlot {
-  return { type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16 };
+  return {
+    type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16,
+    lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 32,
+  };
 }
 
 export function validateModSlot(raw: unknown): ModSlot {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid modulation slot.');
   const slot = raw as Partial<ModSlot>;
-  if (slot.type !== 'off' && slot.type !== 'ahd') throw new Error('Invalid modulation type.');
+  if (slot.type !== 'off' && slot.type !== 'ahd' && slot.type !== 'lfo') throw new Error('Invalid modulation type.');
   if (!MOD_DESTINATIONS.includes(slot.destination as ModDestination)) throw new Error('Invalid modulation destination.');
   const amount = slot.amount;
   if (typeof amount !== 'number' || !Number.isFinite(amount) || Math.abs(amount) > 100) {
@@ -54,9 +66,20 @@ export function validateModSlot(raw: unknown): ModSlot {
   if (!ticks.every((value) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_MOD_TICKS)) {
     throw new Error(`Modulation times must be whole ticks from 0 to ${MAX_MOD_TICKS}.`);
   }
+  // Slots saved before 4.3b have no LFO fields; they take the defaults.
+  const defaults = createModSlot();
+  const lfoShape = slot.lfoShape ?? defaults.lfoShape;
+  if (!LFO_SHAPES.includes(lfoShape)) throw new Error('Invalid LFO shape.');
+  const lfoTrigger = slot.lfoTrigger ?? defaults.lfoTrigger;
+  if (!LFO_TRIGGERS.includes(lfoTrigger)) throw new Error('Invalid LFO trigger.');
+  const lfoPeriodTicks = slot.lfoPeriodTicks ?? defaults.lfoPeriodTicks;
+  if (!Number.isInteger(lfoPeriodTicks) || lfoPeriodTicks < MIN_LFO_PERIOD_TICKS || lfoPeriodTicks > MAX_MOD_TICKS) {
+    throw new Error(`LFO rate must be whole ticks from ${MIN_LFO_PERIOD_TICKS} to ${MAX_MOD_TICKS}.`);
+  }
   return {
     type: slot.type, destination: slot.destination as ModDestination, amount,
     attackTicks: slot.attackTicks as number, holdTicks: slot.holdTicks as number, decayTicks: slot.decayTicks as number,
+    lfoShape, lfoTrigger, lfoPeriodTicks,
   };
 }
 
@@ -66,13 +89,29 @@ export function tickSeconds(bpm: number): number {
   return 60 / bpm / 4 / TICKS_PER_STEP;
 }
 
-/** Converts an instrument's active modulation slots to seconds at the current tempo. */
-export function resolveModulators(instrument: Pick<Instrument, 'modSlots'>, bpm: number): ResolvedModulator[] {
-  const active = instrument.modSlots.filter((slot) => slot.type === 'ahd' && slot.amount !== 0);
+/**
+ * Converts an instrument's active modulation slots to seconds at the current tempo.
+ * seed differs per slot so each LFO's RANDOM steps differ; the default is per note.
+ */
+export function resolveModulators(
+  instrument: Pick<Instrument, 'modSlots'>,
+  bpm: number,
+  seed: number = Math.floor(Math.random() * 0x7fffffff),
+): AnyResolvedModulator[] {
+  const active = instrument.modSlots.filter((slot) => slot.type !== 'off' && slot.amount !== 0);
   if (active.length === 0) return [];
   const tick = tickSeconds(bpm);
-  return active
-    .map((slot) => ({
+  return active.map((slot, index): AnyResolvedModulator => (slot.type === 'lfo'
+    ? {
+      kind: 'lfo',
+      destination: slot.destination,
+      amount: slot.amount / 100,
+      shape: slot.lfoShape,
+      trigger: slot.lfoTrigger,
+      period: slot.lfoPeriodTicks * tick,
+      seed: seed + index,
+    }
+    : {
       destination: slot.destination,
       amount: slot.amount / 100,
       attack: slot.attackTicks * tick,

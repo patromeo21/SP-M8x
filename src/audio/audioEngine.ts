@@ -5,7 +5,7 @@
 
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
-import { buildModCurves, resonanceToQ, type ResolvedModulator } from './modulation';
+import { MAX_LFO_WINDOW_SECONDS, buildModCurves, resonanceToQ, type AnyResolvedModulator } from './modulation';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
 import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
@@ -542,8 +542,8 @@ class AudioEngine {
       highpassHz?: number;
       /** Instrument low-pass resonance 0-1 (Stage 4.3). */
       resonance?: number;
-      /** Instrument modulators, already in seconds (Stage 4.3). */
-      modulators?: readonly ResolvedModulator[];
+      /** Instrument modulators, already in seconds (Stage 4.3; LFOs from 4.3b). */
+      modulators?: readonly AnyResolvedModulator[];
       chokeGroup?: number | null;
       chokeTrackRange?: { firstTrack: number; lastTrack: number };
       envelope?: AHDSRParams;
@@ -751,7 +751,11 @@ class AudioEngine {
     source.connect(hpfNode);
     hpfNode.connect(lpfNode);
     lpfNode.connect(voiceGain);
-    this.scheduleModulators(options.modulators, clamp(options.pan ?? 0, -1, 1), targetGainTime, {
+    // LFOs run for the note's play length, or up to the cap for loops and held gates.
+    const lfoWindow = source.loop || options.gated
+      ? MAX_LFO_WINDOW_SECONDS
+      : Math.min(MAX_LFO_WINDOW_SECONDS, duration / Math.max(0.01, baseRate));
+    this.scheduleModulators(options.modulators, clamp(options.pan ?? 0, -1, 1), targetGainTime, lfoWindow, {
       volume: slot.modGain.gain,
       pitch: source.detune,
       lowpass: lpfNode.detune,
@@ -971,14 +975,15 @@ class AudioEngine {
    * is skipped for this note instead of failing the note.
    */
   private scheduleModulators(
-    modulators: readonly ResolvedModulator[] | undefined,
+    modulators: readonly AnyResolvedModulator[] | undefined,
     basePan: number,
     startTime: number,
-    params: Record<ResolvedModulator['destination'], AudioParam | undefined>,
+    lfoWindow: number,
+    params: Record<AnyResolvedModulator['destination'], AudioParam | undefined>,
   ): void {
     if (!modulators || modulators.length === 0) return;
     const curveStart = startTime + MOD_CURVE_START_OFFSET;
-    for (const curve of buildModCurves(modulators, basePan)) {
+    for (const curve of buildModCurves(modulators, basePan, { noteStart: startTime, lfoWindow })) {
       const param = params[curve.destination];
       if (!param || typeof param.setValueCurveAtTime !== 'function') continue;
       try {

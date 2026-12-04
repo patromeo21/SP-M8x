@@ -304,3 +304,20 @@ test('instrument modulators become per-voice curves; resonance sets the low-pass
     delete globalThis.window;
   }
 });
+
+test('LFOs run for the note length, or up to the cap on loops and held gates (Stage 4.3b)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const lfo = { kind: 'lfo', destination: 'volume', amount: 0.5, shape: 'sin', trigger: 'retrig', period: 0.5, seed: 1 };
+    const curveOn = (id) => audioEngine.activeVoices.get(id).slot.modGain.gain.events.find((event) => event[0] === 'curve');
+    const oneShot = audioEngine.triggerPad('A1', { modulators: [lfo] });
+    assert.equal(curveOn(oneShot)[3], 2, 'a one-shot gets an LFO for its 2 s length');
+    const gated = audioEngine.triggerPad('A1', { modulators: [lfo], gated: true });
+    assert.equal(curveOn(gated)[3], 60, 'a held gate gets the 60 s cap');
+    const faster = audioEngine.triggerPad('A1', { modulators: [lfo], semitoneOffset: 12 });
+    assert.equal(curveOn(faster)[3], 1, 'playing an octave up halves the note length');
+  } finally {
+    delete globalThis.window;
+  }
+});
