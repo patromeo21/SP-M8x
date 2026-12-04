@@ -462,6 +462,7 @@ export function usePadBank(): PadBankApi {
       if (!range) throw new Error(`Invalid slice markers for ${padId}.`);
       const { start, end } = range;
       const padProjectMeta = projectController.getState().sampler.pads[padId];
+      const instrument = projectController.getPadInstrument(padId);
       const voiceId = audioEngine.triggerPad(padId, {
         sliceStart: start / buffer.sampleRate,
         sliceEnd: (playThrough && resolvedSlice !== undefined ? buffer.length : end) / buffer.sampleRate,
@@ -472,7 +473,9 @@ export function usePadBank(): PadBankApi {
         loop: isLoop,
         reverse: plyMode.startsWith('rev'),
         gated: triggerMode === 'gate',
-        padVolume: padProjectMeta?.volume ?? 1,
+        padVolume: instrument.volume,
+        fineTuneCents: instrument.fineTune,
+        pan: instrument.pan,
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
       });

@@ -95,7 +95,7 @@ test('recording stays on the selected track and never spills into adjacent track
     const { projectController: restored } = await import(url('reload'));
     assert.deepEqual(restored.getState(), JSON.parse(JSON.stringify(state)));
     assert.equal(restored.getState().sampler.pads.D16.targetTrack, 7);
-    assert.equal(restored.getState().sampler.pads.D16.volume, 0.6);
+    assert.equal(restored.getPadInstrument('D16').volume, 0.6); // volume lives on the instrument (Stage 4.1a)
     assert.equal(restored.getState().sampler.pads.D16.chokeGroup, 3);
     assert.equal(restored.getState().sampler.pads.A1.sliActive, true);
     assert.equal(restored.getState().tracker.patterns[0].tracks[0].steps[8].sliceIndex, 2);
@@ -205,7 +205,7 @@ test('control-all offsets, punch replacement, and pad polyphony helpers validate
     controller.setPadVolume('A1', 0.5);
     controller.setTrackVolume(0, 0.4);
     controller.applyControlAll({ padVolumeOffset: 0.2, trackVolumeOffset: -0.1 });
-    assert.ok(Math.abs(controller.getState().sampler.pads.A1.volume - 0.7) < 1e-12);
+    assert.ok(Math.abs(controller.getPadInstrument('A1').volume - 0.7) < 1e-12); // volume lives on the instrument (Stage 4.1a)
     assert.ok(Math.abs(controller.getState().settings.trackVolumes[0] - 0.3) < 1e-12);
     assert.throws(() => controller.applyControlAll({ padVolumeOffset: NaN }), /finite/);
 

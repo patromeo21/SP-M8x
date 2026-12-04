@@ -313,6 +313,7 @@ export class TrackerBridge {
     const endFrame = Math.max(startFrame + 1, Math.min(buffer.length, range.end));
 
     const padData = projectController.getState().sampler.pads[padId];
+    const instrument = projectController.getPadInstrument(padId);
     const gateKey = `${routedTrack}:${padId}`;
     if (triggerMode === 'gate') this.stopGateVoice(gateKey, when);
 
@@ -339,7 +340,9 @@ export class TrackerBridge {
       punchIn,
       trackIndex: routedTrack,
       gated: triggerMode === 'gate',
-      padVolume: padData?.volume ?? 1,
+      padVolume: instrument.volume,
+      fineTuneCents: instrument.fineTune,
+      pan: instrument.pan,
       chokeGroup: padData?.chokeGroup ?? null,
     });
 

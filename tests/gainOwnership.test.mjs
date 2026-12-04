@@ -219,3 +219,21 @@ test('import normalization: peak to -1 dBFS, bounded, applied at the pad gain st
     delete globalThis.window;
   }
 });
+
+test('instrument fine tune and pan reach each voice; live pan glides sounding voices (Stage 4.1a)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const id = audioEngine.triggerPad('A1', { semitoneOffset: 12, fineTuneCents: -50, pan: -0.5 });
+    const voice = audioEngine.activeVoices.get(id);
+    assert.ok(Math.abs(voice.source.playbackRate.value - 2 ** (11.5 / 12)) < 1e-12, 'cents add to the semitone pitch');
+    assert.deepEqual(voice.slot.panner.pan.events.at(-1), ['set', -0.5, context.currentTime], 'pan is set when the voice starts');
+    audioEngine.setPadPan('A1', 0.25);
+    assert.deepEqual(voice.slot.panner.pan.events.at(-1).slice(0, 2), ['target', 0.25], 'live pan glides');
+    const centred = audioEngine.triggerPad('A1');
+    assert.deepEqual(audioEngine.activeVoices.get(centred).slot.panner.pan.events.at(-1).slice(0, 2), ['set', 0], 'default is centre');
+  } finally {
+    delete globalThis.window;
+  }
+});

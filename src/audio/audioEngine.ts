@@ -610,6 +610,10 @@ class AudioEngine {
       trackIndex?: number;
       gated?: boolean;
       padVolume?: number;
+      /** Instrument fine tune in cents (Stage 4.1a). */
+      fineTuneCents?: number;
+      /** Instrument pan, -1 to +1 (Stage 4.1a). */
+      pan?: number;
       chokeGroup?: number | null;
       chokeTrackRange?: { firstTrack: number; lastTrack: number };
       envelope?: AHDSRParams;
@@ -701,6 +705,7 @@ class AudioEngine {
       targetGainTime,
     );
     this.setSlotDeck(slot, trackIndex, targetGainTime);
+    slot.panner.pan.setValueAtTime(clamp(options.pan ?? 0, -1, 1), targetGainTime);
     const source = context.createBufferSource();
     const composedReverse = reverseIntroLoop
       ? this.getReverseIntroLoopBuffer(buffer, playbackStartFrame, playbackEndFrame, loopStartFrame)
@@ -727,7 +732,8 @@ class AudioEngine {
         : frameEndSeconds;
     }
 
-    const semitones = clamp(options.semitoneOffset ?? 0, -48, 48);
+    // Fine tune shifts the base pitch, so table and slide pitch moves follow it too.
+    const semitones = clamp((options.semitoneOffset ?? 0) + (options.fineTuneCents ?? 0) / 100, -48, 48);
     const baseRate = Math.pow(2, semitones / 12);
     source.playbackRate.value = baseRate;
 
@@ -1030,6 +1036,20 @@ class AudioEngine {
       const time = Math.max(now, voice.startTime);
       holdAudioParam(voice.slot.padGain.gain, time);
       voice.slot.padGain.gain.setTargetAtTime(value, time, 0.005);
+    }
+  }
+
+  /** Live pan change for a pad's sounding voices; new notes take it from the instrument. */
+  public setPadPan(padId: string, pan: number): void {
+    if (!Number.isFinite(pan)) throw new Error('Invalid pad pan.');
+    const value = clamp(pan, -1, 1);
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return;
+    for (const voice of this.activeVoices.values()) {
+      if (voice.padId !== padId || voice.slot.generationId !== voice.generationId) continue;
+      const time = Math.max(now, voice.startTime);
+      holdAudioParam(voice.slot.panner.pan, time);
+      voice.slot.panner.pan.setTargetAtTime(value, time, 0.005);
     }
   }
 

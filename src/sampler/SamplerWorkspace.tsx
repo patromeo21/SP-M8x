@@ -11,6 +11,7 @@ import { PadBankManager } from './PadBankManager';
 import SamplerWorkbench from './SamplerWorkbench';
 import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
+import { FINE_TUNE_LIMIT_CENTS, instrumentLabel } from '../project/instruments';
 import { audioEngine } from '../audio/audioEngine';
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
@@ -40,6 +41,13 @@ function resolveOneBasedSliceIndex(padId: string, markers: readonly number[] | u
   return (zeroBasedPadSlot % sliceCount) + 1;
 }
 
+/** Pan display: L50 / C / R50, like the SP-404 PAN control. */
+function formatPan(pan: number): string {
+  const amount = Math.round(Math.abs(pan) * 50);
+  if (amount === 0) return 'C';
+  return `${pan < 0 ? 'L' : 'R'}${amount}`;
+}
+
 export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   padBank,
   recorder,
@@ -60,11 +68,13 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const project = projectController.getState();
   const selectedPadId = padBank.selectedPadId;
   const selectedPad = project.sampler.pads[selectedPadId];
+  const selectedInstrumentId = project.sampler.padInstruments[selectedPadId] ?? 0;
+  const selectedInstrument = project.sampler.instruments[selectedInstrumentId];
   const selectedPadSlot = padBank.slots[selectedPadId];
   const activePadSlot = pad ?? padBank.selectedPad;
   const trackVolume = project.settings.trackVolumes?.[selectedPad?.targetTrack ?? 0] ?? 1;
   const activeAhdsr: AHDSRParams = normalizeAHDSR(
-    selectedPad?.adsr ?? projectController.getPadAdsr(selectedPadId),
+    selectedInstrument?.adsr ?? projectController.getPadAdsr(selectedPadId),
   );
 
   const applyPadAdsrToEngine = useCallback((padId: string, params: AHDSRParams) => {
@@ -454,18 +464,51 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
         {volumeOpen && (
           <div className="volume-drawer">
             <label>
-              PAD {selectedPadId}
+              PAD {selectedPadId} · {instrumentLabel(selectedInstrumentId)}
               <input
                 aria-label="Selected pad volume"
                 type="range"
                 min="0"
                 max="1"
                 step="0.01"
-                value={selectedPad?.volume ?? 1}
+                value={selectedInstrument?.volume ?? 1}
                 onChange={(event) => {
                   const value = Number(event.target.value);
                   projectController.setPadVolume(selectedPadId, value);
                   audioEngine.setPadVolume(selectedPadId, value);
+                }}
+              />
+            </label>
+            <label>
+              FINE {(selectedInstrument?.fineTune ?? 0) > 0 ? '+' : ''}{selectedInstrument?.fineTune ?? 0}c
+              <input
+                aria-label="Selected instrument fine tune in cents"
+                type="range"
+                min={-FINE_TUNE_LIMIT_CENTS}
+                max={FINE_TUNE_LIMIT_CENTS}
+                step="1"
+                value={selectedInstrument?.fineTune ?? 0}
+                onChange={(event) => projectController.setPadFineTune(selectedPadId, Number(event.target.value))}
+                onDoubleClick={() => projectController.setPadFineTune(selectedPadId, 0)}
+              />
+            </label>
+            <label>
+              PAN {formatPan(selectedInstrument?.pan ?? 0)}
+              <input
+                aria-label="Selected instrument pan"
+                type="range"
+                min="-1"
+                max="1"
+                step="0.02"
+                value={selectedInstrument?.pan ?? 0}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  projectController.setPadPan(selectedPadId, value);
+                  audioEngine.setPadPan(selectedPadId, value);
+                }}
+                onDoubleClick={() => {
+                  projectController.setPadPan(selectedPadId, 0);
+                  audioEngine.setPadPan(selectedPadId, 0);
                 }}
               />
             </label>

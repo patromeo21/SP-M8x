@@ -44,6 +44,7 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
   };
   const controller = {
     getState: () => ({ sampler: { pads: {} }, tracker: { tables: [] } }),
+    getPadInstrument: () => ({ volume: 1, fineTune: 0, pan: 0 }),
   };
   try {
     const bridge = await createBridge(engine, controller);
@@ -113,6 +114,7 @@ test('legacy loop events follow the current pad range, preserved from base', asy
   };
   const controller = {
     getState: () => ({ sampler: { pads: {} }, tracker: { tables: [] } }),
+    getPadInstrument: () => ({ volume: 1, fineTune: 0, pan: 0 }),
   };
 
   try {

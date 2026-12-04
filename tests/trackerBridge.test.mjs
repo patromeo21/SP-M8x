@@ -266,6 +266,8 @@ test('TrackerBridge schedules slice ranges, subTickOffset, overdue gating, table
     gatedVoiceReleases.push(args);
   };
 
+  // Stage 4.1a: volume lives on the pad's instrument; choke group stays on the pad.
+  projectController.getPadInstrument = () => ({ volume: 0.7, fineTune: 0, pan: 0 });
   projectController.getState = () => ({
     settings: {
       activePatternIndex: 0,
@@ -274,7 +276,6 @@ test('TrackerBridge schedules slice ranges, subTickOffset, overdue gating, table
     sampler: {
       pads: {
         A1: {
-          volume: 0.7,
           chokeGroup: 2,
         },
       },
@@ -401,7 +402,7 @@ test('TrackerBridge schedules slice ranges, subTickOffset, overdue gating, table
     assert.equal(triggered[0].options.sliceEnd, 1.5);
 
     // Added Stage 1.2 assertions:
-    // Confirm pad-level volume and choke-group settings reach the audio engine.
+    // Confirm instrument volume and pad choke-group settings reach the audio engine.
     assert.equal(triggered[0].options.padVolume, 0.7);
     assert.equal(triggered[0].options.chokeGroup, 2);
 

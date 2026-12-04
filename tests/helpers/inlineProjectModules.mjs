@@ -18,6 +18,8 @@ const padEraseAndClear = compileSrc('tracker/padEraseAndClear.ts')
   .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
   .replace("'../types'", `'${dataUrl(types)}'`);
 const ahdsr = compileSrc('audio/ahdsr.ts');
+// instruments.ts imports ahdsr, so inline it too.
+const instruments = compile('instruments.ts').replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`);
 
 // Controller tests import projectController.ts as a data: URL, so its relative
 // imports must be rewritten to inlined data: URLs before loading.
@@ -28,5 +30,6 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../tracker/stepTypes'", `'${dataUrl(stepTypes)}'`)
     .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
     .replace("'../tracker/padEraseAndClear'", `'${dataUrl(padEraseAndClear)}'`)
-    .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`);
+    .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
+    .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

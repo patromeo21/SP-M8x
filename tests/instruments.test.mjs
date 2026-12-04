@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import ts from 'typescript';
+import { inlineProjectModules } from './helpers/inlineProjectModules.mjs';
+
+const compileFile = async (path) => ts.transpileModule(await readFile(new URL(path, import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const asModuleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+
+async function loadInstruments() {
+  const ahdsr = asModuleUrl(await compileFile('../src/audio/ahdsr.ts'));
+  return import(asModuleUrl((await compileFile('../src/project/instruments.ts')).replace("'../audio/ahdsr'", `'${ahdsr}'`)));
+}
+
+test('instrument labels run iA1-iH16 and values are validated (Stage 4.1a)', async () => {
+  const { instrumentLabel, createInstrument, sanitizeInstrument, fineTuneRate, INSTRUMENT_COUNT } = await loadInstruments();
+  assert.equal(INSTRUMENT_COUNT, 128);
+  assert.deepEqual([0, 15, 16, 63, 64, 127].map(instrumentLabel), ['iA1', 'iA16', 'iB1', 'iD16', 'iE1', 'iH16']);
+  assert.throws(() => instrumentLabel(128), /instrument/i);
+  const fresh = createInstrument(64);
+  assert.deepEqual([fresh.name, fresh.volume, fresh.fineTune, fresh.pan], ['EMPTY iE1', 1, 0, 0]);
+  assert.deepEqual(sanitizeInstrument({ id: 3, name: 'kick' }, 3).fineTune, 0, 'missing new fields get defaults');
+  assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', fineTune: 101 }, 3), /Fine tune/);
+  assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', pan: -1.5 }, 3), /Pan/);
+  assert.throws(() => sanitizeInstrument({ id: 4, name: 'kick' }, 3), /wrong ID/);
+  assert.ok(Math.abs(fineTuneRate(100) - 2 ** (1 / 12)) < 1e-12);
+});
+
+test('old projects move pad volume and envelope into instruments once, with a backup (Stage 4.1a)', async () => {
+  const envelope = { attackTime: 0.01, holdTime: 0, decayTime: 0.2, sustainLevel: 0.5, releaseTime: 0.3 };
+  const legacy = {
+    settings: { activePatternIndex: 0, bpm: 120, masterVolume: 0.8 },
+    sampler: { pads: {
+      A1: { id: 'A1', bank: 'A', name: 'kick', isPolyphonic: true, fileName: null, targetTrack: 2, volume: 0.6, chokeGroup: 3, sliActive: false, adsr: envelope },
+      D16: { id: 'D16', bank: 'D', name: 'hat', isPolyphonic: false, fileName: null, targetTrack: 0, volume: 0.25, chokeGroup: null, sliActive: false },
+    } },
+    tracker: { patterns: [{ id: 1, name: 'Old', steps: [{ note: 'C-4', sampleId: 'A1' }] }] },
+  };
+  const initial = JSON.stringify(legacy);
+  const store = new Map([['SP_M8X_PROJECT_STATE_V1', initial]]);
+  globalThis.window = {};
+  globalThis.localStorage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  try {
+    const source = inlineProjectModules(await compileFile('../src/project/projectController.ts'));
+    const { projectController } = await import(asModuleUrl(source));
+    const state = projectController.getState();
+    assert.equal(state.sampler.instruments.length, 128);
+    assert.equal(projectController.getPadInstrumentId('A1'), 0, 'pad A1 plays iA1');
+    assert.equal(projectController.getPadInstrumentId('D16'), 63, 'pad D16 plays iD16');
+    const kick = projectController.getPadInstrument('A1');
+    assert.deepEqual([kick.name, kick.volume, kick.fineTune, kick.pan], ['kick', 0.6, 0, 0]);
+    assert.deepEqual(kick.adsr, envelope, 'the envelope moves with the sound');
+    assert.equal(projectController.getPadInstrument('D16').volume, 0.25);
+    assert.equal(state.sampler.instruments[64].name, 'EMPTY iE1', 'extra slots start empty');
+    assert.equal('volume' in state.sampler.pads.A1, false, 'the pad no longer holds volume');
+    assert.equal('adsr' in state.sampler.pads.A1, false, 'the pad no longer holds the envelope');
+    assert.deepEqual([state.sampler.pads.A1.chokeGroup, state.sampler.pads.A1.targetTrack], [3, 2], 'pad fields stay on the pad');
+    assert.equal(store.get('SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS'), initial, 'the original project is backed up');
+
+    projectController.setPadFineTune('A1', -25);
+    projectController.setPadPan('A1', 0.5);
+    projectController.setPadVolume('A1', 0.9);
+    assert.throws(() => projectController.setPadFineTune('A1', 150), /Fine tune/);
+    assert.throws(() => projectController.setPadPan('A1', 2), /Pan/);
+    const saved = JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1'));
+    assert.deepEqual([saved.sampler.instruments[0].fineTune, saved.sampler.instruments[0].pan, saved.sampler.instruments[0].volume], [-25, 0.5, 0.9]);
+
+    const { projectController: reloaded } = await import(asModuleUrl(`${source}\n// reload`));
+    assert.deepEqual(reloaded.getState().sampler, projectController.getState().sampler, 'a reload keeps instruments unchanged');
+    assert.equal(store.get('SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS'), initial, 'no second backup on reload');
+  } finally {
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  }
+});

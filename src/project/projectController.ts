@@ -24,6 +24,15 @@ import {
   type TableRowRecord,
 } from '../tracker/padEraseAndClear';
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import {
+  INSTRUMENT_COUNT,
+  createInstrument,
+  isValidInstrumentId,
+  sanitizeInstrument,
+  validateFineTune,
+  validatePan,
+  type Instrument,
+} from './instruments';
 import type { FxBus } from '../fx/fxEngine';
 
 export type BankId = 'A' | 'B' | 'C' | 'D';
@@ -39,9 +48,11 @@ export interface PadProjectData {
   isPolyphonic: boolean;
   fileName: string | null;
   targetTrack: number;
-  volume: number;
   chokeGroup: number | null;
   sliActive: boolean;
+  /** Legacy (before Stage 4.1a): moved into the pad's instrument on load. */
+  volume?: number;
+  /** Legacy (before Stage 4.1a): moved into the pad's instrument on load. */
   adsr?: AHDSRParams;
 }
 
@@ -110,6 +121,10 @@ export interface ProjectState {
   settings: ProjectSettings;
   sampler: {
     pads: Record<string, PadProjectData>;
+    /** Stage 4.1a instrument pool: always INSTRUMENT_COUNT entries, index = instrument ID. */
+    instruments: Instrument[];
+    /** Which instrument each pad plays. Defaults to the pad's own index (A1 -> iA1). */
+    padInstruments: Record<string, number>;
   };
   tracker: {
     patterns: Pattern[];
@@ -238,6 +253,65 @@ function migrateStep(value: unknown): TrackerStepItem {
   };
 }
 
+/**
+ * Stage 4.1a: builds or validates the instrument pool. On the first load of an
+ * older project, each pad's volume and envelope move into its own instrument
+ * (pad A1 -> iA1) and are removed from the pad, so the instrument is the only owner.
+ */
+function migrateInstruments(state: ProjectState): boolean {
+  let changed = false;
+  const pads = state.sampler.pads;
+  const rawInstruments = (state.sampler as { instruments?: unknown }).instruments;
+  if (rawInstruments === undefined) {
+    const instruments = Array.from({ length: INSTRUMENT_COUNT }, (_, id) => createInstrument(id));
+    for (const [padId, pad] of Object.entries(pads)) {
+      const id = padIdToInstrumentId(padId);
+      if (id === null) continue;
+      instruments[id] = createInstrument(id, {
+        name: pad.name,
+        volume: pad.volume ?? 1,
+        adsr: pad.adsr ?? createDefaultAHDSRParams(),
+      });
+    }
+    state.sampler.instruments = instruments;
+    changed = true;
+  } else {
+    if (!Array.isArray(rawInstruments) || rawInstruments.length !== INSTRUMENT_COUNT) {
+      throw new Error('Invalid instrument pool.');
+    }
+    state.sampler.instruments = rawInstruments.map((raw, id) => sanitizeInstrument(raw, id));
+  }
+  for (const pad of Object.values(pads)) {
+    if (pad.volume !== undefined || pad.adsr !== undefined) {
+      delete pad.volume;
+      delete pad.adsr;
+      changed = true;
+    }
+  }
+  const rawMap = (state.sampler as { padInstruments?: unknown }).padInstruments;
+  if (rawMap !== undefined && (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap))) {
+    throw new Error('Invalid pad instrument map.');
+  }
+  const map = (rawMap ?? {}) as Record<string, unknown>;
+  if (rawMap === undefined) changed = true;
+  const padInstruments: Record<string, number> = {};
+  for (const padId of Object.keys(pads)) {
+    const stored = map[padId];
+    if (stored === undefined) {
+      const own = padIdToInstrumentId(padId);
+      if (own === null) throw new Error(`Invalid pad ${padId}.`);
+      padInstruments[padId] = own;
+      changed = true;
+    } else if (!isValidInstrumentId(stored)) {
+      throw new Error(`Invalid instrument for pad ${padId}.`);
+    } else {
+      padInstruments[padId] = stored;
+    }
+  }
+  state.sampler.padInstruments = padInstruments;
+  return changed;
+}
+
 function migrateProject(state: ProjectState): boolean {
   if (
     !state ||
@@ -274,10 +348,8 @@ function migrateProject(state: ProjectState): boolean {
           isPolyphonic: true,
           fileName: null,
           targetTrack: 0,
-          volume: 1,
           chokeGroup: null,
           sliActive: false,
-          adsr: createDefaultAHDSRParams(),
         };
         changed = true;
       } else {
@@ -300,12 +372,7 @@ function migrateProject(state: ProjectState): boolean {
         } else if (!validTrack(pad.targetTrack)) {
           throw new Error(`Invalid target track for ${id}.`);
         }
-        if (pad.volume === undefined) {
-          pad.volume = 1;
-          changed = true;
-        } else {
-          validateVolume(pad.volume);
-        }
+        if (pad.volume !== undefined) validateVolume(pad.volume);
         if (pad.chokeGroup === undefined) {
           pad.chokeGroup = null;
           changed = true;
@@ -315,15 +382,11 @@ function migrateProject(state: ProjectState): boolean {
         ) {
           throw new Error(`Invalid choke group for ${id}.`);
         }
-        if (pad.adsr === undefined) {
-          pad.adsr = createDefaultAHDSRParams();
-          changed = true;
-        } else {
-          pad.adsr = normalizeAHDSR(pad.adsr);
-        }
+        if (pad.adsr !== undefined) pad.adsr = normalizeAHDSR(pad.adsr);
       }
     }
   }
+  if (migrateInstruments(state)) changed = true;
   const patterns = state.tracker.patterns;
   if (!Number.isInteger(state.settings.activePatternIndex) || !patterns[state.settings.activePatternIndex]) {
     throw new Error('Invalid active pattern index.');
@@ -533,13 +596,19 @@ class ProjectController {
           isPolyphonic: true,
           fileName: null,
           targetTrack: 0,
-          volume: 1,
           chokeGroup: null,
           sliActive: false,
-          adsr: createDefaultAHDSRParams(),
         };
       }
     });
+    const instruments = Array.from({ length: INSTRUMENT_COUNT }, (_, id) => createInstrument(id));
+    const padInstruments: Record<string, number> = {};
+    for (const padId of Object.keys(initialPads)) {
+      const id = padIdToInstrumentId(padId);
+      if (id === null) throw new Error(`Invalid pad ${padId}.`);
+      padInstruments[padId] = id;
+      instruments[id] = createInstrument(id, { name: initialPads[padId].name });
+    }
 
     return {
       settings: {
@@ -548,7 +617,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
       },
-      sampler: { pads: initialPads },
+      sampler: { pads: initialPads, instruments, padInstruments },
       tracker: {
         patterns: [{ id: 1, name: 'Pattern 01', length: PHRASE_LENGTH, tracks: createTracks() }],
       },
@@ -619,19 +688,49 @@ class ProjectController {
     return { ...this.liveEraseState };
   }
 
+  /** The instrument a pad plays (Stage 4.1a). */
+  public getPadInstrumentId(padId: string): number {
+    const id = this.state.sampler.padInstruments[padId];
+    if (!isValidInstrumentId(id)) throw new Error('Invalid pad ID.');
+    return id;
+  }
+
+  public getPadInstrument(padId: string): Instrument {
+    return this.state.sampler.instruments[this.getPadInstrumentId(padId)];
+  }
+
+  public getInstrument(instrumentId: number): Instrument {
+    if (!isValidInstrumentId(instrumentId)) throw new Error('Invalid instrument ID.');
+    return this.state.sampler.instruments[instrumentId];
+  }
+
   public getPadAdsr(padId: string): AHDSRParams {
-    const pad = this.state.sampler.pads[padId];
-    return normalizeAHDSR(pad?.adsr ?? createDefaultAHDSRParams());
+    const id = this.state.sampler.padInstruments[padId];
+    if (!isValidInstrumentId(id)) return createDefaultAHDSRParams();
+    return normalizeAHDSR(this.state.sampler.instruments[id].adsr);
   }
 
   public setPadAdsr(padId: string, envelope: Partial<AHDSRParams>): AHDSRParams {
     this.assertWritable();
-    const pad = this.state.sampler.pads[padId];
-    if (!pad) throw new Error('Invalid pad ID.');
-    const nextAdsr = normalizeAHDSR({ ...this.getPadAdsr(padId), ...envelope });
-    pad.adsr = nextAdsr;
+    const instrument = this.getPadInstrument(padId);
+    const nextAdsr = normalizeAHDSR({ ...instrument.adsr, ...envelope });
+    instrument.adsr = nextAdsr;
     this.notify();
     return nextAdsr;
+  }
+
+  public setPadFineTune(padId: string, cents: number): void {
+    this.assertWritable();
+    validateFineTune(cents);
+    this.getPadInstrument(padId).fineTune = cents;
+    this.notify();
+  }
+
+  public setPadPan(padId: string, pan: number): void {
+    this.assertWritable();
+    validatePan(pan);
+    this.getPadInstrument(padId).pan = pan;
+    this.notify();
   }
 
   public resetPadAdsr(
@@ -641,9 +740,9 @@ class ProjectController {
   ): { adsr: AHDSRParams; resetApplied: boolean; defaults: AdsrEnvelopeDefaults } {
     const resolution = resolveAdsrOnPadEvent(reason);
     const nextAdsr = createDefaultAHDSRParams();
-    const pad = this.state.sampler.pads[padId];
-    if (pad && !this.readOnly) {
-      pad.adsr = nextAdsr;
+    const instrumentId = this.state.sampler.padInstruments[padId];
+    if (isValidInstrumentId(instrumentId) && !this.readOnly) {
+      this.state.sampler.instruments[instrumentId].adsr = nextAdsr;
       if (recordHistory) {
         this.notify();
       } else {
@@ -751,11 +850,13 @@ class ProjectController {
     this.assertWritable();
     if (!this.state.sampler.pads[padId]) return;
     if ('targetTrack' in metadata && !validTrack(metadata.targetTrack as number)) throw new Error('Invalid target track.');
-    this.state.sampler.pads[padId] = {
-      ...this.state.sampler.pads[padId],
-      ...metadata,
-      ...(metadata.adsr !== undefined ? { adsr: normalizeAHDSR(metadata.adsr) } : {}),
-    };
+    const { volume, adsr, ...padFields } = metadata;
+    if (volume !== undefined) validateVolume(volume);
+    // Volume and envelope belong to the pad's instrument (Stage 4.1a).
+    const instrument = this.getPadInstrument(padId);
+    if (volume !== undefined) instrument.volume = volume;
+    if (adsr !== undefined) instrument.adsr = normalizeAHDSR(adsr);
+    this.state.sampler.pads[padId] = { ...this.state.sampler.pads[padId], ...padFields };
     this.notify();
   }
 
@@ -769,10 +870,9 @@ class ProjectController {
 
   public setPadVolume(padId: string, volume: number): void {
     this.assertWritable();
-    const pad = this.state.sampler.pads[padId];
-    if (!pad) throw new Error('Invalid pad ID.');
+    if (!this.state.sampler.pads[padId]) throw new Error('Invalid pad ID.');
     validateVolume(volume);
-    pad.volume = volume;
+    this.getPadInstrument(padId).volume = volume;
     this.notify();
   }
 
@@ -822,11 +922,13 @@ class ProjectController {
       throw new Error('Control-all offsets must be finite.');
     }
     let changed = false;
-    for (const padId of Object.keys(this.state.sampler.pads)) {
-      const pad = this.state.sampler.pads[padId];
-      const volume = Math.max(0, Math.min(1, pad.volume + padOffset));
-      if (volume !== pad.volume) {
-        pad.volume = volume;
+    // Each instrument played by a pad is adjusted once, even if several pads share it.
+    const instrumentIds = new Set(Object.values(this.state.sampler.padInstruments));
+    for (const id of instrumentIds) {
+      const instrument = this.state.sampler.instruments[id];
+      const volume = Math.max(0, Math.min(1, instrument.volume + padOffset));
+      if (volume !== instrument.volume) {
+        instrument.volume = volume;
         changed = true;
       }
     }
