@@ -144,3 +144,57 @@ test('the controller keeps LEN, extends it when a later row is edited and surviv
   for (const bad of [0, 513, 1.5, NaN]) assert.throws(() => projectController.setPadTableLength('A1', bad), /Table length/);
   assert.equal(projectController.getPadInstrumentTable('A1').length, 32, 'a refused length changes nothing');
 });
+
+test('two pads on one step each run their own table (Stage 4.4c)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const triggered = [];
+  const make = (tableTic, pitch) => ({
+    volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic,
+    table: { start: 'trig', length: 4, steps: [row(pitch), row(), row(), row()] },
+  });
+  const byPad = { A1: make(2, 12), A2: make(1, -7) };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { triggered.push({ padId, options }); return 'voice'; };
+    projectController.getPadInstrument = (padId) => byPad[padId];
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {}, A2: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    const tick = 0.125 / 8;
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
+    trackerBridge.triggerEvent({ instrumentId: 1, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
+    const [first, second] = triggered.map((item) => item.options.modulation);
+    assert.deepEqual(first.slice(0, 2).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 12], [8, 12]], 'pad 1 repeats every 4 rows at TIC 2');
+    assert.deepEqual(second.slice(0, 2).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, -7], [4, -7]], 'pad 2 repeats every 4 rows at TIC 1');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
+test('table rows can be pasted, cleared, inserted and deleted (Stage 4.4c-2)', () => {
+  projectController.setPadTableStart('C3', 'trig');
+  projectController.updatePadTableStep('C3', 0, { pitch: 5 });
+  projectController.updatePadTableStep('C3', 1, { pitch: 7, volume: 90 });
+  projectController.setPadTableRow('C3', 3, { pitch: 7, volume: 90, fx: 'FL', fxValue: 40 });
+  const rows = () => projectController.getPadInstrumentTable('C3').steps.map((r) => [r.pitch, r.volume]);
+  assert.deepEqual(rows(), [[5, null], [7, 90], [null, null], [7, 90]], 'paste writes a whole row and pads the gap');
+  projectController.insertPadTableRow('C3', 1);
+  assert.deepEqual(rows(), [[5, null], [null, null], [7, 90], [null, null], [7, 90]], 'insert pushes later rows down');
+  projectController.deletePadTableRow('C3', 0);
+  assert.deepEqual(rows(), [[null, null], [7, 90], [null, null], [7, 90]], 'delete pulls later rows up');
+  projectController.setPadTableRow('C3', 1, { pitch: null, volume: null });
+  assert.deepEqual(rows(), [[null, null], [null, null], [null, null], [7, 90]], 'clear empties one row only');
+  assert.equal(projectController.getPadInstrumentTable('C3').steps[1].fx, undefined, 'clearing leaves no stale FX on the row');
+  projectController.setPadTableRow('C3', 40, { pitch: 1, volume: null });
+  assert.equal(projectController.getPadInstrumentTable('C3').length, 48, 'pasting past LEN extends it to the next 16');
+  assert.throws(() => projectController.setPadTableRow('C3', 600, { pitch: 1, volume: null }), /Table row/);
+  assert.throws(() => projectController.setPadTableRow('C3', 0, { pitch: 99, volume: null }), /pitch/);
+  projectController.insertPadTableRow('C3', 200);
+  projectController.deletePadTableRow('C3', 200);
+  assert.equal(projectController.getPadInstrumentTable('C3').steps.length, 41, 'rows beyond the data are left alone');
+});

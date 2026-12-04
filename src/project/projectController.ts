@@ -562,6 +562,13 @@ function normalizeTablePages(state: ProjectState): boolean {
 }
 
 /** Validates and normalizes edits to one table row. Throws on an invalid value. */
+/** Editing a row past LEN makes it play: LEN grows to the next 16 rows. */
+function extendTableToRow(table: InstrumentTable, stepIndex: number): void {
+  if (stepIndex >= instrumentTableLength(table)) {
+    table.length = Math.min(MAX_TABLE_ROWS, Math.ceil((stepIndex + 1) / 16) * 16);
+  }
+}
+
 function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableStep> {
   if (
     changes.pitch !== undefined &&
@@ -883,10 +890,44 @@ class ProjectController {
     const table = instrument.table ?? (instrument.table = { start: 'trig', steps: [], length: DEFAULT_TABLE_LENGTH });
     while (table.steps.length <= stepIndex) table.steps.push({ pitch: null, volume: null });
     Object.assign(table.steps[stepIndex], sanitizedChanges);
-    // Editing a row past LEN makes it play: LEN grows to the next 16 rows.
-    if (stepIndex >= instrumentTableLength(table)) {
-      table.length = Math.min(MAX_TABLE_ROWS, Math.ceil((stepIndex + 1) / 16) * 16);
+    extendTableToRow(table, stepIndex);
+    this.notify();
+  }
+
+  /** Replaces a whole row of the instrument table (paste and clear), creating the table on first use. */
+  public setPadTableRow(padId: string, stepIndex: number, step: TableStep): void {
+    this.assertWritable();
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= MAX_TABLE_ROWS) {
+      throw new Error(`Table row must be 0 to ${MAX_TABLE_ROWS - 1}.`);
     }
+    const row: TableStep = { pitch: null, volume: null, ...sanitizeTableStepChanges(step) };
+    const instrument = this.getPadInstrument(padId);
+    const table = instrument.table ?? (instrument.table = { start: 'trig', steps: [], length: DEFAULT_TABLE_LENGTH });
+    while (table.steps.length <= stepIndex) table.steps.push({ pitch: null, volume: null });
+    table.steps[stepIndex] = row;
+    extendTableToRow(table, stepIndex);
+    this.notify();
+  }
+
+  /** Inserts an empty row, pushing later rows down; a row pushed past row 512 is dropped. */
+  public insertPadTableRow(padId: string, stepIndex: number): void {
+    this.assertWritable();
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= MAX_TABLE_ROWS) {
+      throw new Error(`Table row must be 0 to ${MAX_TABLE_ROWS - 1}.`);
+    }
+    const table = this.getPadInstrument(padId).table;
+    if (!table || stepIndex >= table.steps.length) return;
+    table.steps.splice(stepIndex, 0, { pitch: null, volume: null });
+    if (table.steps.length > MAX_TABLE_ROWS) table.steps.length = MAX_TABLE_ROWS;
+    this.notify();
+  }
+
+  /** Deletes a row, pulling later rows up. */
+  public deletePadTableRow(padId: string, stepIndex: number): void {
+    this.assertWritable();
+    const table = this.getPadInstrument(padId).table;
+    if (!table || !Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= table.steps.length) return;
+    table.steps.splice(stepIndex, 1);
     this.notify();
   }
 

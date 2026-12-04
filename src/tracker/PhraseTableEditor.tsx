@@ -12,6 +12,7 @@ import type { PadSlot } from '../sampler/usePadBank';
 import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
+import { InstrumentTableEditor } from './InstrumentTableEditor';
 import {
   buildMagnifierSubticks,
   closeMagnifier,
@@ -66,6 +67,8 @@ export interface EditorProps {
   onToggleContextLock?: () => void;
   tableWindow?: TableWindowState;
   onTableWindowChange?: (next: TableWindowState) => void;
+  /** Plays a pad with its instrument table, without recording (Stage 4.4c-2). */
+  onAuditionPad?: (padId: string) => void;
 }
 
 function normalizeVoiceFx(raw: unknown): VoiceSlotFxCode {
@@ -118,8 +121,9 @@ function getStackedPadIds(step: TrackerStepItem): string[] {
 export function PhraseTableEditor({
   slots, activeStep, activeSubtick, groovePreset, transportPlaying, transportPaused,
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
-  contextLock = false, onToggleContextLock, tableWindow: externalTableWindow, onTableWindowChange,
+  contextLock = false, onToggleContextLock, tableWindow: externalTableWindow, onTableWindowChange, onAuditionPad,
 }: EditorProps) {
+  const [tableKind, setTableKind] = useState<'sound' | 'grid'>('sound');
   const [tableId, setTableId] = useState<number | null>(null);
   const [trackIndex, setTrackIndex] = useState(() => projectController.getSelectedTrackIndex());
   const [selectedClearPadIds, setSelectedClearPadIds] = useState<string[]>([]);
@@ -267,6 +271,12 @@ export function PhraseTableEditor({
           </>
         ) : (
           <>
+            <label className="control-block">TABLE <select aria-label="Table kind" className={fieldClass} value={tableKind}
+              onChange={(event) => setTableKind(event.target.value as 'sound' | 'grid')}>
+              <option value="sound">SOUND</option>
+              <option value="grid">GRID TRACK</option>
+            </select></label>
+            {tableKind === 'grid' && (<>
             <label className="control-block">TBL <select aria-label="Active table" className={fieldClass} value={table?.id ?? ''}
               onChange={(event) => setTableId(Number(event.target.value))}>
               {!table && <option value="">NONE</option>}
@@ -291,6 +301,7 @@ export function PhraseTableEditor({
             {focusedSubtickRange && <span role="status" className="text-emerald-300">
               8-SUB FOCUS{focusedPhraseStepIndex !== null ? ` S${focusedPhraseStepIndex + 1}` : ''}: {String(focusedSubtickRange.start + 1).padStart(3, '0')}-{String(focusedSubtickRange.end + 1).padStart(3, '0')}
             </span>}
+            </>)}
           </>
         )}
       </div>
@@ -331,6 +342,13 @@ export function PhraseTableEditor({
             updateTableWindow((prev) => (contextLock ? prev : latchTableRowToMicroOffset(prev, phraseStepIndex, microOffset, 8, totalTableSteps)))
           }
         />
+      ) : tableKind === 'sound' ? (
+        effectiveLinkedPad ? (
+          <InstrumentTableEditor key={effectiveLinkedPad.padId} padId={effectiveLinkedPad.padId}
+            padName={effectiveLinkedPad.name} onAudition={onAuditionPad} />
+        ) : (
+          <p className="text-zinc-400">Select a pad to edit its sound table.</p>
+        )
       ) : table ? (
         <TableRows
           key={`${table.id}-${trackIndex}`}

@@ -541,6 +541,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     };
   }, [padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
 
+  /** Plays a pad with its table from the table window; never records. Loops and gates end after a moment. */
+  const auditionPad = useCallback((padId: string) => {
+    const release = padBank.triggerPad(padId);
+    window.setTimeout(() => release(), 1500);
+  }, [padBank.triggerPad]);
+
   const setStagedCtrlValue = useCallback((index: 0 | 1 | 2, rawValue: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(rawValue)));
     setStagedCtrl((prev) => {
@@ -602,7 +608,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} activeSubtick={subtick} groovePreset={groovePreset}
             transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
             queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
-            contextLock={contextLock} onToggleContextLock={toggleContextLock} />
+            contextLock={contextLock} onToggleContextLock={toggleContextLock} onAuditionPad={auditionPad} />
         ) : currentTab === 'sampler' ? (
           <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />
         ) : (
