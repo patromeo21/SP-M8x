@@ -1,17 +1,19 @@
 # SP-M8x — Project State
-Updated: 2026-12-03. This is a short status record, not the architecture plan.
+Updated: 2026-12-04. This is a short status record, not the architecture plan.
 If it conflicts with live code, the code wins; report the conflict.
 
 ## Repository and deployment
 - Repo: patromeo21/SP-M8x. Deployment: Cloudflare Pages.
-- `fix/ipad-viewport` @ c5e3596 (Stage 2 + Stage 3 complete) is the current deployed build.
-- Preview branches already fast-forwarded into it (safe to delete later): `feat/stage-2-ply-lop`, `fix/stale-loop-ownership`, `fix/stage3-gain-ownership`, `fix/stage3-voice-cleanup`, `fix/stage3-master-order`, `fix/stage3-import-normalize`. `main` @ c715efce is not merged.
+- `fix/ipad-viewport` @ b2180ed (Stages 2 and 3 complete; Stage 4 steps 4.1a, 4.1c, 4.2, 4.3a, 4.3b done) is the current deployed build.
+- Preview branches already fast-forwarded into it (safe to delete later): `feat/stage-2-ply-lop`, `fix/stale-loop-ownership`, `fix/stage3-gain-ownership`, `fix/stage3-voice-cleanup`, `fix/stage3-master-order`, `fix/stage3-import-normalize`, `fix/crop-stores-audio`, `feat/stage4-instruments`, `feat/stage4-envelope`, `feat/stage4-filter`, `feat/stage4-mod-envelopes`, `feat/stage4-lfo`, `feat/stage4-lfo-ui`. `main` @ c715efce is not merged.
+- Open previews awaiting the owner's iPad test: `fix/gate-release-click`, `fix/pad-drawer-layout-v2` (older `fix/pad-drawer-layout` is superseded by v2).
   Always verify branch and HEAD before any task.
 
-## Workflow (in use since 2026-12-03)
-- Director (Claude) specs each fix, builds and tests it in a separate clone, and hands over a patch with a SHA-256 checksum.
-- Copilot only applies the patch on a preview branch, runs `npm test` and `npm run build`, commits explicit paths, and pushes the preview branch. It does not explore or write fixes.
-- Owner tests the Cloudflare preview on iPad. Only then is `fix/ipad-viewport` fast-forwarded to it.
+## Workflow (since 2026-12-04)
+- Director (Claude) specs each task, builds and tests it in a separate clone, and pushes only new preview branches.
+- For larger tasks Copilot may be given bounded prompts (exact snippets, allowed files, base hash check, stop on any test difference); the director then checks its branch against the reference.
+- Owner tests the Cloudflare preview on iPad. Only after the owner's pass is `fix/ipad-viewport` fast-forwarded (check, then push; no force).
+- The owner is asked before building anything from a suggestion; discussion is not a request.
 
 ## Roadmap position
 - Governing roadmap: Stages 0–9 (dependency-ordered). Do not advance a stage without the owner's approval.
@@ -23,10 +25,17 @@ If it conflicts with live code, the code wins; report the conflict.
   - 3.6 master order (548cd14): fixed 0.8 input trim into warmth -> glue -> tape -> peak compressor, then master volume, then safety clamp. Volume no longer changes the colour; meters and capture read the true output. Default 80% is about 2 dB quieter than before; 100% equals the old default. Passed the owner's ear test.
   - 3.5 import normalization (c5e3596): file imports are peak-normalized to -1 dBFS as a stored gain (bounded +/-24 dB); audio is never rewritten. Copies, slices and crops keep it. Recordings, resamples and pads imported earlier are not normalized.
   - Audited fine, no change: 3.1 filter cleanup on start failure; 3.2 exponential ramps (low risk).
-- Next: Stage 4 (tables, shared instruments). Spec first: read the M8 table, modulator and slicing chapters and the SP-404 chop sections, then owner questions before code.
+- Crop fix (30c8792): cropping a pad now stores the cropped audio as WAV; owner-confirmed on iPad.
+- Stage 4 (instruments, tables, modulation, slicing) in progress, each step owner-confirmed on iPad:
+  - 4.1a (33c439d): pool of 128 instruments (ids 0-127, labels iA1-iH16, display only); pad N uses instrument N by default. Instrument holds volume, AHDSR envelope, fine tune (+/-100 c) and pan.
+  - 4.1c (4fc6e4d): one envelope format; every note reads the instrument envelope.
+  - 4.2 (578b885): per-instrument HP/LP filter (no longer the whole track/bus).
+  - 4.3a (ffb5360): four modulation slots per instrument with tempo-synced AHD envelopes (8 ticks per 16th step) to VOL, PITCH, LPF, HPF or PAN; LPF resonance (RES).
+  - 4.3b (5a8e1ce logic, b2180ed UI): LFO slot type with TRI, SIN, RAMP UP/DN, SQU UP/DN, RANDOM; triggers FREE, RETRIG, HOLD, ONCE; rate as a cycle length in ticks; VOL LFO acts as tremolo; LFOs run for the note length, up to 60 s on loops and held gates.
+- Remaining Stage 4: 4.4 tables (own table per instrument, TIC rate, shared tables via TBL; mod opcodes in FX1-3/tables proposed to the owner for approval first), 4.5 slicing, 4.6 link and multi-pad edit (with 4.1b: move remaining sample settings into the instrument), 4.7 legato third trigger mode.
 
-## Evidence at c5e3596
-- `npm run build`: passes. `npm test`: 81 tests, 64 pass, 17 fail.
+## Evidence at b2180ed
+- `npm run build`: passes. `npm test`: 90 tests, 73 pass, 17 fail (checked by source, test and build in the director's clone; iPad passes reported by the owner).
 - Remaining 17 failures, all deferred, none edited to pass:
   - audioEngine.test.mjs main test: now passes the 40-node allocation count; still stops on an older stale assertion (step FX filter reset expectation). Review with the test rewrite.
   - 8 waveformCanvasRendering tests target a retired rendering API: need new tests, own task.
@@ -46,17 +55,22 @@ If it conflicts with live code, the code wins; report the conflict.
 - Oversized reverse intro-loop buffers (>32 MiB) are recomposed on each trigger. Documented limitation.
 
 ## Parked, each its own bounded task
-- Bug (sampler, pre-existing): cropping a pad saves a silent placeholder as its stored audio, so a cropped pad likely reloads silent. Fix before Stage 4 or with it.
-- Stage 4 (ownership): the pad-panel HP/LP filter controls the whole track/bus. Becomes the per-instrument filter; the bus filter moves to the Stage 5 FX decks.
+- Stage 5: the bus-level filter returns with the FX decks (the pad HP/LP is per-instrument since 4.2).
+- Pad drawer slider layout (`fix/pad-drawer-layout-v2`): pad and track volume sliders were pushed out of view; fix awaits the owner's iPad test.
+- Gate click (`fix/gate-release-click`): live Gate release used a fixed 4 ms fade and ignored the instrument release; now follows the envelope release (earlier test asserting the short fade was updated on purpose). Awaits the owner's iPad test.
 - Stage 5: custom AudioWorklet glue compressor for the master character stage (detector HPF, soft knee, adaptive release, mix), replacing the built-in compressor; designed with push/glue/tape controls.
 - Stage 5: read SP-404MKII v5.50 manual before FX work.
 - Stage 6 entry (timing): phrase loop wrap cuts playback about 2 sub-ticks early before step 1, in 16/32/64-step phrases and all trigger modes. Owner-observed 2026-12-03.
 - Microtiming range (±4 vs ±8 sub-ticks): owner decision at Stage 6.
-- Two envelope formats (ADSR and AHDSR) are kept in sync; consolidate when the instrument model lands (Stage 4).
 - `.gitignore` for dist/, node_modules/, *.tsbuildinfo. `package-lock.json` tracking decision (tests rely on esbuild via Vite, not listed in package.json).
-- README: "A track has one event per step" is out of date (up to three); Stage 3 behavior (normalization, master order) not yet described.
+- README: "A track has one event per step" is out of date (up to three); Stage 3 and Stage 4 behavior (normalization, master order, instruments, modulation) not yet described.
 - Delete merged preview branches.
 - Loop crossfade, ping-pong direction, oscillator-style playback: candidates only, not authorized.
+- Stage 4.6: move remaining sample settings into the instrument (4.1b).
+- Stage 5: per-instrument degrade and sends; SP-404MKII v5.50 manual read before FX work.
+- Stage 6: velocity from touch with a fixed-velocity toggle.
+- Proposed dedicated stage after Stage 5: time-stretch (BPM/BAR/vinyl modes).
+- 128-instrument workflow notes and enhancement list are in the owner's notes (not forced 44.1 kHz; RAM is decoded float32; avoid Ogg on Safari; SharedArrayBuffer needs COOP/COEP; measure estimates; WAVSYN/FMSYN/MACROSYN need their own stage; AudioWorklet JS before WASM; verify scheduler and .sp8 export Base64). Decide with the instrument-pool workflow.
 
 ## Working rules for any agent
 - One bounded task per commit. Do not combine functional, docs and CSS changes.
