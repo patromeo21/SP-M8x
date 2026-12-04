@@ -112,13 +112,37 @@ export function buildInstrumentTableModulation(
   const length = instrumentTableLength(table);
   const tic = Math.max(1, Math.floor(instrument.tableTic));
   const locked = table.start === 'grid' && gridStartTick !== undefined && Number.isFinite(gridStartTick);
-  const startTick = locked ? Math.max(0, Math.floor(gridStartTick as number)) : 0;
-  const firstRow = locked ? Math.floor(startTick / tic) : 0;
   const changes: VoiceModulation[] = [];
+  if (!locked) {
+    // TRIG: row 0 at the note, then row by row at the current rate. TIC changes the rate
+    // from its row on, and THO sends the playhead to a row number.
+    let rate = tic;
+    let row = 0;
+    let rowTick = 0;
+    for (let count = 0; count < MAX_TABLE_CHANGES_PER_NOTE * 4; count++) {
+      const rowSeconds = rowTick * tickSeconds;
+      if (rowSeconds >= windowSeconds) break;
+      const step = table.steps[row];
+      const change = tableRowToModulation(step, rowSeconds, tickSeconds);
+      if (change) {
+        changes.push(change);
+        if (changes.length >= MAX_TABLE_CHANGES_PER_NOTE) break;
+      }
+      let next = row + 1;
+      if (step?.flow?.code === 'TIC') rate = Math.max(1, Math.min(254, Math.floor(step.flow.value)));
+      else if (step?.flow?.code === 'THO') next = Math.floor(step.flow.value) - 1;
+      row = ((next % length) + length) % length;
+      rowTick += rate;
+    }
+    return changes.length > 0 ? changes : undefined;
+  }
+  // GRID: locked to the song position; flow commands do not apply.
+  const startTick = Math.max(0, Math.floor(gridStartTick as number));
+  const firstRow = Math.floor(startTick / tic);
   for (let count = 0; count < MAX_TABLE_CHANGES_PER_NOTE * 4; count++) {
     // Row firstRow + count starts count ticks-of-rows after the note (the first may be part-way through).
     const rowIndex = firstRow + count;
-    const rowTick = locked ? Math.max(0, rowIndex * tic - startTick) : rowIndex * tic;
+    const rowTick = Math.max(0, rowIndex * tic - startTick);
     const rowSeconds = rowTick * tickSeconds;
     if (rowSeconds >= windowSeconds) break;
     const change = tableRowToModulation(table.steps[rowIndex % length], rowSeconds, tickSeconds);

@@ -198,3 +198,35 @@ test('table rows can be pasted, cleared, inserted and deleted (Stage 4.4c-2)', (
   projectController.deletePadTableRow('C3', 200);
   assert.equal(projectController.getPadInstrumentTable('C3').steps.length, 41, 'rows beyond the data are left alone');
 });
+
+test('TIC changes the row rate and THO jumps the playhead in TRIG tables (Stage 4.4d)', () => {
+  const at = (changes) => changes.map((c) => [Math.round(c.offset * 1000), c.semitoneOffset]);
+  const withTic = { tableTic: 1, table: { start: 'trig', length: 3, steps: [row(1), row(2, null, { flow: { code: 'TIC', value: 3 } }), row(3)] } };
+  assert.deepEqual(at(buildInstrumentTableModulation(withTic, 0.01, 0.12)),
+    [[0, 1], [10, 2], [40, 3], [70, 1], [100, 2]],
+    'TIC 3 on row 2 makes every row from there last 3 ticks, and the new rate stays after the wrap');
+  const hold = { tableTic: 2, table: { start: 'trig', steps: [row(7), row(null, null, { flow: { code: 'THO', value: 1 } })] } };
+  assert.deepEqual(at(buildInstrumentTableModulation(hold, 0.01, 0.09)), [[0, 7], [40, 7], [80, 7]],
+    'THO 1 on row 2 sends the playhead back to row 1 to hold the pitch');
+  const skip = { tableTic: 1, table: { start: 'trig', length: 4, steps: [row(1, null, { flow: { code: 'THO', value: 3 } }), row(2), row(3), row(4)] } };
+  assert.deepEqual(at(buildInstrumentTableModulation(skip, 0.01, 0.045)), [[0, 1], [10, 3], [20, 4], [30, 1], [40, 3]], 'THO 3 skips row 2');
+  const wrap = { tableTic: 1, table: { start: 'trig', length: 2, steps: [row(1, null, { flow: { code: 'THO', value: 99 } }), row(2)] } };
+  assert.deepEqual(at(buildInstrumentTableModulation(wrap, 0.01, 0.03)), [[0, 1], [10, 1], [20, 1]], 'a jump past the end wraps inside LEN (row 99 of a 2-row table is row 1)');
+  const grid = { tableTic: 1, table: { start: 'grid', steps: [row(1, null, { flow: { code: 'THO', value: 1 } }), row(2)] } };
+  assert.deepEqual(at(buildInstrumentTableModulation(grid, 0.01, 0.025, 0)), [[0, 1], [10, 2], [20, 1]], 'GRID tables ignore flow commands');
+  const loop = { tableTic: 1, table: { start: 'trig', steps: [row(1, null, { flow: { code: 'THO', value: 1 } })] } };
+  assert.ok(buildInstrumentTableModulation(loop, 0.0001, 60).length <= MAX_TABLE_CHANGES_PER_NOTE, 'a one-row THO loop stays capped');
+});
+
+test('table flow commands are validated (Stage 4.4d)', () => {
+  projectController.setPadTableStart('D2', 'trig');
+  projectController.updatePadTableStep('D2', 0, { flow: { code: 'TIC', value: 254 } });
+  projectController.updatePadTableStep('D2', 1, { flow: { code: 'THO', value: 512 } });
+  assert.deepEqual(projectController.getPadInstrumentTable('D2').steps[1].flow, { code: 'THO', value: 512 });
+  for (const bad of [{ code: 'TIC', value: 0 }, { code: 'TIC', value: 255 }, { code: 'THO', value: 513 }, { code: 'HOP', value: 1 }, { code: 'THO', value: 1.5 }]) {
+    assert.throws(() => projectController.updatePadTableStep('D2', 0, { flow: bad }), /Table/);
+  }
+  assert.deepEqual(projectController.getPadInstrumentTable('D2').steps[0].flow, { code: 'TIC', value: 254 }, 'a refused flow changes nothing');
+  projectController.updatePadTableStep('D2', 0, { flow: undefined });
+  assert.equal(projectController.getPadInstrumentTable('D2').steps[0].flow, undefined, 'flow can be cleared');
+});

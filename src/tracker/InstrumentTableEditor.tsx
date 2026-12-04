@@ -23,7 +23,7 @@ const PUNCH_FX3_OPTIONS: readonly PunchInSlotFxCode[] = ['OFF', 'PM', 'LF', 'BC'
 
 const GRID: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '56px minmax(72px, 0.9fr) minmax(96px, 1.1fr) minmax(120px, 1.4fr) minmax(120px, 1.4fr) minmax(120px, 1.4fr)',
+  gridTemplateColumns: '56px minmax(72px, 0.9fr) minmax(96px, 1.1fr) minmax(120px, 1.4fr) minmax(120px, 1.4fr) minmax(120px, 1.4fr) minmax(96px, 1fr)',
   columnGap: '6px',
   alignItems: 'center',
 };
@@ -115,7 +115,7 @@ export function InstrumentTableEditor({ padId, padName, onAudition }: Instrument
 
       <div className="table-grid-scroll table-sequencer-list relative flex-1 min-h-0 overflow-y-auto" aria-label="Instrument table rows">
         <div className="table-grid-header table-sequencer-grid" style={GRID}>
-          <span>ROW</span><span>PITCH</span><span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span>
+          <span>ROW</span><span>PITCH</span><span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>FLOW</span>
         </div>
         {Array.from({ length: lastRow - firstRow }, (_, offset) => {
           const index = firstRow + offset;
@@ -186,6 +186,26 @@ export function InstrumentTableEditor({ padId, padName, onAudition }: Instrument
                   <input type="number" aria-label={`Instrument table FX3 value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
                     min={0} max={127} value={step.fx3Value ?? 64}
                     onChange={(event) => setFxValue(index, 'fx3Value', fx3, Number(event.target.value))} />
+                )}
+              </div>
+              <div className="flex items-center gap-1 min-w-0">
+                <select aria-label={`Instrument table flow row ${index + 1}`} className={`${fieldClass} flex-1`} value={step.flow?.code ?? 'OFF'}
+                  onChange={(event) => {
+                    const code = event.target.value;
+                    edit(index, { flow: code === 'TIC' ? { code: 'TIC', value: instrument.tableTic } : code === 'THO' ? { code: 'THO', value: 1 } : undefined });
+                  }}>
+                  <option value="OFF">OFF</option>
+                  <option value="TIC">TIC</option>
+                  <option value="THO">THO</option>
+                </select>
+                {step.flow && (
+                  <input type="number" aria-label={`Instrument table flow value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
+                    min={1} max={step.flow.code === 'TIC' ? 254 : MAX_TABLE_ROWS} value={step.flow.value}
+                    onChange={(event) => {
+                      const max = step.flow?.code === 'TIC' ? 254 : MAX_TABLE_ROWS;
+                      const raw = Math.round(Number(event.target.value));
+                      if (step.flow) edit(index, { flow: { code: step.flow.code, value: Number.isFinite(raw) ? Math.max(1, Math.min(max, raw)) : 1 } });
+                    }} />
                 )}
               </div>
             </div>

@@ -87,6 +87,16 @@ export interface TrackerStepItem {
   trig?: ConditionalTrig;
 }
 
+/**
+ * A table flow command (Stage 4.4d). TIC sets ticks per row from this row on (1-254);
+ * THO jumps to a row number (1-512). Instrument tables only; GRID tables ignore them.
+ */
+export type TableFlowCode = 'TIC' | 'THO';
+export interface TableFlow {
+  code: TableFlowCode;
+  value: number;
+}
+
 export interface TableStep {
   pitch: number | null;
   volume: number | null;
@@ -98,6 +108,7 @@ export interface TableStep {
   fx3?: PunchInSlotFxCode;
   fx3Value?: number;
   subTickOffset?: number;
+  flow?: TableFlow;
 }
 
 export interface TrackerTable {
@@ -589,6 +600,15 @@ function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableSte
     (!Number.isInteger(changes.subTickOffset) || changes.subTickOffset < -8 || changes.subTickOffset > 8)
   ) {
     throw new Error('Table microtiming must be -8 to 8.');
+  }
+  if (changes.flow !== undefined) {
+    const flow = changes.flow as unknown as { code?: unknown; value?: unknown } | null;
+    if (flow === null || typeof flow !== 'object') throw new Error('Table flow must be TIC or THO with a value.');
+    const max = flow.code === 'TIC' ? 254 : flow.code === 'THO' ? MAX_TABLE_ROWS : 0;
+    if (max === 0) throw new Error('Table flow must be TIC or THO.');
+    if (!Number.isInteger(flow.value) || (flow.value as number) < 1 || (flow.value as number) > max) {
+      throw new Error(`Table ${String(flow.code)} must be 1 to ${max}.`);
+    }
   }
   const sanitizedChanges: Partial<TableStep> = { ...changes };
   if ((sanitizedChanges.fx as string | undefined) === 'DR') sanitizedChanges.fx = 'OFF';
