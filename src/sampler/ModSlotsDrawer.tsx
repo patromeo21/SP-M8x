@@ -1,13 +1,13 @@
 /**
- * MOD drawer (Stage 4.3a): the selected instrument's four modulation slots.
- * Each slot is OFF or an AHD envelope sent to one destination, with tempo-synced
- * times in ticks (8 per 16th step) like the M8.
+ * MOD drawer (Stage 4.3): the selected instrument's four modulation slots.
+ * Each slot is OFF, an AHD envelope or an LFO sent to one destination, with
+ * tempo-synced times in ticks (8 per 16th step) like the M8.
  */
 
 import React from 'react';
 import { projectController } from '../project/projectController';
-import { MAX_MOD_TICKS, type Instrument, type ModSlot } from '../project/instruments';
-import { MOD_DESTINATIONS, type ModDestination } from '../audio/modulation';
+import { MAX_MOD_TICKS, MIN_LFO_PERIOD_TICKS, type Instrument, type ModSlot } from '../project/instruments';
+import { LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS, type LfoShape, type LfoTrigger, type ModDestination } from '../audio/modulation';
 
 const DESTINATION_LABELS: Record<ModDestination, string> = {
   volume: 'VOL',
@@ -15,6 +15,23 @@ const DESTINATION_LABELS: Record<ModDestination, string> = {
   lowpass: 'LPF',
   highpass: 'HPF',
   pan: 'PAN',
+};
+
+const SHAPE_LABELS: Record<LfoShape, string> = {
+  tri: 'TRI',
+  sin: 'SIN',
+  'ramp-up': 'RAMP UP',
+  'ramp-down': 'RAMP DN',
+  'square-up': 'SQU UP',
+  'square-down': 'SQU DN',
+  random: 'RANDOM',
+};
+
+const TRIGGER_LABELS: Record<LfoTrigger, string> = {
+  free: 'FREE',
+  retrig: 'RETRIG',
+  hold: 'HOLD',
+  once: 'ONCE',
 };
 
 interface ModSlotsDrawerProps {
@@ -60,6 +77,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
             >
               <option value="off">OFF</option>
               <option value="ahd">AHD ENV</option>
+              <option value="lfo">LFO</option>
             </select>
           </label>
           <label className="flex flex-col gap-1">
@@ -88,9 +106,48 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
               onChange={(event) => update(index, { amount: Number(event.target.value) })}
             />
           </label>
-          {tickSlider(index, slot, 'attackTicks', 'ATK')}
-          {tickSlider(index, slot, 'holdTicks', 'HOLD')}
-          {tickSlider(index, slot, 'decayTicks', 'DEC')}
+          {slot.type === 'lfo' ? (
+            <>
+              <label className="flex flex-col gap-1">
+                <span>SHAPE</span>
+                <select
+                  aria-label={`Mod ${index + 1} LFO shape`}
+                  value={slot.lfoShape}
+                  onChange={(event) => update(index, { lfoShape: event.target.value as LfoShape })}
+                >
+                  {LFO_SHAPES.map((shape) => <option key={shape} value={shape}>{SHAPE_LABELS[shape]}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>TRIG</span>
+                <select
+                  aria-label={`Mod ${index + 1} LFO trigger`}
+                  value={slot.lfoTrigger}
+                  onChange={(event) => update(index, { lfoTrigger: event.target.value as LfoTrigger })}
+                >
+                  {LFO_TRIGGERS.map((trigger) => <option key={trigger} value={trigger}>{TRIGGER_LABELS[trigger]}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>RATE {slot.lfoPeriodTicks}t</span>
+                <input
+                  aria-label={`Mod ${index + 1} LFO cycle length in ticks`}
+                  type="range"
+                  min={MIN_LFO_PERIOD_TICKS}
+                  max={MAX_MOD_TICKS}
+                  step="1"
+                  value={slot.lfoPeriodTicks}
+                  onChange={(event) => update(index, { lfoPeriodTicks: Number(event.target.value) })}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              {tickSlider(index, slot, 'attackTicks', 'ATK')}
+              {tickSlider(index, slot, 'holdTicks', 'HOLD')}
+              {tickSlider(index, slot, 'decayTicks', 'DEC')}
+            </>
+          )}
         </div>
       ))}
     </div>
