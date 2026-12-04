@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { computeNormalizeGain } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
+import { resolveModulators } from '../project/instruments';
 import { deletePads, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 import { gridSliceMarkers, gridSliceRanges, sliceRange } from './gridSlices';
@@ -479,6 +480,8 @@ export function usePadBank(): PadBankApi {
         envelope: instrument.adsr,
         lowpassHz: instrument.lowpassHz,
         highpassHz: instrument.highpassHz,
+        resonance: instrument.resonance,
+        modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
       });

@@ -8,6 +8,7 @@
  */
 
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import { MOD_DESTINATIONS, type ModDestination, type ResolvedModulator } from '../audio/modulation';
 
 export const INSTRUMENT_COUNT = 128;
 export const INSTRUMENTS_PER_BANK = 16;
@@ -17,6 +18,68 @@ export const FINE_TUNE_LIMIT_CENTS = 100;
 /** Instrument filter ranges in Hz (Stage 4.2). Defaults leave the sound open. */
 export const LOWPASS_RANGE_HZ = { min: 80, max: 20000 } as const;
 export const HIGHPASS_RANGE_HZ = { min: 20, max: 8000 } as const;
+/** Modulation slots per instrument (Stage 4.3), like the M8. */
+export const MOD_SLOT_COUNT = 4;
+/** Envelope times are tempo-synced ticks, 0-255 (M8 00-FF). */
+export const MAX_MOD_TICKS = 255;
+/** Sequencer resolution: 8 ticks per 16th-note step. */
+export const TICKS_PER_STEP = 8;
+
+export type ModSlotType = 'off' | 'ahd';
+
+export interface ModSlot {
+  type: ModSlotType;
+  destination: ModDestination;
+  /** -100 to +100 percent. */
+  amount: number;
+  attackTicks: number;
+  holdTicks: number;
+  decayTicks: number;
+}
+
+export function createModSlot(): ModSlot {
+  return { type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16 };
+}
+
+export function validateModSlot(raw: unknown): ModSlot {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid modulation slot.');
+  const slot = raw as Partial<ModSlot>;
+  if (slot.type !== 'off' && slot.type !== 'ahd') throw new Error('Invalid modulation type.');
+  if (!MOD_DESTINATIONS.includes(slot.destination as ModDestination)) throw new Error('Invalid modulation destination.');
+  const amount = slot.amount;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || Math.abs(amount) > 100) {
+    throw new Error('Modulation amount must be between -100 and 100.');
+  }
+  const ticks = [slot.attackTicks, slot.holdTicks, slot.decayTicks];
+  if (!ticks.every((value) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_MOD_TICKS)) {
+    throw new Error(`Modulation times must be whole ticks from 0 to ${MAX_MOD_TICKS}.`);
+  }
+  return {
+    type: slot.type, destination: slot.destination as ModDestination, amount,
+    attackTicks: slot.attackTicks as number, holdTicks: slot.holdTicks as number, decayTicks: slot.decayTicks as number,
+  };
+}
+
+/** Seconds per tick at a tempo: a 16th-note step split into TICKS_PER_STEP. */
+export function tickSeconds(bpm: number): number {
+  if (!Number.isFinite(bpm) || bpm <= 0) throw new Error('Invalid tempo.');
+  return 60 / bpm / 4 / TICKS_PER_STEP;
+}
+
+/** Converts an instrument's active modulation slots to seconds at the current tempo. */
+export function resolveModulators(instrument: Pick<Instrument, 'modSlots'>, bpm: number): ResolvedModulator[] {
+  const active = instrument.modSlots.filter((slot) => slot.type === 'ahd' && slot.amount !== 0);
+  if (active.length === 0) return [];
+  const tick = tickSeconds(bpm);
+  return active
+    .map((slot) => ({
+      destination: slot.destination,
+      amount: slot.amount / 100,
+      attack: slot.attackTicks * tick,
+      hold: slot.holdTicks * tick,
+      decay: slot.decayTicks * tick,
+    }));
+}
 
 export interface Instrument {
   id: number;
@@ -32,6 +95,10 @@ export interface Instrument {
   lowpassHz: number;
   /** Instrument high-pass cutoff in Hz (Stage 4.2). */
   highpassHz: number;
+  /** Low-pass resonance 0-1 (Stage 4.3). */
+  resonance: number;
+  /** Four modulation slots (Stage 4.3). */
+  modSlots: ModSlot[];
 }
 
 export function isValidInstrumentId(id: unknown): id is number {
@@ -55,6 +122,8 @@ export function createInstrument(id: number, from: Partial<Omit<Instrument, 'id'
     pan: from.pan ?? 0,
     lowpassHz: from.lowpassHz ?? LOWPASS_RANGE_HZ.max,
     highpassHz: from.highpassHz ?? HIGHPASS_RANGE_HZ.min,
+    resonance: from.resonance ?? 0,
+    modSlots: from.modSlots ? from.modSlots.map(validateModSlot) : Array.from({ length: MOD_SLOT_COUNT }, createModSlot),
   };
 }
 
@@ -82,6 +151,12 @@ export function validateHighpass(hz: unknown): asserts hz is number {
   }
 }
 
+export function validateResonance(resonance: unknown): asserts resonance is number {
+  if (typeof resonance !== 'number' || !Number.isFinite(resonance) || resonance < 0 || resonance > 1) {
+    throw new Error('Resonance must be between 0 and 1.');
+  }
+}
+
 export function validatePan(pan: unknown): asserts pan is number {
   if (typeof pan !== 'number' || !Number.isFinite(pan) || pan < -1 || pan > 1) {
     throw new Error('Pan must be between -1 and 1.');
@@ -104,9 +179,13 @@ export function sanitizeInstrument(raw: unknown, id: number): Instrument {
   validatePan(pan);
   validateLowpass(lowpassHz);
   validateHighpass(highpassHz);
+  const resonance = value.resonance ?? 0;
+  validateResonance(resonance);
+  const rawSlots = value.modSlots ?? Array.from({ length: MOD_SLOT_COUNT }, createModSlot);
+  if (!Array.isArray(rawSlots) || rawSlots.length !== MOD_SLOT_COUNT) throw new Error(`Invalid modulation slots for instrument ${id}.`);
   return {
     id, name: value.name, volume, adsr: normalizeAHDSR(value.adsr ?? createDefaultAHDSRParams()), fineTune, pan,
-    lowpassHz, highpassHz,
+    lowpassHz, highpassHz, resonance, modSlots: rawSlots.map(validateModSlot),
   };
 }
 

@@ -17,6 +17,8 @@ export interface VoiceFxSlot {
   voiceGain: GainNode;
   /** Event stage: velocity x Table V x punch-in. Multiplies the envelope, never overwrites it. */
   eventGain: GainNode;
+  /** Modulation stage: volume modulators only (Stage 4.3). Multiplies the others. */
+  modGain: GainNode;
   padGain: GainNode;
   dryGain: GainNode;
   wetGain: GainNode;
@@ -101,6 +103,7 @@ export class VoiceFxPool {
     this.slots = Array.from({ length: 32 }, () => {
       const voiceGain = context.createGain();
       const eventGain = context.createGain();
+      const modGain = context.createGain();
       const padGain = context.createGain();
       const panner = context.createStereoPanner();
       const dryGain = context.createGain();
@@ -129,7 +132,8 @@ export class VoiceFxPool {
       wetGain.gain.value = 0;
 
       voiceGain.connect(eventGain);
-      eventGain.connect(padGain);
+      eventGain.connect(modGain);
+      modGain.connect(padGain);
       padGain.connect(panner);
       panner.connect(dryGain).connect(trackGain);
       panner.connect(filter).connect(shaper).connect(delay).connect(wetGain).connect(trackGain);
@@ -140,6 +144,7 @@ export class VoiceFxPool {
       return {
         voiceGain,
         eventGain,
+        modGain,
         padGain,
         panner,
         dryGain,
@@ -160,6 +165,7 @@ export class VoiceFxPool {
     slot.padId = padId;
     holdAudioParam(slot.voiceGain.gain, time);
     holdAudioParam(slot.eventGain.gain, time);
+    holdAudioParam(slot.modGain.gain, time);
     holdAudioParam(slot.padGain.gain, time);
     holdAudioParam(slot.panner.pan, time);
     holdAudioParam(slot.dryGain.gain, time);
@@ -169,6 +175,7 @@ export class VoiceFxPool {
     holdAudioParam(slot.feedbackGain.gain, time);
 
     slot.panner.pan.setValueAtTime(0, time);
+    slot.modGain.gain.setValueAtTime(1, time);
     slot.filter.type = 'lowpass';
     slot.filter.frequency.setTargetAtTime(20000, time, OPCODE_RAMP_TC);
     slot.delay.delayTime.setValueAtTime(0.375, time);

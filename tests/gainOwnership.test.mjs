@@ -18,6 +18,7 @@ class AudioParamMock {
   cancelAndHoldAtTime(time) { this.events.push(['hold', time]); }
   linearRampToValueAtTime(value, time) { this.events.push(['linear', value, time]); this.value = value; }
   exponentialRampToValueAtTime(value, time) { this.events.push(['exponential', value, time]); this.value = value; }
+  setValueCurveAtTime(values, time, duration) { this.events.push(['curve', Array.from(values), time, duration]); }
 }
 
 class NodeMock {
@@ -53,7 +54,7 @@ class AudioContextMock {
     return node;
   }
   createBiquadFilter() {
-    const node = Object.assign(new NodeMock(), { frequency: new AudioParamMock(), Q: new AudioParamMock() });
+    const node = Object.assign(new NodeMock(), { frequency: new AudioParamMock(), Q: new AudioParamMock(), detune: new AudioParamMock() });
     this.filters.push(node);
     return node;
   }
@@ -75,6 +76,7 @@ class AudioContextMock {
   createBufferSource() {
     const node = Object.assign(new NodeMock(), {
       playbackRate: new AudioParamMock(),
+      detune: new AudioParamMock(),
       start(...args) { this.startArgs = args; },
       stop(time) { this.stopTime = time; },
     });
@@ -96,11 +98,13 @@ async function loadEngine() {
   const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
   const typesUrl = asModuleUrl(await compile('../src/types.ts'));
   const normalizeUrl = asModuleUrl(await compile('../src/audio/normalize.ts'));
+  const modulationUrl = asModuleUrl(await compile('../src/audio/modulation.ts'));
   const source = (await compile('../src/audio/audioEngine.ts'))
     .replace("'./audioCache'", `'${cacheUrl}'`)
     .replace("'./ahdsr'", `'${ahdsrUrl}'`)
     .replace("'../types'", `'${typesUrl}'`)
     .replace("'./normalize'", `'${normalizeUrl}'`)
+    .replace("'./modulation'", `'${modulationUrl}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
@@ -258,6 +262,44 @@ test('each voice gets its own instrument filter; live changes only touch that pa
     const next = audioEngine.triggerPad('A1');
     assert.equal(filters(next).lpf.frequency.events.find((event) => event[0] === 'set')[1], 20000,
       'the engine keeps no hidden per-pad filter; new notes use what the caller passes');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test('instrument modulators become per-voice curves; resonance sets the low-pass Q (Stage 4.3a)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const t = context.currentTime;
+    const id = audioEngine.triggerPad('A1', {
+      pan: 0.2,
+      resonance: 1,
+      modulators: [
+        { destination: 'volume', amount: 1, attack: 0, hold: 0, decay: 0.5 },
+        { destination: 'pitch', amount: -0.5, attack: 0, hold: 0.1, decay: 0 },
+        { destination: 'lowpass', amount: 1, attack: 0.2, hold: 0, decay: 0.2 },
+        { destination: 'pan', amount: 1, attack: 0, hold: 0.1, decay: 0 },
+      ],
+    });
+    const voice = audioEngine.activeVoices.get(id);
+    const { hpf, lpf } = audioEngine.voiceFilters.get(id);
+    const curveOn = (param) => param.events.find((event) => event[0] === 'curve');
+    const volume = curveOn(voice.slot.modGain.gain);
+    assert.ok(volume, 'volume modulation uses the voice modulation gain stage');
+    assert.equal(volume[1][0], 1, 'a +100% AHD starts the note at full level');
+    assert.equal(volume[1].at(-1), 0, 'and decays it to silence');
+    assert.ok(Math.abs(volume[2] - (t + 0.0001)) < 1e-12 && volume[3] === 0.5, 'curve starts just after the note start');
+    assert.equal(curveOn(voice.source.detune)[1][0], -600, 'pitch: -50% is -6 semitones in cents');
+    assert.equal(Math.round(curveOn(lpf.detune)[1].at(-1)), 0, 'cutoff returns to the base after the envelope');
+    assert.ok(Math.max(...curveOn(lpf.detune)[1]) > 5990, 'cutoff +100% peaks at +5 octaves');
+    assert.equal(curveOn(hpf.detune), undefined, 'untouched destinations get no curve');
+    assert.equal(curveOn(voice.slot.panner.pan)[1][0], 1, 'pan adds to the base pan and is clamped');
+    assert.ok(Math.abs(lpf.Q.events.find((event) => event[0] === 'set')[1] - 18) < 1e-9, 'full resonance');
+    const plain = audioEngine.triggerPad('A1');
+    assert.equal(audioEngine.voiceFilters.get(plain).lpf.Q.events.find((event) => event[0] === 'set')[1], 0.707, 'no resonance by default');
+    assert.equal(curveOn(audioEngine.activeVoices.get(plain).slot.modGain.gain), undefined, 'no modulators, no curves');
   } finally {
     delete globalThis.window;
   }

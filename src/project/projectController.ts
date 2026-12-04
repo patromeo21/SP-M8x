@@ -32,8 +32,12 @@ import {
   validateFineTune,
   validateHighpass,
   validateLowpass,
+  validateModSlot,
   validatePan,
+  validateResonance,
+  MOD_SLOT_COUNT,
   type Instrument,
+  type ModSlot,
 } from './instruments';
 import type { FxBus } from '../fx/fxEngine';
 
@@ -748,6 +752,24 @@ class ProjectController {
     validateHighpass(hz);
     this.getPadInstrument(padId).highpassHz = hz;
     this.notify();
+  }
+
+  public setPadResonance(padId: string, resonance: number): void {
+    this.assertWritable();
+    validateResonance(resonance);
+    this.getPadInstrument(padId).resonance = resonance;
+    this.notify();
+  }
+
+  /** Updates one of the pad instrument's four modulation slots (Stage 4.3). */
+  public setPadModSlot(padId: string, slotIndex: number, patch: Partial<ModSlot>): ModSlot {
+    this.assertWritable();
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= MOD_SLOT_COUNT) throw new Error('Invalid modulation slot.');
+    const instrument = this.getPadInstrument(padId);
+    const next = validateModSlot({ ...instrument.modSlots[slotIndex], ...patch });
+    instrument.modSlots[slotIndex] = next;
+    this.notify();
+    return next;
   }
 
   public resetPadAdsr(

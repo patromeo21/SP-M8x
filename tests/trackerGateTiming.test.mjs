@@ -44,8 +44,16 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
   };
   const envelope = { attackTime: 0.01, holdTime: 0, decayTime: 0.2, sustainLevel: 0.5, releaseTime: 0.4 };
   const controller = {
-    getState: () => ({ sampler: { pads: {} }, tracker: { tables: [] } }),
-    getPadInstrument: () => ({ volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope, lowpassHz: 900, highpassHz: 120 }),
+    getState: () => ({ settings: { bpm: 120 }, sampler: { pads: {} }, tracker: { tables: [] } }),
+    getPadInstrument: () => ({
+      volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope, lowpassHz: 900, highpassHz: 120, resonance: 0.5,
+      modSlots: [
+        { type: 'ahd', destination: 'lowpass', amount: 50, attackTicks: 0, holdTicks: 8, decayTicks: 16 },
+        { type: 'off', destination: 'volume', amount: 100, attackTicks: 0, holdTicks: 0, decayTicks: 16 },
+        { type: 'ahd', destination: 'pitch', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16 },
+        { type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16 },
+      ],
+    }),
   };
   try {
     const bridge = await createBridge(engine, controller);
@@ -59,8 +67,13 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
     // even for a pad that was never selected or tapped.
     assert.deepEqual(
       [calls[0][3].envelope, calls[0][3].padVolume, calls[0][3].fineTuneCents, calls[0][3].pan,
-        calls[0][3].lowpassHz, calls[0][3].highpassHz],
-      [envelope, 0.9, 12, -0.25, 900, 120],
+        calls[0][3].lowpassHz, calls[0][3].highpassHz, calls[0][3].resonance],
+      [envelope, 0.9, 12, -0.25, 900, 120, 0.5],
+    );
+    // Stage 4.3: active slots become tempo-synced seconds (120 BPM: 8 ticks = one 16th = 0.125 s).
+    assert.deepEqual(calls[0][3].modulators,
+      [{ destination: 'lowpass', amount: 0.5, attack: 0, hold: 0.125, decay: 0.25 }],
+      'OFF slots and zero amounts are skipped',
     );
     assert.equal(calls[0][3].gated, true);
     assert.equal(calls[0][3].loop, false);
@@ -121,8 +134,8 @@ test('legacy loop events follow the current pad range, preserved from base', asy
     },
   };
   const controller = {
-    getState: () => ({ sampler: { pads: {} }, tracker: { tables: [] } }),
-    getPadInstrument: () => ({ volume: 1, fineTune: 0, pan: 0 }),
+    getState: () => ({ settings: { bpm: 120 }, sampler: { pads: {} }, tracker: { tables: [] } }),
+    getPadInstrument: () => ({ volume: 1, fineTune: 0, pan: 0, modSlots: [] }),
   };
 
   try {

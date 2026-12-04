@@ -8,6 +8,7 @@ import { BANKS, type PadBankApi, type PadSlot } from './usePadBank';
 import { chopToBankReplacingSingleSource } from './chopToBank';
 import { encodePcm16Wav } from './encodeWav';
 import { PadBankManager } from './PadBankManager';
+import { ModSlotsDrawer } from './ModSlotsDrawer';
 import SamplerWorkbench from './SamplerWorkbench';
 import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
@@ -57,6 +58,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
 }) => {
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [ahdsrOpen, setAhdsrOpen] = useState(false);
+  const [modOpen, setModOpen] = useState(false);
   const [, setProjectRevision] = useState(0);
 
   useEffect(() => {
@@ -380,6 +382,15 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           >
             AHDSR
           </button>
+          <button
+            type="button"
+            className="compact-block-button"
+            aria-label="Toggle modulation slots"
+            aria-expanded={modOpen}
+            onClick={() => setModOpen((open) => !open)}
+          >
+            MOD
+          </button>
           <div className="flex gap-1">
             {BANKS.map((bank) => (
               <button
@@ -424,6 +435,22 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 step="5"
                 value={hpfCutoff}
                 onChange={(event) => setHpfCutoff(Number(event.target.value))}
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="text-zinc-400">RES {Math.round((selectedInstrument?.resonance ?? 0) * 100)}%</span>
+              <input
+                aria-label="Instrument filter resonance"
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={selectedInstrument?.resonance ?? 0}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  projectController.setPadResonance(selectedPadId, value);
+                  audioEngine.setPadResonance(selectedPadId, value);
+                }}
               />
             </label>
           </div>
@@ -573,6 +600,13 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               </button>
             </div>
           </div>
+        )}
+        {modOpen && selectedInstrument && (
+          <ModSlotsDrawer
+            padId={selectedPadId}
+            instrument={selectedInstrument}
+            instrumentName={instrumentLabel(selectedInstrumentId)}
+          />
         )}
         <PadBankManager
           slots={padBank.slots}

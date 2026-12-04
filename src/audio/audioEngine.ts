@@ -5,6 +5,7 @@
 
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
+import { buildModCurves, resonanceToQ, type ResolvedModulator } from './modulation';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
 import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
@@ -66,6 +67,9 @@ export interface VoiceModulation {
 const normalizePadKey = (padId: string | number): string => String(padId);
 const clamp = (value: number, min: number, max: number): number =>
   Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
+
+/** Modulation curves start one sample-ish after the note start (Stage 4.3). */
+const MOD_CURVE_START_OFFSET = 0.0001;
 
 /** Input level into the master character stage (Stage 3.6). */
 const MASTER_CHARACTER_INPUT_TRIM = 0.8;
@@ -536,6 +540,10 @@ class AudioEngine {
       /** Instrument filter cutoffs in Hz (Stage 4.2). */
       lowpassHz?: number;
       highpassHz?: number;
+      /** Instrument low-pass resonance 0-1 (Stage 4.3). */
+      resonance?: number;
+      /** Instrument modulators, already in seconds (Stage 4.3). */
+      modulators?: readonly ResolvedModulator[];
       chokeGroup?: number | null;
       chokeTrackRange?: { firstTrack: number; lastTrack: number };
       envelope?: AHDSRParams;
@@ -738,11 +746,18 @@ class AudioEngine {
     const lpfNode = context.createBiquadFilter();
     lpfNode.type = 'lowpass';
     lpfNode.frequency.setValueAtTime(clamp(options.lowpassHz ?? 20000, 80, 20000), targetGainTime);
-    lpfNode.Q.setValueAtTime(0.707, targetGainTime);
+    lpfNode.Q.setValueAtTime(resonanceToQ(options.resonance ?? 0), targetGainTime);
 
     source.connect(hpfNode);
     hpfNode.connect(lpfNode);
     lpfNode.connect(voiceGain);
+    this.scheduleModulators(options.modulators, clamp(options.pan ?? 0, -1, 1), targetGainTime, {
+      volume: slot.modGain.gain,
+      pitch: source.detune,
+      lowpass: lpfNode.detune,
+      highpass: hpfNode.detune,
+      pan: slot.panner.pan,
+    });
 
     const voiceId = this.startVoice(
       source,
@@ -946,6 +961,48 @@ class AudioEngine {
       const time = Math.max(now, voice.startTime);
       holdAudioParam(voice.slot.padGain.gain, time);
       voice.slot.padGain.gain.setTargetAtTime(value, time, 0.005);
+    }
+  }
+
+  /**
+   * Schedules instrument modulators (Stage 4.3) as curves on this voice's own params.
+   * Curves start just after the note start, so they never collide with the start-time
+   * values; a destination that already has later automation (e.g. a table PAN opcode)
+   * is skipped for this note instead of failing the note.
+   */
+  private scheduleModulators(
+    modulators: readonly ResolvedModulator[] | undefined,
+    basePan: number,
+    startTime: number,
+    params: Record<ResolvedModulator['destination'], AudioParam | undefined>,
+  ): void {
+    if (!modulators || modulators.length === 0) return;
+    const curveStart = startTime + MOD_CURVE_START_OFFSET;
+    for (const curve of buildModCurves(modulators, basePan)) {
+      const param = params[curve.destination];
+      if (!param || typeof param.setValueCurveAtTime !== 'function') continue;
+      try {
+        param.setValueCurveAtTime(curve.values, curveStart, curve.duration);
+      } catch (error) {
+        console.warn(`[SP-M8x AudioEngine] Skipped ${curve.destination} modulation for this note:`, error);
+      }
+    }
+  }
+
+  /** Live resonance change for a pad's sounding voices; new notes take it from the instrument. */
+  public setPadResonance(padId: string | number, resonance: number): void {
+    if (!Number.isFinite(resonance)) throw new Error('Invalid resonance.');
+    const key = normalizePadKey(padId);
+    const q = resonanceToQ(resonance);
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return;
+    for (const [voiceId, voice] of this.activeVoices) {
+      if (voice.padId !== key) continue;
+      const pair = this.voiceFilters.get(voiceId);
+      if (pair) {
+        holdAudioParam(pair.lpf.Q, now);
+        pair.lpf.Q.setTargetAtTime(q, now, 0.01);
+      }
     }
   }
 

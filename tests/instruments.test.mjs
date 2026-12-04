@@ -10,11 +10,14 @@ const asModuleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).t
 
 async function loadInstruments() {
   const ahdsr = asModuleUrl(await compileFile('../src/audio/ahdsr.ts'));
-  return import(asModuleUrl((await compileFile('../src/project/instruments.ts')).replace("'../audio/ahdsr'", `'${ahdsr}'`)));
+  const modulation = asModuleUrl(await compileFile('../src/audio/modulation.ts'));
+  return import(asModuleUrl((await compileFile('../src/project/instruments.ts'))
+    .replace("'../audio/ahdsr'", `'${ahdsr}'`)
+    .replace("'../audio/modulation'", `'${modulation}'`)));
 }
 
 test('instrument labels run iA1-iH16 and values are validated (Stage 4.1a)', async () => {
-  const { instrumentLabel, createInstrument, sanitizeInstrument, fineTuneRate, INSTRUMENT_COUNT } = await loadInstruments();
+  const { instrumentLabel, createInstrument, sanitizeInstrument, fineTuneRate, INSTRUMENT_COUNT, resolveModulators, validateModSlot, tickSeconds } = await loadInstruments();
   assert.equal(INSTRUMENT_COUNT, 128);
   assert.deepEqual([0, 15, 16, 63, 64, 127].map(instrumentLabel), ['iA1', 'iA16', 'iB1', 'iD16', 'iE1', 'iH16']);
   assert.throws(() => instrumentLabel(128), /instrument/i);
@@ -30,6 +33,30 @@ test('instrument labels run iA1-iH16 and values are validated (Stage 4.1a)', asy
   assert.throws(() => sanitizeInstrument({ id: 3, name: 'kick', pan: -1.5 }, 3), /Pan/);
   assert.throws(() => sanitizeInstrument({ id: 4, name: 'kick' }, 3), /wrong ID/);
   assert.ok(Math.abs(fineTuneRate(100) - 2 ** (1 / 12)) < 1e-12);
+
+  // Stage 4.3a: resonance and four modulation slots, tempo-synced in ticks.
+  assert.equal(fresh.resonance, 0);
+  assert.deepEqual(fresh.modSlots.map((slot) => slot.type), ['off', 'off', 'off', 'off']);
+  const savedBefore43 = sanitizeInstrument({ id: 5, name: 'snare', lowpassHz: 900 }, 5);
+  assert.deepEqual([savedBefore43.resonance, savedBefore43.modSlots.length], [0, 4], 'older instruments get defaults');
+  assert.throws(() => validateModSlot({ type: 'lfo', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 0 }), /type/);
+  assert.throws(() => validateModSlot({ type: 'ahd', destination: 'res', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 0 }), /destination/);
+  assert.throws(() => validateModSlot({ type: 'ahd', destination: 'pan', amount: 101, attackTicks: 0, holdTicks: 0, decayTicks: 0 }), /amount/);
+  assert.throws(() => validateModSlot({ type: 'ahd', destination: 'pan', amount: 10, attackTicks: 256, holdTicks: 0, decayTicks: 0 }), /ticks/);
+  assert.throws(() => sanitizeInstrument({ id: 5, name: 'snare', resonance: 2 }, 5), /Resonance/);
+  assert.equal(tickSeconds(120), 0.015625, '120 BPM: a 16th is 0.125 s, 8 ticks per step');
+  const withMods = { modSlots: [
+    { type: 'ahd', destination: 'pitch', amount: -25, attackTicks: 8, holdTicks: 0, decayTicks: 16 },
+    { type: 'off', destination: 'volume', amount: 100, attackTicks: 0, holdTicks: 0, decayTicks: 8 },
+    { type: 'ahd', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 8 },
+    { type: 'ahd', destination: 'pan', amount: 100, attackTicks: 0, holdTicks: 4, decayTicks: 0 },
+  ] };
+  assert.deepEqual(resolveModulators(withMods, 120), [
+    { destination: 'pitch', amount: -0.25, attack: 0.125, hold: 0, decay: 0.25 },
+    { destination: 'pan', amount: 1, attack: 0, hold: 0.0625, decay: 0 },
+  ]);
+  assert.deepEqual(resolveModulators(withMods, 60)[0].attack, 0.25, 'times follow the tempo');
+  assert.deepEqual(resolveModulators(fresh, Number.NaN), [], 'no active slots needs no tempo');
 });
 
 test('old projects move pad volume and envelope into instruments once, with a backup (Stage 4.1a)', async () => {
@@ -74,6 +101,13 @@ test('old projects move pad volume and envelope into instruments once, with a ba
     assert.deepEqual([projectController.getPadInstrument('B1').lowpassHz, projectController.getPadInstrument('B1').highpassHz], [20000, 300],
       'each instrument keeps its own filter; editing A1 does not touch B1 (Stage 4.2)');
     assert.throws(() => projectController.setPadLowpass('A1', 30000), /Low-pass/);
+    projectController.setPadResonance('A1', 0.4);
+    projectController.setPadModSlot('A1', 2, { type: 'ahd', destination: 'lowpass', amount: 60, decayTicks: 32 });
+    assert.throws(() => projectController.setPadModSlot('A1', 4, { type: 'ahd' }), /slot/);
+    assert.throws(() => projectController.setPadModSlot('A1', 0, { amount: 500 }), /amount/);
+    assert.deepEqual(projectController.getPadInstrument('A1').modSlots[2],
+      { type: 'ahd', destination: 'lowpass', amount: 60, attackTicks: 0, holdTicks: 0, decayTicks: 32 });
+    assert.equal(projectController.getPadInstrument('B1').modSlots[2].type, 'off', 'slots belong to one instrument');
     const saved = JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1'));
     assert.deepEqual([saved.sampler.instruments[0].fineTune, saved.sampler.instruments[0].pan, saved.sampler.instruments[0].volume], [-25, 0.5, 0.9]);
 

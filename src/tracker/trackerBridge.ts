@@ -15,6 +15,7 @@ import {
   type VoiceSlotFxCode,
 } from '../project/projectController';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
+import { resolveModulators } from '../project/instruments';
 import type { PlyMode, TriggerMode } from '../types';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
@@ -346,6 +347,8 @@ export class TrackerBridge {
       envelope: instrument.adsr,
       lowpassHz: instrument.lowpassHz,
       highpassHz: instrument.highpassHz,
+      resonance: instrument.resonance,
+      modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
       chokeGroup: padData?.chokeGroup ?? null,
     });
 
