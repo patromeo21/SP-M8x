@@ -114,27 +114,8 @@ export function buildInstrumentTableModulation(
   const locked = table.start === 'grid' && gridStartTick !== undefined && Number.isFinite(gridStartTick);
   const changes: VoiceModulation[] = [];
   if (!locked) {
-    // TRIG: row 0 at the note, then row by row at the current rate. TIC changes the rate
-    // from its row on, and THO sends the playhead to a row number.
-    let rate = tic;
-    let row = 0;
-    let rowTick = 0;
-    for (let count = 0; count < MAX_TABLE_CHANGES_PER_NOTE * 4; count++) {
-      const rowSeconds = rowTick * tickSeconds;
-      if (rowSeconds >= windowSeconds) break;
-      const step = table.steps[row];
-      const change = tableRowToModulation(step, rowSeconds, tickSeconds);
-      if (change) {
-        changes.push(change);
-        if (changes.length >= MAX_TABLE_CHANGES_PER_NOTE) break;
-      }
-      let next = row + 1;
-      if (step?.flow?.code === 'TIC') rate = Math.max(1, Math.min(254, Math.floor(step.flow.value)));
-      else if (step?.flow?.code === 'THO') next = Math.floor(step.flow.value) - 1;
-      row = ((next % length) + length) % length;
-      rowTick += rate;
-    }
-    return changes.length > 0 ? changes : undefined;
+    const trig = buildTrigTableChanges(table.steps, length, tic, tickSeconds, windowSeconds);
+    return trig.length > 0 ? trig : undefined;
   }
   // GRID: locked to the song position; flow commands do not apply.
   const startTick = Math.max(0, Math.floor(gridStartTick as number));
@@ -152,6 +133,88 @@ export function buildInstrumentTableModulation(
     }
   }
   return changes.length > 0 ? changes : undefined;
+}
+
+
+type ColumnKey = 'nv' | 'fx1' | 'fx2' | 'fx3';
+const COLUMNS: readonly ColumnKey[] = ['nv', 'fx1', 'fx2', 'fx3'];
+
+/** The part of a row that one column's playhead plays. */
+function columnPart(step: TableStep | undefined, column: ColumnKey): TableStep | undefined {
+  if (!step) return undefined;
+  const base = { pitch: null, volume: null, subTickOffset: step.subTickOffset };
+  switch (column) {
+    case 'nv': return { ...base, pitch: step.pitch, volume: step.volume };
+    case 'fx1': return step.fx1Flow ? undefined : { ...base, fx: step.fx, fxValue: step.fxValue };
+    case 'fx2': return step.fx2Flow ? undefined : { ...base, fx2: step.fx2, fx2Value: step.fx2Value };
+    case 'fx3': return step.fx3Flow ? undefined : { ...base, fx3: step.fx3, fx3Value: step.fx3Value };
+  }
+}
+
+const clampTic = (raw: number): number => Math.max(1, Math.min(254, Math.floor(raw)));
+
+/**
+ * TRIG tables (Stage 4.4d-3): four playheads start at row 0 on the note - one for pitch and
+ * volume (it also reads the FLOW column) and one per FX column. The FLOW column's TIC sets every
+ * column's rate and its THO sends every column to a row. An FX column's own TIC sets only its
+ * rate, and its HOP sends only it to a row, `count` times per note (0 = always). THO beats HOP
+ * on the same row. Rows wrap at the table length.
+ */
+export function buildTrigTableChanges(
+  steps: readonly TableStep[],
+  length: number,
+  tic: number,
+  tickSeconds: number,
+  windowSeconds: number,
+): VoiceModulation[] {
+  const wrap = (row: number) => ((row % length) + length) % length;
+  const heads = COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic) }));
+  const hopsLeft = COLUMNS.map(() => new Map<number, number>());
+  const changes: VoiceModulation[] = [];
+  const maxTicks = windowSeconds / tickSeconds;
+  for (let guard = 0; guard < MAX_TABLE_CHANGES_PER_NOTE * 16; guard++) {
+    const now = Math.min(...heads.map((head) => head.tick));
+    if (now >= maxTicks) break;
+    let jumpAll: number | null = null;
+    COLUMNS.forEach((column, index) => {
+      const head = heads[index];
+      if (head.tick !== now) return;
+      const step = steps[head.row];
+      const change = tableRowToModulation(columnPart(step, column), now * tickSeconds, tickSeconds);
+      if (change && changes.length < MAX_TABLE_CHANGES_PER_NOTE) changes.push(change);
+      let next = head.row + 1;
+      if (column === 'nv') {
+        if (step?.flow?.code === 'TIC') {
+          const rate = clampTic(step.flow.value);
+          for (const other of heads) other.rate = rate;
+        } else if (step?.flow?.code === 'THO') {
+          jumpAll = Math.floor(step.flow.value) - 1;
+        }
+      } else {
+        const flow = column === 'fx1' ? step?.fx1Flow : column === 'fx2' ? step?.fx2Flow : step?.fx3Flow;
+        if (flow?.code === 'TIC') head.rate = clampTic(flow.value);
+        else if (flow?.code === 'HOP') {
+          const count = flow.count ?? 0;
+          const left = hopsLeft[index].get(head.row) ?? count;
+          if (count === 0 || left > 0) {
+            next = Math.floor(flow.value) - 1;
+            if (count > 0) hopsLeft[index].set(head.row, left - 1);
+          }
+        }
+      }
+      head.row = wrap(next);
+      head.tick = now + head.rate;
+    });
+    if (jumpAll !== null) {
+      const target = wrap(jumpAll);
+      for (const head of heads) {
+        head.row = target;
+        head.tick = now + head.rate;
+      }
+    }
+    if (changes.length >= MAX_TABLE_CHANGES_PER_NOTE) break;
+  }
+  return changes;
 }
 
 /** Joins two change lists; the engine orders them by time. */

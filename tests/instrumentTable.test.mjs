@@ -281,3 +281,36 @@ test('a free TRIG table on a phrase step runs from the note at the sound\'s TIC 
     trackerBridge.setPadSettingsProvider(null);
   }
 });
+
+test('each FX column has its own playhead: HOP and TIC move one column only (Stage 4.4d-3)', () => {
+  const at = (changes, key) => changes.filter((c) => c[key] !== undefined).map((c) => [Math.round(c.offset * 1000), key === 'fx' ? c.fx.value : c[key]]).sort((a, b) => a[0] - b[0]);
+  const fl = (value) => ({ fx: 'FL', fxValue: value });
+  // FX1 loops rows 1-2 with HOP; pitch runs through all 4 rows.
+  const steps = [row(1, null, fl(10)), row(2, null, { fx1Flow: { code: 'HOP', value: 1 } }), row(3), row(4)];
+  const hop = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps } }, 0.01, 0.055);
+  assert.deepEqual(at(hop, 'semitoneOffset'), [[0, 1], [10, 2], [20, 3], [30, 4], [40, 1], [50, 2]], 'pitch ignores the FX1 HOP');
+  assert.deepEqual(at(hop, 'fx'), [[0, 10], [20, 10], [40, 10]], 'FX1 loops every 2 rows');
+  // HOP with a count jumps that many times, then runs on.
+  const counted = [row(null, null, fl(1)), row(null, null, { fx1Flow: { code: 'HOP', value: 1, count: 1 } }), row(null, null, fl(3)), row()];
+  const once = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps: counted } }, 0.01, 0.055);
+  assert.deepEqual(at(once, 'fx'), [[0, 1], [20, 1], [40, 3]], 'HOP 1 x1 loops once, then the column reaches row 3');
+  // A column TIC slows only that column.
+  const slow = [row(5, null, { fx1Flow: { code: 'TIC', value: 3 }, fx2: 'FL', fx2Value: 4 }), row(6, null, fl(20))];
+  const mixed = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps: slow } }, 0.01, 0.04);
+  assert.deepEqual(at(mixed, 'semitoneOffset'), [[0, 5], [10, 6], [20, 5], [30, 6]], 'pitch keeps TIC 1');
+  assert.deepEqual(at(mixed, 'fx'), [[30, 20]], 'FX1 waits 3 ticks on row 1, then plays row 2');
+  // THO in the FLOW column moves every column, and wins over a HOP on the same row.
+  const both = [row(1, null, fl(1)), row(2, null, { flow: { code: 'THO', value: 1 }, fx1Flow: { code: 'HOP', value: 3 } }), row(9, null, fl(9))];
+  const tho = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 3, steps: both } }, 0.01, 0.035);
+  assert.deepEqual(at(tho, 'semitoneOffset'), [[0, 1], [10, 2], [20, 1], [30, 2]]);
+  assert.deepEqual(at(tho, 'fx'), [[0, 1], [20, 1]], 'FX1 follows THO back to row 1 and never reaches row 3');
+});
+
+test('column flow commands are validated (Stage 4.4d-3)', () => {
+  projectController.setPadTableStart('D3', 'trig');
+  projectController.updatePadTableStep('D3', 0, { fx2Flow: { code: 'HOP', value: 512, count: 15 } });
+  assert.deepEqual(projectController.getPadInstrumentTable('D3').steps[0].fx2Flow, { code: 'HOP', value: 512, count: 15 });
+  for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 255 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 1 }]) {
+    assert.throws(() => projectController.updatePadTableStep('D3', 0, { fx1Flow: bad }), /Table/);
+  }
+});

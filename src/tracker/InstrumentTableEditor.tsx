@@ -8,6 +8,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  MAX_HOP_COUNT,
   freeTableLabel,
   freeTableNumber,
   projectController,
@@ -104,6 +105,75 @@ function tableAccess(target: TableTarget, auditionPadId: string | undefined): Ta
   };
 }
 
+type FxSlot = 1 | 2 | 3;
+const FLOW_KEY = { 1: 'fx1Flow', 2: 'fx2Flow', 3: 'fx3Flow' } as const;
+const CODE_KEY = { 1: 'fx', 2: 'fx2', 3: 'fx3' } as const;
+const VALUE_KEY = { 1: 'fxValue', 2: 'fx2Value', 3: 'fx3Value' } as const;
+
+/** One FX cell: a sound FX, or this column's own TIC or HOP (Stage 4.4d-3). */
+function FxCell({ slot, index, step, edit }: {
+  slot: FxSlot;
+  index: number;
+  step: TableStep;
+  edit: (index: number, changes: Partial<TableStep>) => void;
+}) {
+  const flow = step[FLOW_KEY[slot]];
+  const sound = slot === 3 ? punchFx(step.fx3) : voiceFx(slot === 1 ? (step.reset ? 'OFF' : step.fx) : step.fx2);
+  const options: readonly string[] = slot === 3 ? PUNCH_FX3_OPTIONS : VOICE_FX_OPTIONS;
+  const value = flow ? flow.code : sound;
+  const label = `Instrument table FX${slot} row ${index + 1}`;
+  const flowMax = flow?.code === 'TIC' ? 254 : MAX_TABLE_ROWS;
+  return (
+    <div className="flex items-center gap-1 min-w-0">
+      <select aria-label={label} className={`${fieldClass} flex-1`} value={value}
+        onChange={(event) => {
+          const code = event.target.value;
+          if (code === 'TIC' || code === 'HOP') {
+            edit(index, { [FLOW_KEY[slot]]: code === 'TIC' ? { code: 'TIC', value: 1 } : { code: 'HOP', value: 1, count: 0 } } as Partial<TableStep>);
+            return;
+          }
+          const fallback = code === 'OFF' ? undefined : fxRange(code as VoiceSlotFxCode | PunchInSlotFxCode).fallback;
+          edit(index, {
+            [FLOW_KEY[slot]]: undefined,
+            ...(slot === 1 ? { reset: false } : {}),
+            [CODE_KEY[slot]]: code,
+            [VALUE_KEY[slot]]: fallback,
+          } as Partial<TableStep>);
+        }}>
+        {options.map((code) => <option key={code} value={code}>{code}</option>)}
+        <option value="TIC">TIC</option>
+        <option value="HOP">HOP</option>
+      </select>
+      {flow ? (
+        <>
+          <input type="number" aria-label={`${label} ${flow.code === 'TIC' ? 'ticks per row' : 'hop to row'}`}
+            className={`${fieldClass} w-12 tabular-nums`} min={1} max={flowMax} value={flow.value}
+            onChange={(event) => {
+              const raw = Math.round(Number(event.target.value));
+              edit(index, { [FLOW_KEY[slot]]: { ...flow, value: Number.isFinite(raw) ? Math.max(1, Math.min(flowMax, raw)) : 1 } } as Partial<TableStep>);
+            }} />
+          {flow.code === 'HOP' && (
+            <input type="number" aria-label={`${label} hop count (0 = always)`} title="times per note, 0 = always"
+              className={`${fieldClass} w-10 tabular-nums`} min={0} max={MAX_HOP_COUNT} value={flow.count ?? 0}
+              onChange={(event) => {
+                const raw = Math.round(Number(event.target.value));
+                edit(index, { [FLOW_KEY[slot]]: { ...flow, count: Number.isFinite(raw) ? Math.max(0, Math.min(MAX_HOP_COUNT, raw)) : 0 } } as Partial<TableStep>);
+              }} />
+          )}
+        </>
+      ) : sound !== 'OFF' && (
+        <input type="number" aria-label={`Instrument table FX${slot} value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
+          min={fxRange(sound).min} max={fxRange(sound).max} value={step[VALUE_KEY[slot]] ?? fxRange(sound).fallback}
+          onChange={(event) => {
+            const { min, max, fallback } = fxRange(sound);
+            const raw = Math.round(Number(event.target.value));
+            edit(index, { [VALUE_KEY[slot]]: Number.isFinite(raw) ? Math.max(min, Math.min(max, raw)) : fallback } as Partial<TableStep>);
+          }} />
+      )}
+    </div>
+  );
+}
+
 export function InstrumentTableEditor({ target, auditionPadId, onAudition }: InstrumentTableEditorProps) {
   const [, setRevision] = useState(0);
   const [page, setPage] = useState(0);
@@ -124,15 +194,6 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
   const rowAt = (index: number): TableStep => access.steps[index] ?? { pitch: null, volume: null };
   const hasRows = access.steps.length > 0;
 
-  const setFxValue = (index: number, key: 'fxValue' | 'fx2Value' | 'fx3Value', code: VoiceSlotFxCode | PunchInSlotFxCode, raw: number) => {
-    const { min, max, fallback } = fxRange(code);
-    edit(index, { [key]: Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.round(raw))) : fallback } as Partial<TableStep>);
-  };
-
-  const lengthOptions: number[] = [];
-  for (let rows = ROWS_PER_PAGE; rows <= MAX_TABLE_ROWS; rows += ROWS_PER_PAGE) lengthOptions.push(rows);
-  if (!lengthOptions.includes(length)) lengthOptions.push(length);
-  lengthOptions.sort((a, b) => a - b);
 
   return (
     <div className="instrument-table-editor flex-1 min-h-0 flex flex-col gap-2" aria-label={`Table for ${padName}`}>
@@ -142,10 +203,9 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           {target.kind === 'free' ? ` · TABLE ${freeTableNumber(target.tableId)}` : ''}
         </span>
         {access.lengthEditable && (
-          <label className="control-block">LEN <select aria-label="Instrument table length" className={fieldClass} value={length}
-            onChange={(event) => access.setLength(Number(event.target.value))}>
-            {lengthOptions.map((rows) => <option key={rows} value={rows}>{rows}</option>)}
-          </select></label>
+          <span className="text-zinc-400" aria-label="Table length">
+            {length} ROWS · grows as you edit · shorten with HOP
+          </span>
         )}
         <label className="control-block">PAGE <select aria-label="Instrument table page" className={fieldClass} value={currentPage}
           onChange={(event) => { setPage(Number(event.target.value)); setSelectedRow(null); }}>
@@ -184,9 +244,6 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           const step = rowAt(index);
           const silent = index >= length;
           const selected = selectedRow === index;
-          const fx1 = voiceFx(step.reset ? 'OFF' : step.fx);
-          const fx2 = voiceFx(step.fx2);
-          const fx3 = punchFx(step.fx3);
           const label = String(index + 1).padStart(3, '0');
           return (
             <div key={index} data-row={index + 1} data-silent={silent ? 'true' : undefined}
@@ -208,48 +265,9 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
                 <button type="button" className="tabular-nums shrink-0" aria-label={`Set instrument table volume row ${index + 1} to hold`}
                   onClick={() => edit(index, { volume: null })}>{step.volume ?? 'H'}</button>
               </label>
-              <div className="flex items-center gap-1 min-w-0">
-                <select aria-label={`Instrument table FX1 row ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1}
-                  onChange={(event) => {
-                    const code = voiceFx(event.target.value);
-                    edit(index, { reset: false, fx: code, fxValue: code === 'OFF' ? undefined : fxRange(code).fallback });
-                  }}>
-                  {VOICE_FX_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
-                </select>
-                {fx1 !== 'OFF' && (
-                  <input type="number" aria-label={`Instrument table FX1 value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
-                    min={fxRange(fx1).min} max={fxRange(fx1).max} value={step.fxValue ?? fxRange(fx1).fallback}
-                    onChange={(event) => setFxValue(index, 'fxValue', fx1, Number(event.target.value))} />
-                )}
-              </div>
-              <div className="flex items-center gap-1 min-w-0">
-                <select aria-label={`Instrument table FX2 row ${index + 1}`} className={`${fieldClass} flex-1`} value={fx2}
-                  onChange={(event) => {
-                    const code = voiceFx(event.target.value);
-                    edit(index, { fx2: code, fx2Value: code === 'OFF' ? undefined : fxRange(code).fallback });
-                  }}>
-                  {VOICE_FX_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
-                </select>
-                {fx2 !== 'OFF' && (
-                  <input type="number" aria-label={`Instrument table FX2 value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
-                    min={fxRange(fx2).min} max={fxRange(fx2).max} value={step.fx2Value ?? fxRange(fx2).fallback}
-                    onChange={(event) => setFxValue(index, 'fx2Value', fx2, Number(event.target.value))} />
-                )}
-              </div>
-              <div className="flex items-center gap-1 min-w-0">
-                <select aria-label={`Instrument table FX3 row ${index + 1}`} className={`${fieldClass} flex-1`} value={fx3}
-                  onChange={(event) => {
-                    const code = punchFx(event.target.value);
-                    edit(index, { fx3: code, fx3Value: code === 'OFF' ? undefined : fxRange(code).fallback });
-                  }}>
-                  {PUNCH_FX3_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
-                </select>
-                {fx3 !== 'OFF' && (
-                  <input type="number" aria-label={`Instrument table FX3 value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
-                    min={0} max={127} value={step.fx3Value ?? 64}
-                    onChange={(event) => setFxValue(index, 'fx3Value', fx3, Number(event.target.value))} />
-                )}
-              </div>
+              <FxCell slot={1} index={index} step={step} edit={edit} />
+              <FxCell slot={2} index={index} step={step} edit={edit} />
+              <FxCell slot={3} index={index} step={step} edit={edit} />
               <div className="flex items-center gap-1 min-w-0">
                 <select aria-label={`Instrument table flow row ${index + 1}`} className={`${fieldClass} flex-1`} value={step.flow?.code ?? 'OFF'}
                   onChange={(event) => {

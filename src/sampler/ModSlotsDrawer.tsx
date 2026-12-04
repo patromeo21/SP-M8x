@@ -72,10 +72,6 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
 
   const table = instrument.table;
   const tableLength = table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH;
-  const lengthOptions: number[] = [];
-  for (let rows = 16; rows <= MAX_TABLE_ROWS; rows += 16) lengthOptions.push(rows);
-  if (!lengthOptions.includes(tableLength)) lengthOptions.push(tableLength);
-  lengthOptions.sort((a, b) => a - b);
   const bpm = projectController.getState().settings.bpm;
   const rowMilliseconds = Math.round((60 / bpm / 4 / 8) * instrument.tableTic * 1000);
   const tableSettings = (
@@ -103,18 +99,10 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
           onChange={(event) => projectController.setPadTableTic(padId, Number(event.target.value))}
         />
       </label>
-      <label className="flex flex-col gap-1">
-        <span>LEN</span>
-        <select
-          aria-label="Table length in rows"
-          value={tableLength}
-          onChange={(event) => projectController.setPadTableLength(padId, Number(event.target.value))}
-        >
-          {lengthOptions.map((rows) => (
-            <option key={rows} value={rows}>{rows}</option>
-          ))}
-        </select>
-      </label>
+      <div className="flex flex-col gap-1" aria-label="Table length">
+        <span>ROWS {tableLength}</span>
+        <span className="text-zinc-400">shorten with HOP</span>
+      </div>
     </div>
   );
 

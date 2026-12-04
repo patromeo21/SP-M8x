@@ -97,6 +97,19 @@ export interface TableFlow {
   value: number;
 }
 
+/**
+ * A flow command in one FX column (Stage 4.4d-3). Each FX column has its own playhead:
+ * TIC (1-254) sets that column's ticks per row; HOP sends only that column to row `value`
+ * (1-512), `count` times per note (0 = every time). The FLOW column's TIC and THO move all columns.
+ */
+export type TableColumnFlowCode = 'TIC' | 'HOP';
+export interface TableColumnFlow {
+  code: TableColumnFlowCode;
+  value: number;
+  count?: number;
+}
+export const MAX_HOP_COUNT = 15;
+
 export interface TableStep {
   pitch: number | null;
   volume: number | null;
@@ -109,6 +122,9 @@ export interface TableStep {
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
+  fx1Flow?: TableColumnFlow;
+  fx2Flow?: TableColumnFlow;
+  fx3Flow?: TableColumnFlow;
 }
 
 export interface TrackerTable {
@@ -621,6 +637,19 @@ function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableSte
     if (max === 0) throw new Error('Table flow must be TIC or THO.');
     if (!Number.isInteger(flow.value) || (flow.value as number) < 1 || (flow.value as number) > max) {
       throw new Error(`Table ${String(flow.code)} must be 1 to ${max}.`);
+    }
+  }
+  for (const key of ['fx1Flow', 'fx2Flow', 'fx3Flow'] as const) {
+    if (changes[key] === undefined) continue;
+    const flow = changes[key] as unknown as { code?: unknown; value?: unknown; count?: unknown } | null;
+    if (flow === null || typeof flow !== 'object') throw new Error('Table column flow must be TIC or HOP with a value.');
+    const max = flow.code === 'TIC' ? 254 : flow.code === 'HOP' ? MAX_TABLE_ROWS : 0;
+    if (max === 0) throw new Error('Table column flow must be TIC or HOP.');
+    if (!Number.isInteger(flow.value) || (flow.value as number) < 1 || (flow.value as number) > max) {
+      throw new Error(`Table ${String(flow.code)} must be 1 to ${max}.`);
+    }
+    if (flow.count !== undefined && (flow.code !== 'HOP' || !Number.isInteger(flow.count) || (flow.count as number) < 0 || (flow.count as number) > MAX_HOP_COUNT)) {
+      throw new Error(`Table HOP count must be 0 to ${MAX_HOP_COUNT}.`);
     }
   }
   const sanitizedChanges: Partial<TableStep> = { ...changes };
