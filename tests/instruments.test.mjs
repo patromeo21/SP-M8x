@@ -180,7 +180,7 @@ test('instruments own tables; old tables stay grid-locked (Stage 4.4a)', async (
     projectController.setPadTableStart('A1', 'grid');
     projectController.setPadTableStart('B1', 'grid');
     assert.equal(projectController.getPadInstrumentTable('A1').start, 'grid');
-    assert.deepEqual(projectController.getPadInstrumentTable('B1'), { start: 'grid', steps: [] }, 'setting the start creates an empty table');
+    assert.deepEqual(projectController.getPadInstrumentTable('B1'), { start: 'grid', steps: [], length: 16 }, 'setting the start creates an empty 16-row table');
     assert.throws(() => projectController.setPadTableStart('A1', 'free'), /TRIG or GRID/);
 
     const { projectController: reloaded } = await import(asModuleUrl(`${source}\n// reload 4.4a`));

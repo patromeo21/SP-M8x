@@ -33,6 +33,8 @@ export const TICKS_PER_STEP = 8;
 
 /** Longest table, in rows (4 pages of 128). */
 export const MAX_TABLE_ROWS = 512;
+/** Rows in a new instrument table; LEN extends it in steps of 16 up to MAX_TABLE_ROWS. */
+export const DEFAULT_TABLE_LENGTH = 16;
 /** Table speed in ticks per row, as on the M8 (TIC 01-FE). 1 = a row every tick. */
 export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
 
@@ -43,10 +45,27 @@ export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
 export type TableStart = 'trig' | 'grid';
 export const TABLE_STARTS: readonly TableStart[] = ['trig', 'grid'];
 
-/** An instrument's own table (Stage 4.4a). Rows beyond steps.length are empty. */
+/**
+ * An instrument's own table (Stage 4.4a). Rows beyond steps.length are empty.
+ * length (LEN, Stage 4.4c) is how many rows play before the table wraps; rows past it
+ * keep their data but stay silent, so lengthening again brings them back. A table saved
+ * before LEN existed has no length and plays all of its rows.
+ */
 export interface InstrumentTable {
   start: TableStart;
   steps: TableStep[];
+  length?: number;
+}
+
+/** Rows that play before the table wraps. */
+export function instrumentTableLength(table: Pick<InstrumentTable, 'steps' | 'length'>): number {
+  return table.length ?? (table.steps.length > 0 ? table.steps.length : DEFAULT_TABLE_LENGTH);
+}
+
+export function validateTableLength(length: unknown): asserts length is number {
+  if (!Number.isInteger(length) || (length as number) < 1 || (length as number) > MAX_TABLE_ROWS) {
+    throw new Error(`Table length must be 1 to ${MAX_TABLE_ROWS} rows.`);
+  }
 }
 
 export type ModSlotType = 'off' | 'ahd' | 'lfo';
@@ -214,7 +233,12 @@ export function validateInstrumentTable(raw: unknown): InstrumentTable {
   ) {
     throw new Error(`An instrument table has at most ${MAX_TABLE_ROWS} rows.`);
   }
-  return { start: table.start, steps: steps.map((step) => ({ ...step })) };
+  if (table.length !== undefined) validateTableLength(table.length);
+  return {
+    start: table.start,
+    steps: steps.map((step) => ({ ...step })),
+    ...(table.length === undefined ? {} : { length: table.length }),
+  };
 }
 
 export function validateInstrumentVolume(volume: unknown): asserts volume is number {

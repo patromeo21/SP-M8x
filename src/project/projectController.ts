@@ -36,6 +36,9 @@ import {
   validatePan,
   validateResonance,
   validateTableStart,
+  validateTableLength,
+  instrumentTableLength,
+  DEFAULT_TABLE_LENGTH,
   validateTableTic,
   MAX_TABLE_ROWS,
   MOD_SLOT_COUNT,
@@ -851,8 +854,21 @@ class ProjectController {
     this.assertWritable();
     validateTableStart(start);
     const instrument = this.getPadInstrument(padId);
-    if (!instrument.table) instrument.table = { start, steps: [] };
+    if (!instrument.table) instrument.table = { start, steps: [], length: DEFAULT_TABLE_LENGTH };
     else instrument.table.start = start;
+    this.notify();
+  }
+
+  /**
+   * Sets LEN, the rows that play before the table wraps; creates an empty TRIG table if
+   * there is none. Shortening hides the rows past the end without deleting them.
+   */
+  public setPadTableLength(padId: string, length: number): void {
+    this.assertWritable();
+    validateTableLength(length);
+    const instrument = this.getPadInstrument(padId);
+    if (!instrument.table) instrument.table = { start: 'trig', steps: [], length };
+    else instrument.table.length = length;
     this.notify();
   }
 
@@ -864,9 +880,13 @@ class ProjectController {
     }
     const sanitizedChanges = sanitizeTableStepChanges(changes);
     const instrument = this.getPadInstrument(padId);
-    const table = instrument.table ?? (instrument.table = { start: 'trig', steps: [] });
+    const table = instrument.table ?? (instrument.table = { start: 'trig', steps: [], length: DEFAULT_TABLE_LENGTH });
     while (table.steps.length <= stepIndex) table.steps.push({ pitch: null, volume: null });
     Object.assign(table.steps[stepIndex], sanitizedChanges);
+    // Editing a row past LEN makes it play: LEN grows to the next 16 rows.
+    if (stepIndex >= instrumentTableLength(table)) {
+      table.length = Math.min(MAX_TABLE_ROWS, Math.ceil((stepIndex + 1) / 16) * 16);
+    }
     this.notify();
   }
 

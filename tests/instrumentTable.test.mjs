@@ -115,3 +115,32 @@ test('phrase notes run the instrument table from the note start (Stage 4.4b)', (
     trackerBridge.setPadSettingsProvider(null);
   }
 });
+
+test('LEN hides rows without deleting them and old tables keep playing every row (Stage 4.4c)', () => {
+  const rows = [row(12), row(), row(-5), row(7)];
+  const hidden = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps: rows } }, 0.01, 0.045);
+  assert.deepEqual(hidden.map((c) => [Math.round(c.offset * 1000), c.semitoneOffset]), [[0, 12], [20, 12], [40, 12]],
+    'a 2-row table wraps after row 1 and never plays rows 2 and 3');
+  const longer = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps: rows } }, 0.01, 0.035);
+  assert.deepEqual(longer.map((c) => c.semitoneOffset), [12, -5, 7], 'lengthening brings the hidden rows back');
+  const padded = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 16, steps: [row(9)] } }, 0.01, 0.2);
+  assert.deepEqual(padded.map((c) => Math.round(c.offset * 1000)), [0, 160], 'empty rows up to LEN keep the wrap at LEN, not at the last filled row');
+  const old = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', steps: rows } }, 0.01, 0.035);
+  assert.deepEqual(old.map((c) => c.semitoneOffset), [12, -5, 7], 'a table with no length plays all its rows');
+});
+
+test('the controller keeps LEN, extends it when a later row is edited and survives a reload (Stage 4.4c)', async () => {
+  projectController.setPadTableStart('A1', 'trig');
+  assert.equal(projectController.getPadInstrumentTable('A1').length, 16, 'a new table is 16 rows');
+  projectController.updatePadTableStep('A1', 3, { pitch: 5 });
+  projectController.updatePadTableStep('A1', 20, { pitch: -2 });
+  assert.equal(projectController.getPadInstrumentTable('A1').length, 32, 'editing row 20 extends LEN to the next 16');
+  projectController.setPadTableLength('A1', 8);
+  const table = projectController.getPadInstrumentTable('A1');
+  assert.equal(table.length, 8);
+  assert.equal(table.steps[20].pitch, -2, 'shortening keeps the hidden rows');
+  projectController.setPadTableLength('A1', 32);
+  assert.equal(projectController.getPadInstrumentTable('A1').steps[20].pitch, -2, 'lengthening again brings them back');
+  for (const bad of [0, 513, 1.5, NaN]) assert.throws(() => projectController.setPadTableLength('A1', bad), /Table length/);
+  assert.equal(projectController.getPadInstrumentTable('A1').length, 32, 'a refused length changes nothing');
+});

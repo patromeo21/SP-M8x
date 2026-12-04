@@ -6,7 +6,17 @@
 
 import React from 'react';
 import { projectController } from '../project/projectController';
-import { MAX_MOD_TICKS, MIN_LFO_PERIOD_TICKS, type Instrument, type ModSlot } from '../project/instruments';
+import {
+  DEFAULT_TABLE_LENGTH,
+  MAX_MOD_TICKS,
+  MAX_TABLE_ROWS,
+  MIN_LFO_PERIOD_TICKS,
+  TABLE_TIC_RANGE,
+  instrumentTableLength,
+  type Instrument,
+  type ModSlot,
+  type TableStart,
+} from '../project/instruments';
 import { LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS, type LfoShape, type LfoTrigger, type ModDestination } from '../audio/modulation';
 
 const DESTINATION_LABELS: Record<ModDestination, string> = {
@@ -58,6 +68,54 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
         onChange={(event) => update(index, { [key]: Number(event.target.value) })}
       />
     </label>
+  );
+
+  const table = instrument.table;
+  const tableLength = table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH;
+  const lengthOptions: number[] = [];
+  for (let rows = 16; rows <= MAX_TABLE_ROWS; rows += 16) lengthOptions.push(rows);
+  if (!lengthOptions.includes(tableLength)) lengthOptions.push(tableLength);
+  lengthOptions.sort((a, b) => a - b);
+  const bpm = projectController.getState().settings.bpm;
+  const rowMilliseconds = Math.round((60 / bpm / 4 / 8) * instrument.tableTic * 1000);
+  const tableSettings = (
+    <div className="grid grid-cols-6 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
+      <label className="flex flex-col gap-1">
+        <span>TABLE START</span>
+        <select
+          aria-label="Table start"
+          value={table?.start ?? 'trig'}
+          onChange={(event) => projectController.setPadTableStart(padId, event.target.value as TableStart)}
+        >
+          <option value="trig">TRIG</option>
+          <option value="grid">GRID</option>
+        </select>
+      </label>
+      <label className="flex flex-col gap-1">
+        <span>TIC {instrument.tableTic} · {rowMilliseconds}ms/row</span>
+        <input
+          aria-label="Table tick rate"
+          type="range"
+          min={TABLE_TIC_RANGE.min}
+          max={TABLE_TIC_RANGE.max}
+          step="1"
+          value={instrument.tableTic}
+          onChange={(event) => projectController.setPadTableTic(padId, Number(event.target.value))}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span>LEN</span>
+        <select
+          aria-label="Table length in rows"
+          value={tableLength}
+          onChange={(event) => projectController.setPadTableLength(padId, Number(event.target.value))}
+        >
+          {lengthOptions.map((rows) => (
+            <option key={rows} value={rows}>{rows}</option>
+          ))}
+        </select>
+      </label>
+    </div>
   );
 
   return (
@@ -150,6 +208,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
           )}
         </div>
       ))}
+      {tableSettings}
     </div>
   );
 };

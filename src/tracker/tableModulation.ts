@@ -8,7 +8,7 @@
 import type { PunchInCommand, VoiceModulation } from '../audio/audioEngine';
 import { MAX_LFO_WINDOW_SECONDS } from '../audio/modulation';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
-import type { Instrument } from '../project/instruments';
+import { instrumentTableLength, type Instrument } from '../project/instruments';
 import type { PunchInSlotFxCode, TableStep, VoiceSlotFxCode } from '../project/projectController';
 
 export const SUBTICKS_PER_STEP = 8;
@@ -109,7 +109,7 @@ export function buildInstrumentTableModulation(
   const table = instrument.table;
   if (!table || table.steps.length === 0) return undefined;
   if (!(tickSeconds > 0) || !(windowSeconds > 0)) return undefined;
-  const length = table.steps.length;
+  const length = instrumentTableLength(table);
   const tic = Math.max(1, Math.floor(instrument.tableTic));
   const locked = table.start === 'grid' && gridStartTick !== undefined && Number.isFinite(gridStartTick);
   const startTick = locked ? Math.max(0, Math.floor(gridStartTick as number)) : 0;
