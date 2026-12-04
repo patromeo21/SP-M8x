@@ -24,6 +24,7 @@ import {
   toVoiceFxCommand,
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
+import { freeTableKey, padTableKey, recordTableRun } from './tablePlayhead';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
 
@@ -325,6 +326,16 @@ export class TrackerBridge {
       modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
       chokeGroup: padData?.chokeGroup ?? null,
     });
+
+    if (voiceId) {
+      // Show the table playheads in the table window (Stage 4.4d-3b); display only.
+      const tick = safeDuration / SUBTICKS_PER_STEP;
+      recordTableRun(padTableKey(padId), instrument.table, instrument.tableTic, when, tick, window);
+      const freeTable = step.tableId === null || step.tableId === undefined
+        ? undefined
+        : projectController.getTables().find((item) => item.id === step.tableId);
+      if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tick, window);
+    }
 
     if (voiceId && triggerMode === 'gate') {
       this.activeGateVoices.set(gateKey, (releaseTime) => {

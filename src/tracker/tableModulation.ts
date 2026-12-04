@@ -137,6 +137,30 @@ export function buildInstrumentTableModulation(
 
 
 type ColumnKey = 'nv' | 'fx1' | 'fx2' | 'fx3';
+
+/** A playhead arriving on a row: column 0 = pitch/volume, 1-3 = FX1-FX3 (Stage 4.4d-3b). */
+export interface TableVisit {
+  column: number;
+  row: number;
+  tick: number;
+}
+
+/** Where each column's playhead goes for one note, without building any sound changes. */
+export function buildTrigTableTimeline(
+  steps: readonly TableStep[],
+  length: number,
+  tic: number,
+  tickSeconds: number,
+  windowSeconds: number,
+): TableVisit[] {
+  const visits: TableVisit[] = [];
+  if (length > 0 && tickSeconds > 0 && windowSeconds > 0) {
+    buildTrigTableChanges(steps, length, tic, tickSeconds, windowSeconds, (visit) => {
+      if (visits.length < MAX_TABLE_CHANGES_PER_NOTE * 4) visits.push(visit);
+    });
+  }
+  return visits;
+}
 const COLUMNS: readonly ColumnKey[] = ['nv', 'fx1', 'fx2', 'fx3'];
 
 /** The part of a row that one column's playhead plays. */
@@ -166,6 +190,7 @@ export function buildTrigTableChanges(
   tic: number,
   tickSeconds: number,
   windowSeconds: number,
+  onVisit?: (visit: TableVisit) => void,
 ): VoiceModulation[] {
   const wrap = (row: number) => ((row % length) + length) % length;
   const heads = COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic) }));
@@ -179,6 +204,7 @@ export function buildTrigTableChanges(
     COLUMNS.forEach((column, index) => {
       const head = heads[index];
       if (head.tick !== now) return;
+      onVisit?.({ column: index, row: head.row, tick: now });
       const step = steps[head.row];
       const change = tableRowToModulation(columnPart(step, column), now * tickSeconds, tickSeconds);
       if (change && changes.length < MAX_TABLE_CHANGES_PER_NOTE) changes.push(change);

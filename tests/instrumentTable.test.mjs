@@ -11,6 +11,7 @@ const bundle = await build({
       "export { projectController, freeTableNumber, freeTableLabel, MAX_FREE_TABLES } from './src/project/projectController.ts';",
       "export { trackerBridge } from './src/tracker/trackerBridge.ts';",
       "export * from './src/tracker/tableModulation.ts';",
+      "export * as playhead from './src/tracker/tablePlayhead.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -20,7 +21,7 @@ const bundle = await build({
 const {
   audioEngine, projectController, trackerBridge,
   buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation,
-  MAX_TABLE_CHANGES_PER_NOTE, freeTableNumber, freeTableLabel, MAX_FREE_TABLES,
+  MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const row = (pitch = null, volume = null, extra = {}) => ({ pitch, volume, ...extra });
@@ -313,4 +314,19 @@ test('column flow commands are validated (Stage 4.4d-3)', () => {
   for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 255 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 1 }]) {
     assert.throws(() => projectController.updatePadTableStep('D3', 0, { fx1Flow: bad }), /Table/);
   }
+});
+
+test('the table window can read where each column is playing (Stage 4.4d-3b)', () => {
+  const table = { start: 'trig', length: 4, steps: [row(1), row(2, null, { fx1Flow: { code: 'HOP', value: 1 } }), row(3), row(4)] };
+  playhead.recordTableRun('pad:T1', table, 1, 10, 0.01, 0.06);
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 9.99).rows, [null, null, null, null], 'nothing before the note');
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10).rows, [0, 0, 0, 0], 'every column starts on row 1');
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.015).rows, [1, 1, 1, 1]);
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.025).rows, [2, 0, 2, 2], 'FX1 hops back while the others run on');
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.035).rows, [3, 1, 3, 3]);
+  const after = playhead.tableRowsAt('pad:T1', 11);
+  assert.equal(after.playing, false, 'stopped after the note');
+  assert.deepEqual(after.rows, [1, 1, 1, 1], 'a stopped view stays where the playheads ended');
+  playhead.recordTableRun('pad:T2', { start: 'grid', steps: [row(1)] }, 1, 0, 0.01, 1);
+  assert.equal(playhead.tableRowsAt('pad:T2', 0.5), null, 'GRID tables show no playhead');
 });

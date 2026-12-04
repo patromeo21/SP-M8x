@@ -9,6 +9,7 @@ import { computeNormalizeGain } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
 import { resolveModulators, tickSeconds } from '../project/instruments';
 import { buildInstrumentTableModulation, noteWindowSeconds } from '../tracker/tableModulation';
+import { padTableKey, recordTableRun } from '../tracker/tablePlayhead';
 import { deletePads, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 import { gridSliceMarkers, gridSliceRanges, sliceRange } from './gridSlices';
@@ -495,6 +496,15 @@ export function usePadBank(): PadBankApi {
         chokeGroup: padProjectMeta?.chokeGroup ?? null,
         trackIndex: padProjectMeta?.targetTrack ?? 0,
       });
+      if (voiceId) {
+        // Show the table playheads in the table window (Stage 4.4d-3b); display only.
+        const startedAt = audioEngine.getContext()?.currentTime;
+        if (startedAt !== undefined) {
+          recordTableRun(padTableKey(padId), instrument.table, instrument.tableTic, startedAt, tickSeconds(bpm),
+            noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
+              current.pitch + semitoneOffset, isLoop || triggerMode === 'gate'));
+        }
+      }
       if (voiceId && onTriggered) {
         const context = audioEngine.getContext();
         if (context) {

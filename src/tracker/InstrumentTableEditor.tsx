@@ -7,6 +7,8 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { audioEngine } from '../audio/audioEngine';
+import { freeTableKey, padTableKey, tableRowsAt } from './tablePlayhead';
 import {
   MAX_HOP_COUNT,
   freeTableLabel,
@@ -111,11 +113,15 @@ const CODE_KEY = { 1: 'fx', 2: 'fx2', 3: 'fx3' } as const;
 const VALUE_KEY = { 1: 'fxValue', 2: 'fx2Value', 3: 'fx3Value' } as const;
 
 /** One FX cell: a sound FX, or this column's own TIC or HOP (Stage 4.4d-3). */
-function FxCell({ slot, index, step, edit }: {
+const LIT = { 1: 'outline outline-2 outline-cyan-400 rounded', 2: 'outline outline-2 outline-fuchsia-400 rounded', 3: 'outline outline-2 outline-emerald-400 rounded' } as const;
+
+function FxCell({ slot, index, step, edit, lit = false }: {
   slot: FxSlot;
   index: number;
   step: TableStep;
   edit: (index: number, changes: Partial<TableStep>) => void;
+  /** This column's playhead is on this row. */
+  lit?: boolean;
 }) {
   const flow = step[FLOW_KEY[slot]];
   const sound = slot === 3 ? punchFx(step.fx3) : voiceFx(slot === 1 ? (step.reset ? 'OFF' : step.fx) : step.fx2);
@@ -124,7 +130,7 @@ function FxCell({ slot, index, step, edit }: {
   const label = `Instrument table FX${slot} row ${index + 1}`;
   const flowMax = flow?.code === 'TIC' ? 254 : MAX_TABLE_ROWS;
   return (
-    <div className="flex items-center gap-1 min-w-0">
+    <div className={`flex items-center gap-1 min-w-0 ${lit ? LIT[slot] : ''}`}>
       <select aria-label={label} className={`${fieldClass} flex-1`} value={value}
         onChange={(event) => {
           const code = event.target.value;
@@ -181,6 +187,36 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
   const [clipboard, setClipboard] = useState<TableStep | null>(null);
   useEffect(() => projectController.subscribe(() => setRevision((value) => value + 1)), []);
 
+  // Playheads (Stage 4.4d-3b): which row each column is on, read against the audio clock.
+  const [heads, setHeads] = useState<(number | null)[]>([null, null, null, null]);
+  const [playing, setPlaying] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const runKey = target.kind === 'pad' ? padTableKey(target.padId) : freeTableKey(target.tableId);
+  useEffect(() => {
+    let frame = 0;
+    let last = '';
+    const tick = () => {
+      const context = audioEngine.getContext();
+      const now = context ? tableRowsAt(runKey, context.currentTime) : null;
+      const rows = now?.rows ?? [null, null, null, null];
+      const signature = `${rows.join(',')}|${now?.playing ? 1 : 0}`;
+      if (signature !== last) {
+        last = signature;
+        setHeads(rows);
+        setPlaying(Boolean(now?.playing));
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [runKey]);
+  // The view follows the pitch/volume playhead page by page, while playing and after it stops.
+  useEffect(() => {
+    if (!follow) return;
+    const row = heads[0] ?? heads.find((value) => value !== null) ?? null;
+    if (row !== null) setPage(Math.floor(row / ROWS_PER_PAGE));
+  }, [heads, follow]);
+
   const access = tableAccess(target, auditionPadId);
   if (!access) return <p className="text-zinc-400">That table no longer exists.</p>;
   const { length } = access;
@@ -208,11 +244,20 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           </span>
         )}
         <label className="control-block">PAGE <select aria-label="Instrument table page" className={fieldClass} value={currentPage}
-          onChange={(event) => { setPage(Number(event.target.value)); setSelectedRow(null); }}>
+          onChange={(event) => { setFollow(false); setPage(Number(event.target.value)); setSelectedRow(null); }}>
           {Array.from({ length: pageCount }, (_, index) => (
             <option key={index} value={index}>{index + 1} · {index * ROWS_PER_PAGE + 1}-{Math.min((index + 1) * ROWS_PER_PAGE, length)}</option>
           ))}
         </select></label>
+        <button type="button" aria-pressed={follow} className={`${buttonClass} ${follow ? 'border-amber-400/80 text-amber-300' : ''}`}
+          onClick={() => setFollow((value) => !value)}>FOLLOW</button>
+        <span role="status" aria-label="Table playheads" className={`tabular-nums text-[11px] ${playing ? 'text-zinc-100' : 'text-zinc-500'}`}>
+          {playing ? '▶' : '■'}{' '}
+          <span className="text-amber-300">P {heads[0] === null ? '--' : heads[0] + 1}</span>{' · '}
+          <span className="text-cyan-300">FX1 {heads[1] === null ? '--' : heads[1] + 1}</span>{' · '}
+          <span className="text-fuchsia-300">FX2 {heads[2] === null ? '--' : heads[2] + 1}</span>{' · '}
+          <span className="text-emerald-300">FX3 {heads[3] === null ? '--' : heads[3] + 1}</span>
+        </span>
         {onAudition && auditionPadId && (
           <button type="button" className={`${buttonClass} border-emerald-500/70 text-emerald-300`}
             aria-label={`Audition ${padName} with its table`} onClick={() => onAudition(auditionPadId)}>
@@ -254,20 +299,20 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
                 className={`tabular-nums px-1 py-1 border rounded ${selected ? 'border-cyan-300 text-cyan-200' : 'border-zinc-700 text-zinc-300'}`}>
                 {label}
               </button>
-              <select aria-label={`Instrument table pitch row ${index + 1}`} className={fieldClass} value={step.pitch ?? ''}
+              <select aria-label={`Instrument table pitch row ${index + 1}`} className={`${fieldClass} ${heads[0] === index ? 'outline outline-2 outline-amber-400' : ''}`} value={step.pitch ?? ''}
                 onChange={(event) => edit(index, { pitch: event.target.value === '' ? null : Number(event.target.value) })}>
                 <option value="">HOLD</option>
                 {Array.from({ length: 49 }, (_, i) => i - 24).map((value) => <option key={value} value={value}>{value > 0 ? `+${value}` : value}</option>)}
               </select>
-              <label className="flex items-center gap-1 min-w-0">
+              <label className={`flex items-center gap-1 min-w-0 ${heads[0] === index ? 'outline outline-2 outline-amber-400 rounded' : ''}`}>
                 <input aria-label={`Instrument table volume row ${index + 1}`} type="range" min="0" max="127" step="1" className="w-full min-w-0"
                   value={step.volume ?? 127} onChange={(event) => edit(index, { volume: Number(event.target.value) })} />
                 <button type="button" className="tabular-nums shrink-0" aria-label={`Set instrument table volume row ${index + 1} to hold`}
                   onClick={() => edit(index, { volume: null })}>{step.volume ?? 'H'}</button>
               </label>
-              <FxCell slot={1} index={index} step={step} edit={edit} />
-              <FxCell slot={2} index={index} step={step} edit={edit} />
-              <FxCell slot={3} index={index} step={step} edit={edit} />
+              <FxCell slot={1} index={index} step={step} edit={edit} lit={heads[1] === index} />
+              <FxCell slot={2} index={index} step={step} edit={edit} lit={heads[2] === index} />
+              <FxCell slot={3} index={index} step={step} edit={edit} lit={heads[3] === index} />
               <div className="flex items-center gap-1 min-w-0">
                 <select aria-label={`Instrument table flow row ${index + 1}`} className={`${fieldClass} flex-1`} value={step.flow?.code ?? 'OFF'}
                   onChange={(event) => {
