@@ -8,6 +8,8 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  freeTableLabel,
+  freeTableNumber,
   projectController,
   type PunchInSlotFxCode,
   type TableStep,
@@ -40,30 +42,87 @@ function fxRange(code: VoiceSlotFxCode | PunchInSlotFxCode): { min: number; max:
   return code === 'PS' ? { min: -24, max: 24, fallback: 0 } : { min: 0, max: 127, fallback: 64 };
 }
 
+/** Which table the window edits: the selected pad's own table, or a free table from the pool (Stage 4.4d-2). */
+export type TableTarget = { kind: 'pad'; padId: string; padName: string } | { kind: 'free'; tableId: number };
+
 interface InstrumentTableEditorProps {
-  padId: string;
-  padName: string;
+  target: TableTarget;
+  /** The pad AUDITION plays (a free table is heard through the selected pad). */
+  auditionPadId?: string;
   onAudition?: (padId: string) => void;
 }
 
-export function InstrumentTableEditor({ padId, padName, onAudition }: InstrumentTableEditorProps) {
+interface TableAccess {
+  title: string;
+  start: 'trig' | 'grid';
+  tic: number;
+  steps: readonly TableStep[];
+  length: number;
+  lengthEditable: boolean;
+  edit: (index: number, changes: Partial<TableStep>) => void;
+  setRow: (index: number, step: TableStep) => void;
+  insertRow: (index: number) => void;
+  deleteRow: (index: number) => void;
+  setLength: (rows: number) => void;
+}
+
+function tableAccess(target: TableTarget, auditionPadId: string | undefined): TableAccess | null {
+  if (target.kind === 'pad') {
+    const { padId } = target;
+    const instrument = projectController.getPadInstrument(padId);
+    const table = instrument.table;
+    return {
+      title: `${padId} · ${target.padName}`,
+      start: table?.start ?? 'trig',
+      tic: instrument.tableTic,
+      steps: table?.steps ?? [],
+      length: table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH,
+      lengthEditable: true,
+      edit: (index, changes) => projectController.updatePadTableStep(padId, index, changes),
+      setRow: (index, step) => projectController.setPadTableRow(padId, index, step),
+      insertRow: (index) => projectController.insertPadTableRow(padId, index),
+      deleteRow: (index) => projectController.deletePadTableRow(padId, index),
+      setLength: (rows) => projectController.setPadTableLength(padId, rows),
+    };
+  }
+  const table = projectController.getTables().find((item) => item.id === target.tableId);
+  if (!table) return null;
+  const start = table.start ?? 'grid';
+  const tic = auditionPadId ? projectController.getPadInstrument(auditionPadId).tableTic : 1;
+  return {
+    title: `${freeTableLabel(table.id)} · FREE`,
+    start,
+    tic,
+    steps: table.steps,
+    length: start === 'trig' ? instrumentTableLength(table) : table.steps.length,
+    lengthEditable: start === 'trig',
+    edit: (index, changes) => projectController.updateTableStep(table.id, index, changes),
+    setRow: (index, step) => projectController.setTableRow(table.id, index, step),
+    insertRow: (index) => projectController.insertTableRow(table.id, index),
+    deleteRow: (index) => projectController.deleteTableRow(table.id, index),
+    setLength: (rows) => projectController.setTableLength(table.id, rows),
+  };
+}
+
+export function InstrumentTableEditor({ target, auditionPadId, onAudition }: InstrumentTableEditorProps) {
   const [, setRevision] = useState(0);
   const [page, setPage] = useState(0);
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const [clipboard, setClipboard] = useState<TableStep | null>(null);
   useEffect(() => projectController.subscribe(() => setRevision((value) => value + 1)), []);
 
-  const instrument = projectController.getPadInstrument(padId);
-  const table = instrument.table;
-  const length = table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH;
+  const access = tableAccess(target, auditionPadId);
+  if (!access) return <p className="text-zinc-400">That table no longer exists.</p>;
+  const { length } = access;
+  const padName = target.kind === 'pad' ? target.padName : (target.kind === 'free' ? freeTableLabel(target.tableId) : '');
   const pageCount = Math.max(1, Math.ceil(length / ROWS_PER_PAGE));
   const currentPage = Math.min(page, pageCount - 1);
   const firstRow = currentPage * ROWS_PER_PAGE;
   const lastRow = Math.min(MAX_TABLE_ROWS, firstRow + ROWS_PER_PAGE);
 
-  const edit = (index: number, changes: Partial<TableStep>) => projectController.updatePadTableStep(padId, index, changes);
-  const rowAt = (index: number): TableStep => table?.steps[index] ?? { pitch: null, volume: null };
-  const hasRows = (table?.steps.length ?? 0) > 0;
+  const edit = access.edit;
+  const rowAt = (index: number): TableStep => access.steps[index] ?? { pitch: null, volume: null };
+  const hasRows = access.steps.length > 0;
 
   const setFxValue = (index: number, key: 'fxValue' | 'fx2Value' | 'fx3Value', code: VoiceSlotFxCode | PunchInSlotFxCode, raw: number) => {
     const { min, max, fallback } = fxRange(code);
@@ -76,24 +135,27 @@ export function InstrumentTableEditor({ padId, padName, onAudition }: Instrument
   lengthOptions.sort((a, b) => a - b);
 
   return (
-    <div className="instrument-table-editor flex-1 min-h-0 flex flex-col gap-2" aria-label={`Instrument table for ${padName}`}>
+    <div className="instrument-table-editor flex-1 min-h-0 flex flex-col gap-2" aria-label={`Table for ${padName}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span role="status" className="text-cyan-300">
-          {padId} · {padName} · {(table?.start ?? 'trig').toUpperCase()} · TIC {instrument.tableTic}
+          {access.title} · {access.start.toUpperCase()} · TIC {access.tic}
+          {target.kind === 'free' ? ` · TABLE ${freeTableNumber(target.tableId)}` : ''}
         </span>
-        <label className="control-block">LEN <select aria-label="Instrument table length" className={fieldClass} value={length}
-          onChange={(event) => projectController.setPadTableLength(padId, Number(event.target.value))}>
-          {lengthOptions.map((rows) => <option key={rows} value={rows}>{rows}</option>)}
-        </select></label>
+        {access.lengthEditable && (
+          <label className="control-block">LEN <select aria-label="Instrument table length" className={fieldClass} value={length}
+            onChange={(event) => access.setLength(Number(event.target.value))}>
+            {lengthOptions.map((rows) => <option key={rows} value={rows}>{rows}</option>)}
+          </select></label>
+        )}
         <label className="control-block">PAGE <select aria-label="Instrument table page" className={fieldClass} value={currentPage}
           onChange={(event) => { setPage(Number(event.target.value)); setSelectedRow(null); }}>
           {Array.from({ length: pageCount }, (_, index) => (
             <option key={index} value={index}>{index + 1} · {index * ROWS_PER_PAGE + 1}-{Math.min((index + 1) * ROWS_PER_PAGE, length)}</option>
           ))}
         </select></label>
-        {onAudition && (
+        {onAudition && auditionPadId && (
           <button type="button" className={`${buttonClass} border-emerald-500/70 text-emerald-300`}
-            aria-label={`Audition ${padName} with its table`} onClick={() => onAudition(padId)}>
+            aria-label={`Audition ${padName} with its table`} onClick={() => onAudition(auditionPadId)}>
             AUDITION
           </button>
         )}
@@ -104,13 +166,13 @@ export function InstrumentTableEditor({ padId, padName, onAudition }: Instrument
         <button type="button" className={buttonClass} disabled={selectedRow === null}
           onClick={() => { if (selectedRow !== null) setClipboard({ ...rowAt(selectedRow) }); }}>COPY</button>
         <button type="button" className={buttonClass} disabled={selectedRow === null || clipboard === null}
-          onClick={() => { if (selectedRow !== null && clipboard) projectController.setPadTableRow(padId, selectedRow, { ...clipboard }); }}>PASTE</button>
+          onClick={() => { if (selectedRow !== null && clipboard) access.setRow(selectedRow, { ...clipboard }); }}>PASTE</button>
         <button type="button" className={buttonClass} disabled={selectedRow === null || !hasRows}
-          onClick={() => { if (selectedRow !== null) projectController.setPadTableRow(padId, selectedRow, { pitch: null, volume: null }); }}>CLEAR</button>
+          onClick={() => { if (selectedRow !== null) access.setRow(selectedRow, { pitch: null, volume: null }); }}>CLEAR</button>
         <button type="button" className={buttonClass} disabled={selectedRow === null || !hasRows}
-          onClick={() => { if (selectedRow !== null) projectController.insertPadTableRow(padId, selectedRow); }}>INSERT</button>
+          onClick={() => { if (selectedRow !== null) access.insertRow(selectedRow); }}>INSERT</button>
         <button type="button" className={buttonClass} disabled={selectedRow === null || !hasRows}
-          onClick={() => { if (selectedRow !== null) projectController.deletePadTableRow(padId, selectedRow); }}>DELETE</button>
+          onClick={() => { if (selectedRow !== null) access.deleteRow(selectedRow); }}>DELETE</button>
       </div>
 
       <div className="table-grid-scroll table-sequencer-list relative flex-1 min-h-0 overflow-y-auto" aria-label="Instrument table rows">
@@ -192,7 +254,7 @@ export function InstrumentTableEditor({ padId, padName, onAudition }: Instrument
                 <select aria-label={`Instrument table flow row ${index + 1}`} className={`${fieldClass} flex-1`} value={step.flow?.code ?? 'OFF'}
                   onChange={(event) => {
                     const code = event.target.value;
-                    edit(index, { flow: code === 'TIC' ? { code: 'TIC', value: instrument.tableTic } : code === 'THO' ? { code: 'THO', value: 1 } : undefined });
+                    edit(index, { flow: code === 'TIC' ? { code: 'TIC', value: access.tic } : code === 'THO' ? { code: 'THO', value: 1 } : undefined });
                   }}>
                   <option value="OFF">OFF</option>
                   <option value="TIC">TIC</option>

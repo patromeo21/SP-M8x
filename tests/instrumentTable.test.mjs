@@ -8,7 +8,7 @@ const bundle = await build({
   stdin: {
     contents: [
       "export { audioEngine } from './src/audio/audioEngine.ts';",
-      "export { projectController } from './src/project/projectController.ts';",
+      "export { projectController, freeTableNumber, freeTableLabel, MAX_FREE_TABLES } from './src/project/projectController.ts';",
       "export { trackerBridge } from './src/tracker/trackerBridge.ts';",
       "export * from './src/tracker/tableModulation.ts';",
     ].join('\n'),
@@ -20,7 +20,7 @@ const bundle = await build({
 const {
   audioEngine, projectController, trackerBridge,
   buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation,
-  MAX_TABLE_CHANGES_PER_NOTE,
+  MAX_TABLE_CHANGES_PER_NOTE, freeTableNumber, freeTableLabel, MAX_FREE_TABLES,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const row = (pitch = null, volume = null, extra = {}) => ({ pitch, volume, ...extra });
@@ -229,4 +229,55 @@ test('table flow commands are validated (Stage 4.4d)', () => {
   assert.deepEqual(projectController.getPadInstrumentTable('D2').steps[0].flow, { code: 'TIC', value: 254 }, 'a refused flow changes nothing');
   projectController.updatePadTableStep('D2', 0, { flow: undefined });
   assert.equal(projectController.getPadInstrumentTable('D2').steps[0].flow, undefined, 'flow can be cleared');
+});
+
+test('one table pool: free tables are numbered 128-255, shared by every track (Stage 4.4d-2)', () => {
+  assert.equal(freeTableNumber(1), 128);
+  assert.equal(freeTableLabel(128), 'T255');
+  const before = projectController.getTables().length;
+  projectController.setSelectedTrackIndex(2);
+  const id = projectController.createTable();
+  const table = projectController.getTables().find((item) => item.id === id);
+  assert.deepEqual([table.start, table.length, table.name], ['trig', 16, freeTableLabel(id)], 'a new free table starts at the note, 16 rows');
+  projectController.setSelectedTrackIndex(5);
+  projectController.updateTableStep(id, 0, { pitch: 3 }, 5);
+  assert.equal(table.steps[0].pitch, 3, 'any track can edit a free table');
+  projectController.updateTableStep(id, 20, { pitch: -1 });
+  assert.equal(table.length, 32, 'editing past LEN extends it');
+  projectController.setTableLength(id, 16);
+  assert.equal(table.steps[20].pitch, -1, 'shortening keeps hidden rows');
+  projectController.setTableRow(id, 1, { pitch: 7, volume: 90 });
+  projectController.insertTableRow(id, 0);
+  assert.deepEqual([table.steps[1].pitch, table.steps[2].pitch, table.steps.length], [3, 7, 512], 'insert keeps the table size');
+  projectController.deleteTableRow(id, 0);
+  assert.deepEqual([table.steps[0].pitch, table.steps.length], [3, 512], 'delete keeps the table size');
+  assert.throws(() => projectController.setTableLength(id, 0), /Table length/);
+  assert.equal(projectController.getTables().length, before + 1);
+  projectController.setSelectedTrackIndex(0);
+});
+
+test('a free TRIG table on a phrase step runs from the note at the sound\'s TIC (Stage 4.4d-2)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const triggered = [];
+  const instrument = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 2, table: null };
+  const freeTable = { id: 9, name: 'T136', trackIndex: 0, start: 'trig', length: 2, steps: [row(5), row(-3)] };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { triggered.push(options); return 'voice'; };
+    projectController.getPadInstrument = () => instrument;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [freeTable] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    const tick = 0.125 / 8;
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tableId: 9 }, 1, 0, undefined, 0.125, false, 5);
+    assert.deepEqual(triggered[0].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 5], [2, -3], [4, 5]],
+      'row 0 on the note whatever step it is on, then every 2 ticks, wrapping at LEN');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
 });

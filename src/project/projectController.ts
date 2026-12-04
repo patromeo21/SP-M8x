@@ -114,11 +114,23 @@ export interface TableStep {
 export interface TrackerTable {
   id: number;
   name: string;
+  /** The track the table was made on. Kept for old saves only; tables are shared by all tracks (Stage 4.4d-2). */
   trackIndex: number;
   /** Where the first row plays (Stage 4.4a). Tables saved before 4.4 are GRID: locked to the song position. */
   start?: TableStart;
   steps: TableStep[];
+  /** TRIG tables: rows that play before the wrap (Stage 4.4d-2). GRID tables always use all their rows. */
+  length?: number;
 }
+
+/**
+ * One table pool, numbered like the M8 (Stage 4.4d-2): tables 0-127 belong to the 128 sounds,
+ * 128-255 are free tables. A free table's number is 127 + its stored id, so old saves keep their ids.
+ */
+export const FREE_TABLE_BASE = 128;
+export const MAX_FREE_TABLES = 128;
+export const freeTableNumber = (tableId: number): number => FREE_TABLE_BASE - 1 + tableId;
+export const freeTableLabel = (tableId: number): string => `T${freeTableNumber(tableId)}`;
 
 export interface Pattern {
   id: number;
@@ -506,6 +518,7 @@ function normalizeTablePages(state: ProjectState): boolean {
     } else if (!validTrack(table.trackIndex)) {
       throw new Error('Invalid table track index.');
     }
+    if (table.length !== undefined) validateTableLength(table.length);
     // Tables saved before Stage 4.4 stay locked to the song position.
     if (table.start === undefined) {
       table.start = 'grid';
@@ -574,7 +587,7 @@ function normalizeTablePages(state: ProjectState): boolean {
 
 /** Validates and normalizes edits to one table row. Throws on an invalid value. */
 /** Editing a row past LEN makes it play: LEN grows to the next 16 rows. */
-function extendTableToRow(table: InstrumentTable, stepIndex: number): void {
+function extendTableToRow(table: Pick<InstrumentTable, 'steps' | 'length'>, stepIndex: number): void {
   if (stepIndex >= instrumentTableLength(table)) {
     table.length = Math.min(MAX_TABLE_ROWS, Math.ceil((stepIndex + 1) / 16) * 16);
   }
@@ -1382,7 +1395,6 @@ class ProjectController {
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
     const table = this.getTables().find((item) => item.id === tableId);
     if (!table) return 0;
-    if (table.trackIndex !== trackIndex) throw new Error('Table is bound to a different track.');
     const rows: TableRowRecord[] = table.steps.map((step, idx) => ({
       tableStep: idx,
       padId:
@@ -1630,15 +1642,66 @@ class ProjectController {
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
     const tables = this.state.tracker.tables ?? (this.state.tracker.tables = []);
     const id = tables.reduce((max, table) => Math.max(max, table.id), 0) + 1;
+    if (id > MAX_FREE_TABLES) throw new Error(`The table pool holds ${MAX_FREE_TABLES} free tables.`);
+    // New free tables start at the note, M8 style (Stage 4.4d-2); old ones stay GRID.
     tables.push({
       id,
-      name: `Table ${String(id).padStart(2, '0')}`,
+      name: freeTableLabel(id),
       trackIndex,
-      start: 'grid',
+      start: 'trig',
+      length: DEFAULT_TABLE_LENGTH,
       steps: Array.from({ length: TABLE_PAGE_TICKS * TABLE_PAGES }, () => ({ pitch: null, volume: null })),
     });
     this.notify();
     return id;
+  }
+
+  private getFreeTable(tableId: number): TrackerTable {
+    const table = this.getTables().find((item) => item.id === tableId);
+    if (!table) throw new Error(`No table ${freeTableLabel(tableId)}.`);
+    return table;
+  }
+
+  /** LEN of a free TRIG table; rows past it keep their data. */
+  public setTableLength(tableId: number, length: number): void {
+    this.assertWritable();
+    validateTableLength(length);
+    const table = this.getFreeTable(tableId);
+    if (table.start !== 'trig') throw new Error('GRID tables always play all their rows.');
+    table.length = length;
+    this.notify();
+  }
+
+  /** Replaces a whole row of a free table (paste and clear). */
+  public setTableRow(tableId: number, stepIndex: number, step: TableStep): void {
+    this.assertWritable();
+    const table = this.getFreeTable(tableId);
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= table.steps.length) {
+      throw new Error(`Table row must be 0 to ${table.steps.length - 1}.`);
+    }
+    table.steps[stepIndex] = { pitch: null, volume: null, ...sanitizeTableStepChanges(step) };
+    if (table.start === 'trig') extendTableToRow(table, stepIndex);
+    this.notify();
+  }
+
+  /** Inserts an empty row in a free table; the last row drops off so the table keeps its size. */
+  public insertTableRow(tableId: number, stepIndex: number): void {
+    this.assertWritable();
+    const table = this.getFreeTable(tableId);
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= table.steps.length) return;
+    table.steps.splice(stepIndex, 0, { pitch: null, volume: null });
+    table.steps.length -= 1;
+    this.notify();
+  }
+
+  /** Deletes a row of a free table; an empty row fills in at the end. */
+  public deleteTableRow(tableId: number, stepIndex: number): void {
+    this.assertWritable();
+    const table = this.getFreeTable(tableId);
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= table.steps.length) return;
+    table.steps.splice(stepIndex, 1);
+    table.steps.push({ pitch: null, volume: null });
+    this.notify();
   }
 
   public updateTableStep(
@@ -1650,11 +1713,11 @@ class ProjectController {
     this.assertWritable();
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
     const table = this.getTables().find((item) => item.id === tableId);
-    if (table && table.trackIndex !== trackIndex) throw new Error('Table is bound to a different track.');
     const step = table?.steps[stepIndex];
     if (!step) return;
     const sanitizedChanges = sanitizeTableStepChanges(changes);
     Object.assign(step, sanitizedChanges);
+    if (table?.start === 'trig') extendTableToRow(table, stepIndex);
     this.notify();
   }
 
@@ -1662,7 +1725,6 @@ class ProjectController {
     this.assertWritable();
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
     const table = this.getTables().find((item) => item.id === tableId);
-    if (table && table.trackIndex !== trackIndex) throw new Error('Table is bound to a different track.');
     if (!table) return;
     let changed = false;
     for (const index of new Set(stepIndices)) {

@@ -7,6 +7,7 @@ import {
   type TrackerStepItem,
   type TrackerTable,
   type VoiceSlotFxCode,
+  freeTableLabel,
 } from '../project/projectController';
 import type { PadSlot } from '../sampler/usePadBank';
 import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
@@ -123,7 +124,8 @@ export function PhraseTableEditor({
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
   contextLock = false, onToggleContextLock, tableWindow: externalTableWindow, onTableWindowChange, onAuditionPad,
 }: EditorProps) {
-  const [tableKind, setTableKind] = useState<'sound' | 'grid'>('sound');
+  // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
+  const [tableView, setTableView] = useState<'sound' | number>('sound');
   const [tableId, setTableId] = useState<number | null>(null);
   const [trackIndex, setTrackIndex] = useState(() => projectController.getSelectedTrackIndex());
   const [selectedClearPadIds, setSelectedClearPadIds] = useState<string[]>([]);
@@ -138,8 +140,12 @@ export function PhraseTableEditor({
   const state = projectController.getState();
   const patternIndex = state.settings.activePatternIndex;
   const pattern = state.tracker.patterns[patternIndex];
-  const tables = projectController.getTables(trackIndex);
-  const table = tables.find((item) => item.id === tableId) ?? tables[0];
+  const tables = projectController.getTables();
+  const selectedFree = typeof tableView === 'number' ? tables.find((item) => item.id === tableView) : undefined;
+  const freeIsGrid = selectedFree !== undefined && (selectedFree.start ?? 'grid') === 'grid';
+  // The old track-table window still edits tables saved as GRID; it no longer picks tables itself.
+  const table = freeIsGrid ? selectedFree : undefined;
+  void tableId;
   const delayedSteps = useMemo(() => getGrooveDelayedSteps(groovePreset), [groovePreset]);
   const populatedPads = useMemo(() => Object.values(slots).filter((slot) => Boolean(slot.sampleKey || slot.buffer)), [slots]);
 
@@ -271,19 +277,16 @@ export function PhraseTableEditor({
           </>
         ) : (
           <>
-            <label className="control-block">TABLE <select aria-label="Table kind" className={fieldClass} value={tableKind}
-              onChange={(event) => setTableKind(event.target.value as 'sound' | 'grid')}>
-              <option value="sound">SOUND</option>
-              <option value="grid">GRID TRACK</option>
+            <label className="control-block">TABLE <select aria-label="Table" className={fieldClass} value={String(tableView)}
+              onChange={(event) => setTableView(event.target.value === 'sound' ? 'sound' : Number(event.target.value))}>
+              <option value="sound">SOUND{effectiveLinkedPad ? ` ${effectiveLinkedPad.padId}` : ''}</option>
+              {tables.map((item) => (
+                <option key={item.id} value={item.id}>{freeTableLabel(item.id)}{(item.start ?? 'grid') === 'grid' ? ' GRID' : ''}</option>
+              ))}
             </select></label>
-            {tableKind === 'grid' && (<>
-            <label className="control-block">TBL <select aria-label="Active table" className={fieldClass} value={table?.id ?? ''}
-              onChange={(event) => setTableId(Number(event.target.value))}>
-              {!table && <option value="">NONE</option>}
-              {tables.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>
-            <button type="button" aria-label="New table" className={buttonClass}
-              onClick={() => setTableId(projectController.createTable(trackIndex))}>＋</button>
+            <button type="button" aria-label="New free table" className={buttonClass}
+              onClick={() => setTableView(projectController.createTable(trackIndex))}>＋</button>
+            {freeIsGrid && (<>
             <button type="button" className={`${buttonClass} border-amber-500/70 text-amber-300`}
               aria-label={selectedClearPadIds.length > 0 ? 'Clear table for selected pads' : 'Clear full table'}
               disabled={!table} onClick={handleClearTable}>
@@ -342,13 +345,17 @@ export function PhraseTableEditor({
             updateTableWindow((prev) => (contextLock ? prev : latchTableRowToMicroOffset(prev, phraseStepIndex, microOffset, 8, totalTableSteps)))
           }
         />
-      ) : tableKind === 'sound' ? (
+      ) : tableView === 'sound' ? (
         effectiveLinkedPad ? (
-          <InstrumentTableEditor key={effectiveLinkedPad.padId} padId={effectiveLinkedPad.padId}
-            padName={effectiveLinkedPad.name} onAudition={onAuditionPad} />
+          <InstrumentTableEditor key={effectiveLinkedPad.padId}
+            target={{ kind: 'pad', padId: effectiveLinkedPad.padId, padName: effectiveLinkedPad.name }}
+            auditionPadId={effectiveLinkedPad.padId} onAudition={onAuditionPad} />
         ) : (
           <p className="text-zinc-400">Select a pad to edit its sound table.</p>
         )
+      ) : selectedFree && !freeIsGrid ? (
+        <InstrumentTableEditor key={`free-${selectedFree.id}`} target={{ kind: 'free', tableId: selectedFree.id }}
+          auditionPadId={effectiveLinkedPad?.padId} onAudition={onAuditionPad} />
       ) : table ? (
         <TableRows
           key={`${table.id}-${trackIndex}`}
@@ -464,7 +471,7 @@ function PhraseRows({
               data-filled={step.tableId !== null ? 'true' : undefined}
               onChange={(e) => projectController.updateStep(patternIndex, index, { tableId: e.target.value ? Number(e.target.value) : null }, trackIndex)}>
               <option value="">---</option>
-              {projectController.getTables(trackIndex).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              {projectController.getTables().map((t) => <option key={t.id} value={t.id}>{freeTableLabel(t.id)}</option>)}
             </select>
             <select aria-label={`Phrase note step ${index + 1}`} className={fieldClass} value={step.note || '---'} disabled={!padId}
               data-filled={step.note && step.note !== '---' ? 'true' : undefined}

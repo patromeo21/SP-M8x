@@ -168,12 +168,22 @@ function buildTableModulation(
   tableId: number | null | undefined,
   stepIndex: number,
   stepDuration: number,
+  tableTic = 1,
+  windowSeconds = 0,
 ): VoiceModulation[] | undefined {
   if (tableId === null || tableId === undefined) return undefined;
   const tables = projectController.getState().tracker.tables;
   if (!Array.isArray(tables)) return undefined;
   const table = tables.find((item) => item.id === tableId);
   if (!table || !Array.isArray(table.steps) || table.steps.length === 0) return undefined;
+  // A free TRIG table runs from the note at the sound's TIC, like the sound's own table (Stage 4.4d-2).
+  if (table.start === 'trig') {
+    return buildInstrumentTableModulation(
+      { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
+      stepDuration / SUBTICKS_PER_STEP,
+      windowSeconds,
+    );
+  }
 
   const baseTick = getNormalizedTableStepIndex(stepIndex);
   const subTickSec = Math.max(0.001, stepDuration / SUBTICKS_PER_STEP);
@@ -271,17 +281,18 @@ export class TrackerBridge {
     const fx = toVoiceFxCommand(event?.fx ?? step.fx, event?.fxValue ?? step.fxValue);
     const fx2 = toVoiceFxCommand(event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value);
     const punchIn = toPunchInCommand(event?.fx3 ?? step.fx3, event?.fx3Value ?? step.fx3Value);
-    const trackTable = buildTableModulation(step.tableId, stepIndex, safeDuration);
     // The instrument's own table starts with the note (Stage 4.4b).
     const noteSemitones = (settings?.pitch ?? 0) + semitoneOffset;
+    const window = noteWindowSeconds(
+      (endFrame - startFrame) / sampleRate,
+      noteSemitones,
+      plyMode.endsWith('-loop') || triggerMode === 'gate',
+    );
+    const trackTable = buildTableModulation(step.tableId, stepIndex, safeDuration, instrument.tableTic, window);
     const instrumentTable = buildInstrumentTableModulation(
       instrument,
       safeDuration / SUBTICKS_PER_STEP,
-      noteWindowSeconds(
-        (endFrame - startFrame) / sampleRate,
-        noteSemitones,
-        plyMode.endsWith('-loop') || triggerMode === 'gate',
-      ),
+      window,
       stepIndex * SUBTICKS_PER_STEP,
     );
     const modulation = mergeVoiceModulation(instrumentTable, trackTable);

@@ -164,7 +164,8 @@ test('instruments own tables; old tables stay grid-locked (Stage 4.4a)', async (
     const { projectController } = await import(asModuleUrl(source));
     const created = projectController.createTable(0);
     projectController.updateTableStep(created, 0, { pitch: 7 });
-    assert.equal(projectController.getTables().find((table) => table.id === created).start, 'grid', 'new track tables stay grid until 4.4b');
+    const createdTable = projectController.getTables().find((table) => table.id === created);
+    assert.deepEqual([createdTable.start, createdTable.length], ['trig', 16], 'new free tables start at the note, 16 rows (Stage 4.4d-2)');
 
     assert.equal(projectController.getPadInstrumentTable('A1'), null, 'no table until one is edited');
     projectController.updatePadTableStep('A1', 2, { pitch: 12, volume: 100 });
