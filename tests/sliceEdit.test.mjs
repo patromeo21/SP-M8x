@@ -28,3 +28,22 @@ test('EVEN goes up to 128 slices (Stage 4.5a)', () => {
   assert.equal(gridSliceMarkers(0, 100, 12800, 128).length, 129);
   assert.throws(() => gridSliceMarkers(0, 100, 12800, 129), /2 to 128/);
 });
+
+const { padSliceNumber, noteSliceNumber, sliceIfPresent, SLICE_PAGES } = await load('src/sampler/sliceMapping.ts');
+
+test('SLI pads cover slices 1-64 across banks, PAGE 2 is 65-128; past the end is silent (Stage 4.5b)', () => {
+  assert.deepEqual(['A1', 'A16', 'B1', 'D16'].map((id) => padSliceNumber(id)), [1, 16, 17, 64]);
+  assert.deepEqual(['A1', 'D16'].map((id) => padSliceNumber(id, 1)), [65, 128]);
+  assert.equal(SLICE_PAGES, 2);
+  assert.equal(padSliceNumber('E1'), null);
+  assert.equal(padSliceNumber('A17'), null);
+  assert.equal(sliceIfPresent(17, 16), null, 'B1 on a 16-slice pad plays nothing');
+  assert.equal(sliceIfPresent(16, 16), 16);
+});
+
+test('SLICE NOTES: C-1 is slice 1 and up by semitones (Stage 4.5b)', () => {
+  assert.equal(noteSliceNumber(-36), 1, 'C-1');
+  assert.equal(noteSliceNumber(-35), 2, 'C#1');
+  assert.equal(noteSliceNumber(0), 37, 'C-4');
+  assert.equal(sliceIfPresent(noteSliceNumber(-37), 16), null, 'below C-1 plays nothing');
+});

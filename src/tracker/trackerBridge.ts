@@ -7,6 +7,7 @@ import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
+import { noteSliceNumber, sliceIfPresent } from '../sampler/sliceMapping';
 import {
   projectController,
   type TableStep,
@@ -321,7 +322,19 @@ export class TrackerBridge {
     const buffer = settings?.buffer ?? audioEngine.getPadBuffer(padId);
     if (!buffer || !ctx) return;
 
-    const semitoneOffset = noteToSemitoneOffset(note);
+    // SLICE NOTES (Stage 4.5b): the note picks a slice (C-1 = 1) and plays it at its own pitch;
+    // a note past the last slice plays nothing. A step's own slice number still wins.
+    const explicitSlice = step.sliceIndex ?? event?.sliceIndex;
+    let noteSlice: number | undefined;
+    if (projectController.getState().sampler.pads[padId]?.sliceNotes && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
+      const markers = settings?.sliceMarkers;
+      const sliceCount = Array.isArray(markers) && markers.length >= 2 ? markers.length - 1 : 0;
+      const slice = sliceIfPresent(noteSliceNumber(noteToSemitoneOffset(note)), sliceCount);
+      if (slice === null) return;
+      noteSlice = slice;
+    }
+    const sliceIndex = explicitSlice ?? noteSlice;
+    const semitoneOffset = noteSlice !== undefined ? 0 : noteToSemitoneOffset(note);
     const legacyMode = event?.playMode ?? settings?.playbackMode ?? 'one-shot';
     const isReversed = Boolean(event?.isReversed);
     const triggerMode = event?.triggerMode ??
@@ -339,7 +352,7 @@ export class TrackerBridge {
           ? Math.max(0, Math.min(1, step.velocity / 127))
           : 1;
 
-    const range = resolveEventRange(settings ?? {}, buffer, event, step.sliceIndex ?? event?.sliceIndex);
+    const range = resolveEventRange(settings ?? {}, buffer, event, sliceIndex);
     if (!range) return;
 
     const sampleRate = buffer.sampleRate || ctx.sampleRate || 44100;
@@ -381,7 +394,7 @@ export class TrackerBridge {
       volume: Math.max(0, Math.min(1, velocityNorm + (phraseSound?.volume ?? 0))),
       semitoneOffset: (settings?.pitch ?? 0) + semitoneOffset + (phraseSound?.semitones ?? 0),
       plyMode,
-      loopStartFrame: step.sliceIndex !== undefined || event?.sliceIndex !== undefined
+      loopStartFrame: sliceIndex !== undefined
         ? startFrame
         : event ? event.loopStartFrame : settings?.loopStartFrame,
       loop: plyMode.endsWith('-loop'),

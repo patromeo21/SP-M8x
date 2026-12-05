@@ -99,6 +99,8 @@ export interface PadProjectData {
   targetTrack: number;
   chokeGroup: number | null;
   sliActive: boolean;
+  /** SLICE NOTES (Stage 4.5b): phrase notes and the keyboard play slices, C-1 = slice 1. */
+  sliceNotes?: boolean;
   /** Legacy (before Stage 4.1a): moved into the pad's instrument on load. */
   volume?: number;
   /** Legacy (before Stage 4.1a): moved into the pad's instrument on load. */
@@ -486,6 +488,9 @@ function migrateProject(state: ProjectState): boolean {
           changed = true;
         } else if (typeof pad.sliActive !== 'boolean') {
           throw new Error(`Invalid SLI state for ${id}.`);
+        }
+        if (pad.sliceNotes !== undefined && typeof pad.sliceNotes !== 'boolean') {
+          throw new Error(`Invalid SLICE NOTES state for ${id}.`);
         }
         if (pad.targetTrack === undefined) {
           pad.targetTrack = 0;

@@ -1,3 +1,4 @@
+import { SLICE_PAGES, noteSliceNumber, padSliceNumber, sliceIfPresent } from './sliceMapping';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PadBankApi, type PadSlot } from './usePadBank';
 import type { BankId } from '../project/projectController';
@@ -22,6 +23,12 @@ export interface PadBankManagerProps {
   updatePad: PadBankApi['updatePad'];
   sliActive: boolean;
   setSliActive: (active: boolean) => void;
+  /** SLICE NOTES on the selected pad (Stage 4.5b): the chromatic keys play its slices, C-1 = 1. */
+  sliceNotes?: boolean;
+  setSliceNotes?: (on: boolean) => void;
+  /** SLI page: 0 = slices 1-64 across banks A-D, 1 = 65-128. */
+  slicePage?: number;
+  setSlicePage?: (page: number) => void;
   onClearPad?: (padId: string) => void;
   onCropPad?: (padId: string) => void;
   isEraseHeld?: boolean;
@@ -46,6 +53,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   slots, activeBank, selectedPadId, padPlayMode, chromaticRootOffset,
   setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad,
   storageReady, updatePad, sliActive, setSliActive, onClearPad, onCropPad,
+  sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   isEraseHeld = false, onToggleEraseHold, isTransportPlaying = false, isRecording = false,
   activePatternIndex, activeStepIndex, activeSubtickIndex,
 }) => {
@@ -226,15 +234,38 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
 
     const activeSliceCount = selectedSlot?.sliceMarkers && selectedSlot.sliceMarkers.length >= 2 ? selectedSlot.sliceMarkers.length - 1 : 0;
     const canPlayActivePadSlices = sliActive && effectivePlayMode === 'BANK_64' && activeSliceCount >= 1 && Boolean(selectedSlot?.buffer);
+    // SLICE NOTES on the chromatic keys (Stage 4.5b): the key's note picks the selected pad's slice.
+    const canPlayNoteSlices = sliceNotes && effectivePlayMode === 'CHROMATIC_16' && activeSliceCount >= 1 && Boolean(selectedSlot?.buffer);
+    if (canPlayNoteSlices && selectedPadId) {
+      const slice = sliceIfPresent(noteSliceNumber(semitoneOffset), activeSliceCount);
+      if (slice === null) return undefined;
+      return triggerPad(selectedPadId, undefined, 0, undefined, slice, false);
+    }
     const targetPadId = canPlayActivePadSlices && selectedPadId ? selectedPadId : padId;
-    const resolvedSliceIndex = canPlayActivePadSlices ? ((padIndex - 1) % activeSliceCount) + 1 : undefined;
+    // SLI mode (Stage 4.5b): A1-D16 are slices 1-64, PAGE 2 is 65-128; pads past the last slice are silent.
+    const resolvedSliceIndex = canPlayActivePadSlices ? padSliceNumber(padId, slicePage) ?? undefined : undefined;
+    if (canPlayActivePadSlices && sliceIfPresent(resolvedSliceIndex, activeSliceCount) === null) return undefined;
     return triggerPad(targetPadId, undefined, semitoneOffset, undefined, resolvedSliceIndex, false);
   }, [
     activePatternIndex, activeStepIndex, activeSubtickIndex, chromaticRootOffset, copySourcePadId,
     deleteMode, effectiveEraseHeld, effectivePlayMode, isRecording, isTransportPlaying,
-    selectedPadId, selectedSlot?.buffer, selectedSlot?.sliceMarkers, sliActive,
+    selectedPadId, selectedSlot?.buffer, selectedSlot?.sliceMarkers, sliActive, sliceNotes, slicePage,
     toggleCopyTarget, toggleDeleteSelection, triggerPad,
   ]);
+
+  const labelSliceCount = selectedSlot?.sliceMarkers && selectedSlot.sliceMarkers.length >= 2 ? selectedSlot.sliceMarkers.length - 1 : 0;
+  /** Pad corner label: the note, the SLICE NOTES slice, or the SLI slice (blank past the last). */
+  const padLabel = (padId: string, idx: number): string => {
+    if (effectivePlayMode === 'CHROMATIC_16') {
+      const offset = chromaticRootOffset + idx;
+      if (!sliceNotes || labelSliceCount < 1) return formatSemitoneLabel(offset);
+      const slice = sliceIfPresent(noteSliceNumber(offset), labelSliceCount);
+      return slice === null ? '--' : `S${String(slice).padStart(2, '0')}`;
+    }
+    if (!sliActive || labelSliceCount < 1) return '';
+    const slice = sliceIfPresent(padSliceNumber(padId, slicePage), labelSliceCount);
+    return slice === null ? '' : `S${String(slice).padStart(2, '0')}`;
+  };
 
   return (
     <div className="pad-bank-manager flex flex-col gap-2 min-h-0">
@@ -265,6 +296,17 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           )}
           <button type="button" disabled={!storageReady || !selectedPadId || !selectedSlot?.buffer} aria-label={`Crop pad ${selectedPadId} to S/E markers`} onClick={handleCropClick} className="compact-block-button px-2 py-0.5 font-bold text-cyan-300 disabled:opacity-40">CROP</button>
           <button type="button" aria-pressed={sliActive} onClick={() => setSliActive(!sliActive)} className={`compact-block-button px-2 py-0.5 font-bold ${sliActive ? 'bg-cyan-900 text-cyan-200' : 'text-zinc-400'}`}>SLI</button>
+          {sliActive && setSlicePage && (
+            <button type="button" aria-label={`Slice page ${slicePage + 1}: slices ${slicePage * 64 + 1} to ${slicePage * 64 + 64}`}
+              onClick={() => setSlicePage((slicePage + 1) % SLICE_PAGES)}
+              className="compact-block-button px-2 py-0.5 font-bold text-cyan-300">PG {slicePage + 1}</button>
+          )}
+          {setSliceNotes && (
+            <button type="button" aria-pressed={sliceNotes} disabled={!selectedPadId}
+              aria-label={`Slice notes ${sliceNotes ? 'on' : 'off'} for ${selectedPadId}: notes from C-1 play slices`}
+              onClick={() => setSliceNotes(!sliceNotes)}
+              className={`compact-block-button px-2 py-0.5 font-bold disabled:opacity-40 ${sliceNotes ? 'bg-amber-900 text-amber-200' : 'text-zinc-400'}`}>NOTES</button>
+          )}
           <div className="flex items-center gap-0.5 ml-1" aria-label="Pad semitone pitch">
             <button type="button" disabled={!storageReady || !selectedPadId} aria-label="Tune selected pad pitch down 1 semitone" onClick={() => adjustSelectedPadPitch(-1)} className="px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-300 disabled:opacity-40">-</button>
             <span className="text-zinc-300 px-1 tabular-nums">{selectedPadId} {formatPadPitchLabel(selectedPadPitch)}</span>
@@ -334,9 +376,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
               }`}>
               <div className="flex items-center justify-between text-[9px] font-bold">
                 <span>{padId}</span>
-                <span>{effectivePlayMode === 'CHROMATIC_16' ? formatSemitoneLabel(chromaticRootOffset + idx)
-                  : sliActive && selectedSlot?.sliceMarkers && selectedSlot.sliceMarkers.length >= 2
-                    ? `S${String((idx % (selectedSlot.sliceMarkers.length - 1)) + 1).padStart(2, '0')}` : ''}</span>
+                <span>{padLabel(padId, idx)}</span>
               </div>
               <div className="truncate text-[9px] mt-0.5">{slot?.name || `EMPTY ${padId}`}</div>
             </button>

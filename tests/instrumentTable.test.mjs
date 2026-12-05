@@ -662,3 +662,37 @@ test('phrases can be 48 steps (3 bars) (Stage 4.4e-6d)', () => {
   assert.throws(() => projectController.setPatternLength(0, 40), /phrase length/);
   projectController.setPatternLength(0, before);
 });
+
+test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the last slice is silent (Stage 4.5b)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  const pad = { sliceNotes: true };
+  const hits = [];
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { hits.push(options); return 'voice'; };
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: pad } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({ sliceMarkers: [0, 25, 50, 75, 100] }));
+    const play = (step) => {
+      hits.length = 0;
+      trackerBridge.triggerEvent({ instrumentId: 0, ...step }, 1, 0, undefined, 0.125, false, 0);
+      return hits[0] ? [hits[0].sliceStart, hits[0].semitoneOffset] : null;
+    };
+    assert.deepEqual(play({ note: 'C-1' }), [0, 0], 'C-1 plays slice 1 at its own pitch');
+    assert.deepEqual(play({ note: 'D#1' }), [0.75, 0], 'D#1 plays slice 4');
+    assert.equal(play({ note: 'E-1' }), null, 'past the last slice: silent');
+    assert.equal(play({ note: 'B-0' }), null, 'below C-1: silent');
+    assert.deepEqual(play({ note: 'G-4', sliceIndex: 2 }), [0.25, 7], "a step's own slice number wins, and its note still transposes as before");
+    pad.sliceNotes = false;
+    assert.deepEqual(play({ note: 'C-3' }), [0, -12], 'SLICE NOTES off: notes transpose as before');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});

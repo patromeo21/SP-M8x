@@ -16,6 +16,7 @@ import { FINE_TUNE_LIMIT_CENTS, HIGHPASS_RANGE_HZ, LOWPASS_RANGE_HZ, instrumentL
 import { audioEngine } from '../audio/audioEngine';
 import { normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
+import { SLICE_PAGES, padSliceNumber, sliceIfPresent } from './sliceMapping';
 import { PerformanceDeckControls } from '../fx/PerformanceDeckControls';
 import { FxStrip } from '../fx/FxStrip';
 import { AudioWaveformCanvas, type AudioWaveformCanvasProps } from './AudioWaveformCanvas';
@@ -31,15 +32,6 @@ export interface SamplerWorkspaceProps {
 function getSliceCountFromMarkers(markers: readonly number[] | undefined): number {
   if (!Array.isArray(markers) || markers.length < 2) return 0;
   return markers.length - 1;
-}
-
-function resolveOneBasedSliceIndex(padId: string, markers: readonly number[] | undefined): number | undefined {
-  const sliceCount = getSliceCountFromMarkers(markers);
-  if (sliceCount < 1) return undefined;
-  const parsedNum = Number(padId.replace(/^[A-Za-z]+/, ''));
-  const zeroBasedPadSlot =
-    Number.isInteger(parsedNum) && parsedNum >= 1 ? (parsedNum - 1) % 16 : 0;
-  return (zeroBasedPadSlot % sliceCount) + 1;
 }
 
 /** Pan display: L50 / C / R50, like the SP-404 PAN control. */
@@ -185,6 +177,9 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   }, [selectedPadId]);
 
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
+  const selectedPadSliceNotes = Boolean(selectedPad?.sliceNotes);
+  /** SLI page (Stage 4.5b): page 1 = slices 1-64 across banks A-D, page 2 = 65-128. */
+  const [slicePage, setSlicePage] = useState(0);
   const selectedPadSliceCount = getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers);
   const effectiveSliActive =
     selectedPadSliEnabled &&
@@ -254,18 +249,12 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
         sliceIndex !== undefined
           ? sliceIndex
           : canRouteSourceSlices
-            ? resolveOneBasedSliceIndex(triggerKeyPadId, sourceMarkers)
+            ? padSliceNumber(triggerKeyPadId, slicePage) ?? undefined
             : undefined;
 
-      if (
-        resolvedSliceIndex !== undefined &&
-        targetSliceCount >= 1 &&
-        (!Number.isInteger(resolvedSliceIndex) ||
-          resolvedSliceIndex < 1 ||
-          resolvedSliceIndex > targetSliceCount)
-      ) {
-        resolvedSliceIndex =
-          ((Math.max(1, Math.floor(resolvedSliceIndex)) - 1) % targetSliceCount) + 1;
+      // A pad or note past the last slice plays nothing (Stage 4.5b), so the layout never shifts.
+      if (resolvedSliceIndex !== undefined && targetSliceCount >= 1 && sliceIfPresent(resolvedSliceIndex, targetSliceCount) === null) {
+        return () => {};
       }
 
       if (
@@ -297,6 +286,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
       return release;
     },
     [
+      slicePage,
       padBank.padPlayMode,
       padBank.slots,
       selectedPadId,
@@ -633,6 +623,10 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           onCropPad={handleCropPad}
           sliActive={effectiveSliActive || selectedPadSliEnabled}
           setSliActive={handleSetSliActive}
+          sliceNotes={selectedPadSliceNotes}
+          setSliceNotes={(on) => projectController.updatePadMetadata(selectedPadId, { sliceNotes: on })}
+          slicePage={slicePage}
+          setSlicePage={(page) => setSlicePage(Math.max(0, Math.min(SLICE_PAGES - 1, page)))}
         />
       </div>
       {!compact && (
