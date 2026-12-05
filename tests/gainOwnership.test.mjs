@@ -321,3 +321,33 @@ test('LFOs run for the note length, or up to the cap on loops and held gates (St
     delete globalThis.window;
   }
 });
+
+test('table sound commands stack on the pitch column and last until changed (Stage 4.4e-4)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const t = context.currentTime;
+    const id = audioEngine.triggerPad('A1', {
+      volume: 0.5,
+      lowpassHz: 8000,
+      modulation: [
+        { offset: 0.1, semitoneOffset: 7 },
+        { offset: 0.2, sound: { semitones: 12, volume: 0.25 } },
+        { offset: 0.3, semitoneOffset: 0 },
+        { offset: 0.4, sound: { lowpassOctaves: -1 } },
+      ],
+    });
+    assert.ok(id);
+    const voice = audioEngine.activeVoices.get(id);
+    const rates = voice.source.playbackRate.events.filter((event) => event[0] === 'set' && event[2] > t)
+      .map(([, rate, time]) => [Math.round(12 * Math.log2(rate) * 1000) / 1000, Math.round((time - t) * 1000) / 1000]);
+    assert.deepEqual(rates, [[7, 0.1], [19, 0.2], [12, 0.3]], 'column +7, then +7 +12, then the PIT +12 stays when the column goes to 0');
+    const gains = voice.slot.eventGain.gain.events.filter((event) => event[0] === 'set').map(([, gain]) => Math.round(gain * 1000) / 1000);
+    assert.deepEqual(gains, [0.5, 0.75], 'VOL adds a quarter to the velocity');
+    const cutoff = audioEngine.voiceFilters.get(id).lpf.frequency.events.filter((event) => event[0] === 'set').map(([, hz]) => Math.round(hz));
+    assert.deepEqual(cutoff, [8000, 4000], 'LPF -1 octave, from the row onward');
+  } finally {
+    delete globalThis.window;
+  }
+});

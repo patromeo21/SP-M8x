@@ -30,6 +30,48 @@ const clampFxValue = (raw: unknown, code?: string): number | undefined => {
   return Math.max(min, Math.min(max, Math.round(raw)));
 };
 
+/**
+ * Sound commands (Stage 4.4e-4) add to the sound's own value. Several in one row or step add up
+ * (the Stack rule), and a phrase value and a table value add too.
+ */
+export interface SoundOffsets {
+  semitones?: number;
+  cents?: number;
+  /** Volume change as a fraction of full scale (VOL 127 = +1). */
+  volume?: number;
+  /** Pan change, -1 (left) to +1 (right). */
+  pan?: number;
+  /** Cutoff changes in octaves (LPF/HPF 127 = +4 octaves). */
+  lowpassOctaves?: number;
+  highpassOctaves?: number;
+  /** Resonance change, -1 to +1. */
+  resonance?: number;
+}
+
+const SOUND_LIMITS: Record<string, number> = { VOL: 127, PIT: 48, FIN: 100, PAN: 64, LPF: 127, HPF: 127, RES: 127 };
+const SOUND_FIELD: Record<string, [keyof SoundOffsets, number]> = {
+  PIT: ['semitones', 1], FIN: ['cents', 1], VOL: ['volume', 1 / 127], PAN: ['pan', 1 / 64],
+  LPF: ['lowpassOctaves', 4 / 127], HPF: ['highpassOctaves', 4 / 127], RES: ['resonance', 1 / 127],
+};
+
+/**
+ * Adds up the sound commands among (code, value) pairs (Stage 4.4e-4). Only the fields that
+ * appear are set, so a later row changes only what it names. Undefined when there are none.
+ */
+export function soundOffsets(cells: readonly (readonly [unknown, unknown])[]): SoundOffsets | undefined {
+  const total: SoundOffsets = {};
+  let found = false;
+  for (const [code, raw] of cells) {
+    if (typeof code !== 'string' || !(code in SOUND_LIMITS)) continue;
+    const limit = SOUND_LIMITS[code];
+    const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, Math.round(raw))) : 0;
+    const [field, scale] = SOUND_FIELD[code];
+    total[field] = (total[field] ?? 0) + value * scale;
+    found = true;
+  }
+  return found ? total : undefined;
+}
+
 /** A note command in an FX cell (Stage 4.4e-3): NOFF / KIL / DEL / RET with value 0-255. */
 export interface NoteCommand {
   code: 'NOFF' | 'KIL' | 'DEL' | 'RET';
@@ -84,12 +126,14 @@ export function tableRowToModulation(
   const noteCommands = [toNoteCommand(row.fx, row.fxValue), toNoteCommand(row.fx2, row.fx2Value), toNoteCommand(row.fx3, row.fx3Value)];
   const noteOff = noteCommands.find((command) => command?.code === 'NOFF');
   const kill = noteCommands.find((command) => command?.code === 'KIL');
+  const sound = soundOffsets([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]]);
+  const retrigger = noteCommands.find((command) => command?.code === 'RET');
   const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
   const volume =
     typeof row.volume === 'number' && Number.isFinite(row.volume)
       ? Math.max(0, Math.min(1, row.volume / 127))
       : undefined;
-  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill) {
+  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill && !sound && !retrigger) {
     return null;
   }
   const tickOffset = clampSubTickOffset(row.subTickOffset);
@@ -103,6 +147,8 @@ export function tableRowToModulation(
     ...(punchIn !== undefined ? { punchIn } : {}),
     ...(noteOff ? { noteOffAfter: noteOff.value * tickSeconds } : {}),
     ...(kill ? { killAfter: kill.value * tickSeconds } : {}),
+    ...(sound ? { sound } : {}),
+    ...(retrigger ? { retrigger: { every: (retrigger.value & 15) * tickSeconds, ramp: retrigger.value >> 4, within: 0 } } : {}),
   };
 }
 
@@ -228,8 +274,13 @@ export function buildTrigTableChanges(
       if (head.tick !== now) return;
       onVisit?.({ column: index, row: head.row, tick: now });
       const step = steps[head.row];
-      const change = tableRowToModulation(columnPart(step, column), now * tickSeconds, tickSeconds);
+      const part = columnPart(step, column);
+      const change = tableRowToModulation(part, now * tickSeconds, tickSeconds);
+      // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
+      if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;
       if (change && changes.length < MAX_TABLE_CHANGES_PER_NOTE) changes.push(change);
+      const hold = [toNoteCommand(part?.fx, part?.fxValue), toNoteCommand(part?.fx2, part?.fx2Value), toNoteCommand(part?.fx3, part?.fx3Value)]
+        .find((command) => command?.code === 'DEL')?.value ?? 0;
       let next = head.row + 1;
       if (column === 'nv') {
         if (step?.flow?.code === 'TIC') {
@@ -251,7 +302,7 @@ export function buildTrigTableChanges(
         }
       }
       head.row = wrap(next);
-      head.tick = now + head.rate;
+      head.tick = now + head.rate + hold;
     });
     if (jumpAll !== null) {
       const target = wrap(jumpAll);

@@ -464,3 +464,42 @@ test('table OFF/KIL rows end the note; PS keeps negative slides; note values are
   const step = projectController.getState().tracker.patterns[0].tracks[0].steps[5];
   assert.deepEqual([step.fx, step.fxValue, step.fx3, step.fx3Value], ['RET', 0x34, 'NOFF', 16]);
 });
+
+test('sound commands add up: phrase values shift the hit, table rows carry only what they name (Stage 4.4e-4)', () => {
+  const change = tableRowToModulation({ pitch: null, volume: null, fx: 'PIT', fxValue: 7, fx2: 'PIT', fx2Value: 5, fx3: 'LPF', fx3Value: -127 }, 0, 0.01);
+  assert.deepEqual(change.sound, { semitones: 12, lowpassOctaves: -4 }, 'two PITs stack; LPF -127 is 4 octaves down; nothing else is set');
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const seen = [];
+  const plain = { volume: 1, fineTune: 10, pan: 0, lowpassHz: 8000, highpassHz: 20, resonance: 0.2, modSlots: [], tableTic: 1, table: null };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { seen.push(options); return 'v'; };
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 64, fx: 'PIT', fxValue: 12, fx2: 'LPF', fx2Value: -127, fx3: 'PAN', fx3Value: 64 }, 1, 0, undefined, 0.16, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 64, fx: 'VOL', fxValue: 127, fx2: 'RES', fx2Value: 127, fx3: 'FIN', fx3Value: -10 }, 1, 0, undefined, 0.16, false, 0);
+    const [a, b] = seen;
+    assert.deepEqual([a.semitoneOffset, Math.round(a.lowpassHz), a.pan], [12, 500, 1], 'PIT +12, LPF 4 octaves down from 8 kHz, PAN hard right');
+    assert.deepEqual([b.volume, b.resonance, b.fineTuneCents], [1, 1, 0], 'VOL and RES add and clamp; FIN adds cents');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
+test('table DEL holds a column; table RET re-hits within its row (Stage 4.4e-4)', () => {
+  const steps = [row(1, null, { fx: 'DEL', fxValue: 2 }), row(2, null, { fx: 'FL', fxValue: 9 })];
+  const changes = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps } }, 0.01, 0.045);
+  const fx = changes.filter((c) => c.fx).map((c) => Math.round(c.offset * 1000));
+  const pitch = changes.filter((c) => c.semitoneOffset !== undefined).map((c) => Math.round(c.offset * 1000));
+  assert.deepEqual(pitch, [0, 10, 20, 30, 40], 'pitch runs on');
+  assert.deepEqual(fx, [30], 'FX1 waits 2 extra ticks on row 1 before reaching row 2');
+  const ret = buildInstrumentTableModulation({ tableTic: 8, table: { start: 'trig', length: 1, steps: [row(null, null, { fx: 'RET', fxValue: 0x02 })] } }, 0.01, 0.05);
+  assert.deepEqual(ret[0].retrigger, { every: 0.02, ramp: 0, within: 0.08 }, 'RET 02 on a TIC 8 row: every 2 ticks within the 8-tick row');
+});

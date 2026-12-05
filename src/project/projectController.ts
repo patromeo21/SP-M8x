@@ -63,6 +63,14 @@ export type PunchInSlotFxCode = 'PM' | 'LF' | 'BC' | 'OFF';
  */
 export type NoteCommandCode = 'NOFF' | 'KIL' | 'DEL' | 'RET';
 export const NOTE_COMMAND_CODES: ReadonlySet<string> = new Set<string>(['NOFF', 'KIL', 'DEL', 'RET']);
+/** Sound commands (Stage 4.4e-4), allowed in any FX cell; they add to the sound's own value. */
+export type SoundCommandCode = 'VOL' | 'PIT' | 'FIN' | 'PAN' | 'LPF' | 'HPF' | 'RES';
+export const SOUND_COMMAND_RANGES: Readonly<Record<SoundCommandCode, readonly [number, number]>> = {
+  VOL: [-127, 127], PIT: [-48, 48], FIN: [-100, 100], PAN: [-64, 64], LPF: [-127, 127], HPF: [-127, 127], RES: [-127, 127],
+};
+const isSoundCommand = (code: unknown): code is SoundCommandCode => typeof code === 'string' && code in SOUND_COMMAND_RANGES;
+/** Codes any FX cell may hold besides its own column's codes. */
+const anyCellCode = (code: unknown): boolean => typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 export type PhraseLength = 16 | 32 | 64;
 
@@ -86,9 +94,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -128,11 +136,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: VoiceSlotFxCode | NoteCommandCode;
+  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode;
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -250,29 +258,31 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   }
   const [min, max] = code === 'PS'
     ? [-24, 24]
-    : typeof code === 'string' && NOTE_COMMAND_CODES.has(code)
+    : isSoundCommand(code)
+      ? SOUND_COMMAND_RANGES[code]
+      : typeof code === 'string' && NOTE_COMMAND_CODES.has(code)
       ? [0, 255]
       : code === undefined || code === null
-        ? [-24, 255]
+        ? [-127, 255]
         : [0, 127];
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | NoteCommandCode | '' | undefined {
+function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | '' | undefined {
   if (code === undefined) return undefined;
   if (typeof code !== 'string') throw new Error('Invalid FX1/FX2 opcode.');
   if (code === '' || code === '00') return '';
   if (code === 'DR') return 'OFF';
-  if (NOTE_COMMAND_CODES.has(code)) return code as NoteCommandCode;
+  if (anyCellCode(code)) return code as NoteCommandCode | SoundCommandCode;
   if (!VOICE_SLOT_CODES.has(code)) throw new Error(`Invalid FX1/FX2 opcode: ${code}`);
   return code as VoiceSlotFxCode;
 }
 
-function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | NoteCommandCode | '' | undefined {
+function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | '' | undefined {
   if (code === undefined) return undefined;
   if (typeof code !== 'string') throw new Error('Invalid FX3 punch-in opcode.');
   if (code === '' || code === '00') return '';
-  if (NOTE_COMMAND_CODES.has(code)) return code as NoteCommandCode;
+  if (anyCellCode(code)) return code as NoteCommandCode | SoundCommandCode;
   if (!PUNCH_IN_SLOT_CODES.has(code)) throw new Error(`Invalid FX3 punch-in opcode: ${code}`);
   return code as PunchInSlotFxCode;
 }
@@ -685,7 +695,7 @@ function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableSte
   const sanitizedChanges: Partial<TableStep> = { ...changes };
   if ((sanitizedChanges.fx as string | undefined) === 'DR') sanitizedChanges.fx = 'OFF';
   if ((sanitizedChanges.fx2 as string | undefined) === 'DR') sanitizedChanges.fx2 = 'OFF';
-  const isCode = (set: ReadonlySet<string>, code: unknown) => typeof code === 'string' && (set.has(code) || NOTE_COMMAND_CODES.has(code));
+  const isCode = (set: ReadonlySet<string>, code: unknown) => typeof code === 'string' && (set.has(code) || anyCellCode(code));
   if (sanitizedChanges.fx !== undefined && sanitizedChanges.fx !== null && !isCode(VOICE_SLOT_CODES, sanitizedChanges.fx)) {
     throw new Error(`Invalid Table FX1 opcode: ${String(sanitizedChanges.fx)}`);
   }

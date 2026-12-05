@@ -20,6 +20,7 @@ import {
   mergeVoiceModulation,
   noteWindowSeconds,
   tableRowToModulation,
+  soundOffsets,
   toNoteCommand,
   toPunchInCommand,
   toVoiceFxCommand,
@@ -267,6 +268,13 @@ export class TrackerBridge {
       toNoteCommand(voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)),
     ].filter((command): command is NoteCommand => command !== undefined);
     const noteCommand = (code: NoteCommand['code']) => noteCommands.find((command) => command.code === code);
+    // Sound commands (Stage 4.4e-4): the step's VOL/PIT/FIN/PAN/LPF/HPF/RES add to the sound's values;
+    // table rows add on top (the Stack rule).
+    const phraseSound = soundOffsets([
+      [voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)],
+      [voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)],
+      [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
+    ]);
     const delayTicks = noteCommand('DEL')?.value ?? 0;
     const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP + delayTicks * tickSeconds;
 
@@ -344,8 +352,8 @@ export class TrackerBridge {
     const triggerOptions = {
       sliceStart: startFrame / sampleRate,
       sliceEnd: endFrame / sampleRate,
-      volume: velocityNorm,
-      semitoneOffset: (settings?.pitch ?? 0) + semitoneOffset,
+      volume: Math.max(0, Math.min(1, velocityNorm + (phraseSound?.volume ?? 0))),
+      semitoneOffset: (settings?.pitch ?? 0) + semitoneOffset + (phraseSound?.semitones ?? 0),
       plyMode,
       loopStartFrame: step.sliceIndex !== undefined || event?.sliceIndex !== undefined
         ? startFrame
@@ -360,12 +368,12 @@ export class TrackerBridge {
       trackIndex: routedTrack,
       gated: triggerMode === 'gate',
       padVolume: instrument.volume,
-      fineTuneCents: instrument.fineTune,
-      pan: instrument.pan,
+      fineTuneCents: instrument.fineTune + (phraseSound?.cents ?? 0),
+      pan: Math.max(-1, Math.min(1, instrument.pan + (phraseSound?.pan ?? 0))),
       envelope: instrument.adsr,
-      lowpassHz: instrument.lowpassHz,
-      highpassHz: instrument.highpassHz,
-      resonance: instrument.resonance,
+      lowpassHz: Math.max(80, Math.min(20000, instrument.lowpassHz * 2 ** (phraseSound?.lowpassOctaves ?? 0))),
+      highpassHz: Math.max(20, Math.min(8000, instrument.highpassHz * 2 ** (phraseSound?.highpassOctaves ?? 0))),
+      resonance: Math.max(0, Math.min(1, instrument.resonance + (phraseSound?.resonance ?? 0))),
       modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
       chokeGroup: padData?.chokeGroup ?? null,
     };

@@ -36,7 +36,9 @@ const GRID: React.CSSProperties = {
 
 /** OFF and KIL also work in table rows (Stage 4.4e-3). */
 type TableNoteCode = 'NOFF' | 'KIL';
-const tableNote = (raw: unknown): raw is TableNoteCode => raw === 'NOFF' || raw === 'KIL';
+const ANY_TABLE_CODES = new Set(['NOFF', 'KIL', 'DEL', 'RET', 'VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES']);
+/** Note and sound commands fit in any table FX cell (Stage 4.4e-3/4). */
+const tableNote = (raw: unknown): raw is TableNoteCode => typeof raw === 'string' && ANY_TABLE_CODES.has(raw);
 
 function voiceFx(raw: unknown): VoiceSlotFxCode | TableNoteCode {
   return raw === 'FL' || raw === 'DL' || raw === 'PS' || tableNote(raw) ? raw : 'OFF';

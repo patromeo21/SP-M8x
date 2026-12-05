@@ -66,6 +66,13 @@ export interface VoiceModulation {
   noteOffAfter?: number;
   /** Cut the note this many seconds after `offset` (table KIL, Stage 4.4e-3). */
   killAfter?: number;
+  /** Sound commands from a table row, added to the voice's base (Stage 4.4e-4). They last until changed. */
+  sound?: {
+    semitones?: number; cents?: number; volume?: number; pan?: number;
+    lowpassOctaves?: number; highpassOctaves?: number; resonance?: number;
+  };
+  /** Table RET (Stage 4.4e-4): re-hit every `every` s within `within` s; ramp 1-7 quieter, 9-15 louder. */
+  retrigger?: { every: number; ramp: number; within: number };
 }
 
 const normalizePadKey = (padId: string | number): string => String(padId);
@@ -693,7 +700,12 @@ class AudioEngine {
     scheduleAHDSR(voiceGain.gain, targetGainTime, 1, ahdsrEnvelope);
     let tableVolume = 1;
     let punchFactor = this.punchInFactor(options.punchIn) ?? 1;
-    const eventGainValue = () => clamp(volume * tableVolume * punchFactor, 0, 1);
+    // Sound commands from table rows (Stage 4.4e-4): each value lasts until a later row changes it,
+    // and adds to the voice's base (which already holds the phrase's own commands).
+    let columnPitch = 0;
+    const cmd = { semitones: 0, cents: 0, volume: 0, pan: 0, lowpassOctaves: 0, highpassOctaves: 0, resonance: 0 };
+    const filterChanges: { time: number; pan?: number; lowpass?: number; highpass?: number; resonance?: number }[] = [];
+    const eventGainValue = () => clamp(clamp(volume + cmd.volume, 0, 1) * tableVolume * punchFactor, 0, 1);
     eventGain.gain.setValueAtTime(eventGainValue(), targetGainTime);
     const gainChanges = [{ time: targetGainTime, gain: eventGainValue() }];
     const rateChanges: { time: number; rate: number; linear?: boolean }[] = [];
@@ -733,12 +745,24 @@ class AudioEngine {
           }
         }
       }
-      if (
-        change.fx?.code !== 'PS' &&
-        change.semitoneOffset !== undefined &&
-        Number.isFinite(change.semitoneOffset)
-      ) {
-        const rate = Math.pow(2, clamp(semitones + change.semitoneOffset, -48, 48) / 12);
+      const sound = change.sound;
+      if (sound) {
+        for (const key of Object.keys(cmd) as (keyof typeof cmd)[]) {
+          const value = sound[key];
+          if (value !== undefined && Number.isFinite(value)) cmd[key] = value;
+        }
+        const pending: (typeof filterChanges)[number] = { time };
+        if (sound.pan !== undefined) pending.pan = clamp((options.pan ?? 0) + cmd.pan, -1, 1);
+        if (sound.lowpassOctaves !== undefined) pending.lowpass = clamp((options.lowpassHz ?? 20000) * 2 ** cmd.lowpassOctaves, 80, 20000);
+        if (sound.highpassOctaves !== undefined) pending.highpass = clamp((options.highpassHz ?? 20) * 2 ** cmd.highpassOctaves, 20, 8000);
+        if (sound.resonance !== undefined) pending.resonance = clamp((options.resonance ?? 0) + cmd.resonance, 0, 1);
+        if (Object.keys(pending).length > 1) filterChanges.push(pending);
+      }
+      const pitchChanged = (change.semitoneOffset !== undefined && Number.isFinite(change.semitoneOffset)) ||
+        sound?.semitones !== undefined || sound?.cents !== undefined;
+      if (change.semitoneOffset !== undefined && Number.isFinite(change.semitoneOffset)) columnPitch = change.semitoneOffset;
+      if (change.fx?.code !== 'PS' && pitchChanged) {
+        const rate = Math.pow(2, clamp(semitones + columnPitch + cmd.semitones + cmd.cents / 100, -48, 48) / 12);
         source.playbackRate.setValueAtTime(rate, time);
         rateChanges.push({ time, rate });
       }
@@ -746,7 +770,7 @@ class AudioEngine {
       const changedVolume = change.volume !== undefined && Number.isFinite(change.volume);
       if (changedVolume) tableVolume = clamp(change.volume as number, 0, 1);
       if (changedPunch !== undefined) punchFactor = changedPunch;
-      if (changedVolume || changedPunch !== undefined) {
+      if (changedVolume || changedPunch !== undefined || sound?.volume !== undefined) {
         const gain = eventGainValue();
         eventGain.gain.setValueAtTime(gain, time);
         gainChanges.push({ time, gain });
@@ -762,6 +786,13 @@ class AudioEngine {
     lpfNode.type = 'lowpass';
     lpfNode.frequency.setValueAtTime(clamp(options.lowpassHz ?? 20000, 80, 20000), targetGainTime);
     lpfNode.Q.setValueAtTime(resonanceToQ(options.resonance ?? 0), targetGainTime);
+    // Table PAN / LPF / HPF / RES rows (Stage 4.4e-4), now that this voice's filters exist.
+    for (const change of filterChanges) {
+      if (change.pan !== undefined) slot.panner.pan.setValueAtTime(change.pan, change.time);
+      if (change.lowpass !== undefined) lpfNode.frequency.setValueAtTime(change.lowpass, change.time);
+      if (change.highpass !== undefined) hpfNode.frequency.setValueAtTime(change.highpass, change.time);
+      if (change.resonance !== undefined) lpfNode.Q.setValueAtTime(resonanceToQ(change.resonance), change.time);
+    }
 
     source.connect(hpfNode);
     hpfNode.connect(lpfNode);
@@ -800,6 +831,24 @@ class AudioEngine {
       this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
       const voice = this.activeVoices.get(voiceId);
       if (voice) voice.envelope = ahdsrEnvelope;
+      // Table RET rows re-hit within their row (Stage 4.4e-4); the table carries on in each re-hit.
+      let lastVoice = voiceId;
+      let retriggerVolume = clamp(options.volume ?? 1, 0, 1);
+      for (const change of modulation) {
+        const retrigger = change.retrigger;
+        if (!retrigger || !(retrigger.every > 0) || !Number.isFinite(change.offset)) continue;
+        const ramp = retrigger.ramp === 0 || retrigger.ramp === 8 ? 1 : retrigger.ramp < 8 ? 1 - retrigger.ramp / 16 : 1 + (retrigger.ramp - 8) / 16;
+        for (let hit = 1; hit < 64 && hit * retrigger.every < retrigger.within - 1e-9; hit++) {
+          const at = change.offset + hit * retrigger.every;
+          retriggerVolume = clamp(retriggerVolume * ramp, 0, 1);
+          this.killVoiceAt(lastVoice, targetGainTime + at);
+          const rest = modulation
+            .filter((item) => !item.retrigger && item.offset >= at)
+            .map((item) => ({ ...item, offset: item.offset - at }));
+          const again = this.triggerPad(padId, { ...options, scheduledTime: targetGainTime + at, volume: retriggerVolume, modulation: rest });
+          if (again) lastVoice = again;
+        }
+      }
       // Table OFF / KIL rows end this note (Stage 4.4e-3); the earliest end wins.
       for (const change of modulation) {
         if (!Number.isFinite(change.offset) || change.offset < 0) continue;

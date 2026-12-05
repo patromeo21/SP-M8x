@@ -74,7 +74,9 @@ export interface EditorProps {
 }
 
 type CellCode = VoiceSlotFxCode | PunchInSlotFxCode | NoteCommandCode;
-const isNoteCode = (code: string): code is NoteCommandCode => code === 'NOFF' || code === 'KIL' || code === 'DEL' || code === 'RET';
+const ANY_CELL_CODES = new Set(['NOFF', 'KIL', 'DEL', 'RET', 'VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES']);
+/** Note and sound commands fit in any FX cell (Stage 4.4e-3/4). */
+const isNoteCode = (code: string): code is NoteCommandCode => ANY_CELL_CODES.has(code);
 
 function normalizeVoiceFx(raw: unknown): VoiceSlotFxCode | NoteCommandCode {
   if (typeof raw !== 'string') return 'OFF';
