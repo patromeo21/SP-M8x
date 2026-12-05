@@ -16,7 +16,12 @@ export type CommandPlace = 'phrase' | 'table' | 'both';
 export type CommandColumn = 1 | 2 | 3 | 'flow' | 'tblx';
 
 export interface CommandInfo {
+  /** Stored code. */
   code: string;
+  /** Shown instead of the code where they differ (NOFF is shown as OFF). */
+  label?: string;
+  /** 'xy': two digits 0-15 (X high, Y low), shown as two boxes. */
+  valueKind?: 'number' | 'xy';
   name: string;
   group: CommandGroup;
   /** One line for the help bar. */
@@ -54,10 +59,10 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'LPF', name: 'Low-pass', group: 'Sound', help: 'Moves the low-pass cutoff.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
   { code: 'HPF', name: 'High-pass', group: 'Sound', help: 'Moves the high-pass cutoff.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
   { code: 'RES', name: 'Resonance', group: 'Sound', help: 'Moves the filter resonance.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'OFF', name: 'Note off', group: 'Note', help: 'Releases the note after a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'KIL', name: 'Kill', group: 'Note', help: 'Cuts the note dead after a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'DEL', name: 'Delay hit', group: 'Note', help: 'Starts the row (phrase) or table playhead late by a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'RET', name: 'Retrigger', group: 'Note', help: 'Re-hits every Y ticks with a volume ramp X.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
+  { code: 'NOFF', label: 'OFF', name: 'Note off', group: 'Note', help: 'Releases the hit after XX ticks; the sound\'s REL fades it (8 ticks = 1 step).', min: 0, max: 255, defaultValue: 8, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'KIL', name: 'Kill', group: 'Note', help: 'Cuts the hit dead after XX ticks (8 ticks = 1 step).', min: 0, max: 255, defaultValue: 4, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'DEL', name: 'Delay hit', group: 'Note', help: 'Starts the hit XX ticks late (8 ticks = 1 step).', min: 0, max: 255, defaultValue: 2, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
+  { code: 'RET', name: 'Retrigger', group: 'Note', valueKind: 'xy', help: 'Re-hits every Y ticks until the next step. X: 1-7 quieter, 9-F louder.', min: 0, max: 255, defaultValue: 2, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'PSL', name: 'Portamento', group: 'Note', help: 'Glides to the new note over a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
   { code: 'CHA', name: 'Chance', group: 'Variation', help: 'Chance that the commands beside it run.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
   { code: 'NTH', name: 'Every Nth', group: 'Variation', help: 'Runs only on every Nth loop.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },

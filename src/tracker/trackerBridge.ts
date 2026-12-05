@@ -20,8 +20,10 @@ import {
   mergeVoiceModulation,
   noteWindowSeconds,
   tableRowToModulation,
+  toNoteCommand,
   toPunchInCommand,
   toVoiceFxCommand,
+  type NoteCommand,
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
@@ -250,7 +252,23 @@ export class TrackerBridge {
     const safeDuration = Math.max(0.001, stepDuration);
     const clampedOffset = clampSubTickOffset(event?.subTickOffset ?? step.subTickOffset);
     const baseTime = Number.isFinite(time) ? time : (ctx?.currentTime ?? 0);
-    const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP;
+    // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
+    // pads use only their own FX. Track-scope commands never reach a voice.
+    const primary = !event || event === step.events?.[0];
+    const voiceCode = (eventCode: string | undefined, stepCode: string | undefined): string | undefined => {
+      const code = eventCode ?? (primary ? stepCode : undefined);
+      return isVoiceCommand(code) ? code : undefined;
+    };
+    // Note commands (Stage 4.4e-3) in any FX cell: OFF, KIL, DEL, RET.
+    const tickSeconds = safeDuration / SUBTICKS_PER_STEP;
+    const noteCommands = [
+      toNoteCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)),
+      toNoteCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)),
+      toNoteCommand(voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)),
+    ].filter((command): command is NoteCommand => command !== undefined);
+    const noteCommand = (code: NoteCommand['code']) => noteCommands.find((command) => command.code === code);
+    const delayTicks = noteCommand('DEL')?.value ?? 0;
+    const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP + delayTicks * tickSeconds;
 
     if (ctx && shiftedTime < ctx.currentTime - safeDuration) return;
     const when = ctx ? Math.max(ctx.currentTime, shiftedTime) : Math.max(0, shiftedTime);
@@ -300,13 +318,6 @@ export class TrackerBridge {
     const gateKey = `${routedTrack}:${padId}`;
     if (triggerMode === 'gate') this.stopGateVoice(gateKey, when);
 
-    // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
-    // pads use only their own FX. Track-scope commands never reach a voice.
-    const primary = !event || event === step.events?.[0];
-    const voiceCode = (eventCode: string | undefined, stepCode: string | undefined): string | undefined => {
-      const code = eventCode ?? (primary ? stepCode : undefined);
-      return isVoiceCommand(code) ? code : undefined;
-    };
     const fx = toVoiceFxCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined));
     const fx2 = toVoiceFxCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined));
     const punchIn = toPunchInCommand(voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined));
@@ -330,7 +341,7 @@ export class TrackerBridge {
     );
     const modulation = mergeVoiceModulation(instrumentTable, trackTable);
 
-    const voiceId = audioEngine.triggerPad(padId, {
+    const triggerOptions = {
       sliceStart: startFrame / sampleRate,
       sliceEnd: endFrame / sampleRate,
       volume: velocityNorm,
@@ -357,11 +368,41 @@ export class TrackerBridge {
       resonance: instrument.resonance,
       modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
       chokeGroup: padData?.chokeGroup ?? null,
-    });
+    };
+    const voiceId = audioEngine.triggerPad(padId, triggerOptions);
 
     if (voiceId) {
+      // RET XY: re-hit every Y ticks until the next step, each hit cutting the last; X ramps the
+      // volume (1-7 quieter, 9-F louder, 0/8 steady). Y = 0: one re-hit after X ticks.
+      const voices = [voiceId];
+      const retrigger = noteCommand('RET');
+      if (retrigger) {
+        const rampDigit = retrigger.value >> 4;
+        const every = retrigger.value & 15;
+        const times: number[] = [];
+        if (every === 0) {
+          if (rampDigit > 0 && rampDigit * tickSeconds < safeDuration) times.push(when + rampDigit * tickSeconds);
+        } else {
+          for (let hit = 1; hit < 64 && hit * every * tickSeconds < safeDuration - 1e-9; hit++) times.push(when + hit * every * tickSeconds);
+        }
+        const ramp = every === 0 || rampDigit === 0 || rampDigit === 8 ? 1 : rampDigit < 8 ? 1 - rampDigit / 16 : 1 + (rampDigit - 8) / 16;
+        let volume = velocityNorm;
+        for (const time of times) {
+          volume = Math.max(0, Math.min(1, volume * ramp));
+          audioEngine.killVoiceAt(voices[voices.length - 1], time);
+          const again = audioEngine.triggerPad(padId, { ...triggerOptions, scheduledTime: time, volume });
+          if (again) voices.push(again);
+        }
+      }
+      // OFF / KIL XX end the hit (and its re-hits) XX ticks after it starts.
+      const kill = noteCommand('KIL');
+      const release = noteCommand('NOFF');
+      for (const id of voices) {
+        if (kill) audioEngine.killVoiceAt(id, when + kill.value * tickSeconds);
+        else if (release) audioEngine.releaseVoiceAt(id, when + release.value * tickSeconds);
+      }
       // Show the table playheads in the table window (Stage 4.4d-3b); display only.
-      const tick = safeDuration / SUBTICKS_PER_STEP;
+      const tick = tickSeconds;
       if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window);
       else recordTableRun(padTableKey(padId), instrument.table, instrument.tableTic, when, tick, window);
       const freeTable = tbxId === null || tbxId === undefined

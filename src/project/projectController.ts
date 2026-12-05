@@ -56,6 +56,13 @@ import type { FxBus } from '../fx/fxEngine';
 export type BankId = 'A' | 'B' | 'C' | 'D';
 export type VoiceSlotFxCode = 'FL' | 'DL' | 'PS' | 'OFF';
 export type PunchInSlotFxCode = 'PM' | 'LF' | 'BC' | 'OFF';
+/**
+ * Note commands (Stage 4.4e-3), allowed in any FX cell: NOFF (shown as OFF) releases the hit after
+ * XX ticks, KIL cuts it, DEL starts it late, RET XY re-hits every Y ticks with volume ramp X.
+ * NOFF is stored apart from 'OFF', which has always meant an empty cell.
+ */
+export type NoteCommandCode = 'NOFF' | 'KIL' | 'DEL' | 'RET';
+export const NOTE_COMMAND_CODES: ReadonlySet<string> = new Set<string>(['NOFF', 'KIL', 'DEL', 'RET']);
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 export type PhraseLength = 16 | 32 | 64;
 
@@ -79,9 +86,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -121,11 +128,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: 'FL' | 'DL' | 'PS' | 'OFF';
+  fx?: VoiceSlotFxCode | NoteCommandCode;
   fxValue?: number;
-  fx2?: 'FL' | 'DL' | 'PS' | 'OFF';
+  fx2?: VoiceSlotFxCode | NoteCommandCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -232,27 +239,40 @@ function validateVolume(volume: number): void {
   }
 }
 
-function sanitizeFxSlotValue(value: unknown): number | undefined {
+/**
+ * FX values by command (Stage 4.4e-3): PS -24..24, note commands 0..255, others 0..127.
+ * With no code known (a value-only edit) the widest range is kept and playback clamps per command.
+ */
+function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new Error('Invalid FX parameter value.');
   }
-  return Math.max(0, Math.min(127, Math.round(value)));
+  const [min, max] = code === 'PS'
+    ? [-24, 24]
+    : typeof code === 'string' && NOTE_COMMAND_CODES.has(code)
+      ? [0, 255]
+      : code === undefined || code === null
+        ? [-24, 255]
+        : [0, 127];
+  return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | '' | undefined {
+function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | NoteCommandCode | '' | undefined {
   if (code === undefined) return undefined;
   if (typeof code !== 'string') throw new Error('Invalid FX1/FX2 opcode.');
   if (code === '' || code === '00') return '';
   if (code === 'DR') return 'OFF';
+  if (NOTE_COMMAND_CODES.has(code)) return code as NoteCommandCode;
   if (!VOICE_SLOT_CODES.has(code)) throw new Error(`Invalid FX1/FX2 opcode: ${code}`);
   return code as VoiceSlotFxCode;
 }
 
-function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | '' | undefined {
+function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | NoteCommandCode | '' | undefined {
   if (code === undefined) return undefined;
   if (typeof code !== 'string') throw new Error('Invalid FX3 punch-in opcode.');
   if (code === '' || code === '00') return '';
+  if (NOTE_COMMAND_CODES.has(code)) return code as NoteCommandCode;
   if (!PUNCH_IN_SLOT_CODES.has(code)) throw new Error(`Invalid FX3 punch-in opcode: ${code}`);
   return code as PunchInSlotFxCode;
 }
@@ -299,11 +319,11 @@ function migrateStep(value: unknown): TrackerStepItem {
     throw new Error('TBL must be a table number 0 to 255.');
   }
   const fx1 = typeof step.fx === 'string' && step.fx === 'DR' ? 'OFF' : step.fx;
-  const fx1Value = sanitizeFxSlotValue(step.fxValue);
+  const fx1Value = sanitizeFxSlotValue(step.fxValue, fx1);
   const fx2 = sanitizeVoiceSlotCode(step.fx2);
-  const fx2Value = sanitizeFxSlotValue(step.fx2Value);
+  const fx2Value = sanitizeFxSlotValue(step.fx2Value, fx2);
   const fx3 = sanitizePunchInSlotCode(step.fx3);
-  const fx3Value = sanitizeFxSlotValue(step.fx3Value);
+  const fx3Value = sanitizeFxSlotValue(step.fx3Value, fx3);
   const { sampleId: _sampleId, ...rest } = step;
   return {
     ...rest,
@@ -665,26 +685,27 @@ function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableSte
   const sanitizedChanges: Partial<TableStep> = { ...changes };
   if ((sanitizedChanges.fx as string | undefined) === 'DR') sanitizedChanges.fx = 'OFF';
   if ((sanitizedChanges.fx2 as string | undefined) === 'DR') sanitizedChanges.fx2 = 'OFF';
-  if (sanitizedChanges.fx !== undefined && sanitizedChanges.fx !== null && !VOICE_SLOT_CODES.has(sanitizedChanges.fx)) {
+  const isCode = (set: ReadonlySet<string>, code: unknown) => typeof code === 'string' && (set.has(code) || NOTE_COMMAND_CODES.has(code));
+  if (sanitizedChanges.fx !== undefined && sanitizedChanges.fx !== null && !isCode(VOICE_SLOT_CODES, sanitizedChanges.fx)) {
     throw new Error(`Invalid Table FX1 opcode: ${String(sanitizedChanges.fx)}`);
   }
   if (
     sanitizedChanges.fx2 !== undefined &&
     sanitizedChanges.fx2 !== null &&
-    !VOICE_SLOT_CODES.has(sanitizedChanges.fx2)
+    !isCode(VOICE_SLOT_CODES, sanitizedChanges.fx2)
   ) {
     throw new Error(`Invalid Table FX2 opcode: ${String(sanitizedChanges.fx2)}`);
   }
   if (
     sanitizedChanges.fx3 !== undefined &&
     sanitizedChanges.fx3 !== null &&
-    !PUNCH_IN_SLOT_CODES.has(sanitizedChanges.fx3)
+    !isCode(PUNCH_IN_SLOT_CODES, sanitizedChanges.fx3)
   ) {
     throw new Error(`Invalid Table FX3 punch-in opcode: ${String(sanitizedChanges.fx3)}`);
   }
-  if (sanitizedChanges.fxValue !== undefined) sanitizedChanges.fxValue = sanitizeFxSlotValue(sanitizedChanges.fxValue);
-  if (sanitizedChanges.fx2Value !== undefined) sanitizedChanges.fx2Value = sanitizeFxSlotValue(sanitizedChanges.fx2Value);
-  if (sanitizedChanges.fx3Value !== undefined) sanitizedChanges.fx3Value = sanitizeFxSlotValue(sanitizedChanges.fx3Value);
+  if (sanitizedChanges.fxValue !== undefined) sanitizedChanges.fxValue = sanitizeFxSlotValue(sanitizedChanges.fxValue, sanitizedChanges.fx);
+  if (sanitizedChanges.fx2Value !== undefined) sanitizedChanges.fx2Value = sanitizeFxSlotValue(sanitizedChanges.fx2Value, sanitizedChanges.fx2);
+  if (sanitizedChanges.fx3Value !== undefined) sanitizedChanges.fx3Value = sanitizeFxSlotValue(sanitizedChanges.fx3Value, sanitizedChanges.fx3);
   return sanitizedChanges;
 }
 

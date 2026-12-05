@@ -17,7 +17,7 @@ export function CommandOptions({ place, column }: { place: 'phrase' | 'table'; c
         <optgroup key={group} label={group}>
           {commands.map((command) => (
             <option key={command.code} value={command.code} title={command.help}>
-              {command.code} · {command.name} [{command.scope === 'track' ? 'T' : 'V'}]
+              {command.label ?? command.code} · {command.name} [{command.scope === 'track' ? 'T' : 'V'}]
             </option>
           ))}
         </optgroup>
@@ -58,7 +58,40 @@ export function CommandHelpLine() {
   const info = commandInfo(code);
   return (
     <span role="status" aria-label="Command help" className="text-[11px] text-zinc-400 truncate">
-      {info ? `${info.code} ${info.name}: ${info.help}` : 'Tap an FX cell to see what its command does.'}
+      {info ? `${info.label ?? info.code} ${info.name}: ${info.help}` : 'Tap an FX cell to see what its command does.'}
     </span>
+  );
+}
+
+/**
+ * The value boxes for a command (Stage 4.4e-3): one number in the command's range, or X and Y
+ * boxes (0-15 each) for XY commands such as RET.
+ */
+export function CommandValue({ code, value, label, onChange }: {
+  code: string;
+  value: number | undefined;
+  label: string;
+  onChange: (value: number) => void;
+}) {
+  const info = commandInfo(code);
+  if (!info) return null;
+  const current = value ?? info.defaultValue;
+  const clamp = (raw: number, min: number, max: number) => (Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.round(raw))) : min);
+  if (info.valueKind === 'xy') {
+    const x = (current >> 4) & 15;
+    const y = current & 15;
+    return (
+      <span className="flex items-center gap-0.5 shrink-0">
+        <input type="number" aria-label={`${label} X`} title="X" className="w-9 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
+          min={0} max={15} value={x} onChange={(event) => onChange(clamp(Number(event.target.value), 0, 15) * 16 + y)} />
+        <input type="number" aria-label={`${label} Y`} title="Y" className="w-9 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
+          min={0} max={15} value={y} onChange={(event) => onChange(x * 16 + clamp(Number(event.target.value), 0, 15))} />
+      </span>
+    );
+  }
+  return (
+    <input type="number" aria-label={`${label} value`} className="w-12 shrink-0 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
+      min={info.min} max={info.max} value={current}
+      onChange={(event) => onChange(clamp(Number(event.target.value), info.min, info.max))} />
   );
 }

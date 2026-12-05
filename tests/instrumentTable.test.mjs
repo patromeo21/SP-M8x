@@ -20,7 +20,7 @@ const bundle = await build({
 });
 const {
   audioEngine, projectController, trackerBridge,
-  buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation,
+  buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation, toVoiceFxCommand,
   MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
@@ -409,4 +409,58 @@ test('step FX belong to the first pad of a stack; track commands never reach a v
     Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
     trackerBridge.setPadSettingsProvider(null);
   }
+});
+
+test('note commands: DEL, OFF, KIL and RET act on the hit (Stage 4.4e-3)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    killVoiceAt: audioEngine.killVoiceAt, releaseVoiceAt: audioEngine.releaseVoiceAt,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const log = [];
+  let next = 0;
+  const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { const id = `v${next++}`; log.push(['hit', id, +options.scheduledTime.toFixed(4), +options.volume.toFixed(4)]); return id; };
+    audioEngine.killVoiceAt = (id, time) => log.push(['kill', id, +time.toFixed(4)]);
+    audioEngine.releaseVoiceAt = (id, time) => log.push(['off', id, +time.toFixed(4)]);
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    // step = 0.16 s, so a tick = 0.02 s
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'DEL', fxValue: 3 }, 1, 0, undefined, 0.16, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx2: 'NOFF', fx2Value: 2 }, 1, 0, undefined, 0.16, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx3: 'KIL', fx3Value: 1, fx2: 'NOFF', fx2Value: 5 }, 1, 0, undefined, 0.16, false, 0);
+    assert.deepEqual(log, [
+      ['hit', 'v0', 1.06, 1],
+      ['hit', 'v1', 1, 1], ['off', 'v1', 1.04],
+      ['hit', 'v2', 1, 1], ['kill', 'v2', 1.02],
+    ], 'DEL 3 starts 3 ticks late; OFF 2 releases after 2 ticks; KIL wins over OFF');
+    log.length = 0;
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 127, fx: 'RET', fxValue: 0x43 }, 1, 0, undefined, 0.16, false, 0);
+    assert.deepEqual(log, [
+      ['hit', 'v3', 1, 1],
+      ['kill', 'v3', 1.06], ['hit', 'v4', 1.06, 0.75],
+      ['kill', 'v4', 1.12], ['hit', 'v5', 1.12, 0.5625],
+    ], 'RET 43: a re-hit every 3 ticks until the next step, each one quieter, each cutting the last');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad, killVoiceAt: originals.killVoiceAt, releaseVoiceAt: originals.releaseVoiceAt });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
+test('table OFF/KIL rows end the note; PS keeps negative slides; note values are saved (Stage 4.4e-3)', () => {
+  const change = tableRowToModulation({ pitch: null, volume: null, fx: 'NOFF', fxValue: 3, fx3: 'KIL', fx3Value: 6 }, 0.1, 0.01);
+  assert.deepEqual([change.offset, change.noteOffAfter, change.killAfter].map((n) => +n.toFixed(4)), [0.1, 0.03, 0.06]);
+  assert.equal(toVoiceFxCommand('PS', -12).value, -12, 'negative slides survive');
+  projectController.setPadTableStart('D4', 'trig');
+  projectController.updatePadTableStep('D4', 0, { fx: 'PS', fxValue: -12, fx2: 'KIL', fx2Value: 200 });
+  const row = projectController.getPadInstrumentTable('D4').steps[0];
+  assert.deepEqual([row.fxValue, row.fx2, row.fx2Value], [-12, 'KIL', 200]);
+  projectController.updateStep(0, 5, { note: 'C-4', instrumentId: 0, fx: 'RET', fxValue: 0x34, fx3: 'NOFF', fx3Value: 16 }, 0);
+  const step = projectController.getState().tracker.patterns[0].tracks[0].steps[5];
+  assert.deepEqual([step.fx, step.fxValue, step.fx3, step.fx3Value], ['RET', 0x34, 'NOFF', 16]);
 });

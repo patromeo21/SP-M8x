@@ -4,6 +4,7 @@ import {
   type Pattern,
   type PhraseLength,
   type PunchInSlotFxCode,
+  type NoteCommandCode,
   type TrackerStepItem,
   type TrackerTable,
   type VoiceSlotFxCode,
@@ -15,7 +16,7 @@ import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
-import { CommandHelpLine, CommandOptions, commandHelpHandlers } from './commands';
+import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo } from './commands';
 import {
   buildMagnifierSubticks,
   closeMagnifier,
@@ -72,19 +73,26 @@ export interface EditorProps {
   onAuditionPad?: (padId: string) => void;
 }
 
-function normalizeVoiceFx(raw: unknown): VoiceSlotFxCode {
+type CellCode = VoiceSlotFxCode | PunchInSlotFxCode | NoteCommandCode;
+const isNoteCode = (code: string): code is NoteCommandCode => code === 'NOFF' || code === 'KIL' || code === 'DEL' || code === 'RET';
+
+function normalizeVoiceFx(raw: unknown): VoiceSlotFxCode | NoteCommandCode {
   if (typeof raw !== 'string') return 'OFF';
   const upper = raw.toUpperCase();
-  if (upper === 'FL' || upper === 'DL' || upper === 'PS') return upper;
+  if (upper === 'FL' || upper === 'DL' || upper === 'PS' || isNoteCode(upper)) return upper;
   return 'OFF';
 }
 
-function normalizePunchFx3(raw: unknown): PunchInSlotFxCode {
+function normalizePunchFx3(raw: unknown): PunchInSlotFxCode | NoteCommandCode {
   if (typeof raw !== 'string') return 'OFF';
   const upper = raw.toUpperCase();
-  if (upper === 'PM' || upper === 'LF' || upper === 'BC') return upper;
+  if (upper === 'PM' || upper === 'LF' || upper === 'BC' || isNoteCode(upper)) return upper;
   return 'OFF';
 }
+
+/** A new command's starting value: its registry default (Stage 4.4e-3). */
+const startValue = (code: CellCode, previous: number | undefined): number | undefined =>
+  code === 'OFF' ? undefined : commandInfo(code)?.defaultValue ?? previous ?? 64;
 
 function clampSubtickOffset(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
@@ -542,27 +550,39 @@ function PhraseRows({
                 onChange={(e) => projectController.updateStep(patternIndex, index, { velocity: Number(e.target.value) }, trackIndex)} />
               <span className="tabular-nums shrink-0">{step.velocity ?? 127}</span>
             </label>
-            <select aria-label={`Phrase FX1 step ${index + 1}`} className={fieldClass} value={fx1} disabled={!padId} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
-              onChange={(e) => {
-                const nextFx = normalizeVoiceFx(e.target.value);
-                projectController.updateStep(patternIndex, index, { fx: nextFx, ...(nextFx === 'OFF' ? { fxValue: undefined } : { fxValue: step.fxValue ?? 64 }) }, trackIndex);
-              }}>
-              <CommandOptions place="phrase" column={1} />
-            </select>
-            <select aria-label={`Phrase FX2 step ${index + 1}`} className={fieldClass} value={fx2} disabled={!padId} data-filled={fx2 !== 'OFF' ? 'true' : undefined}
-              onChange={(e) => {
-                const nextFx2 = normalizeVoiceFx(e.target.value);
-                projectController.updateStep(patternIndex, index, { fx2: nextFx2, ...(nextFx2 === 'OFF' ? { fx2Value: undefined } : { fx2Value: step.fx2Value ?? 64 }) }, trackIndex);
-              }}>
-              <CommandOptions place="phrase" column={2} />
-            </select>
-            <select aria-label={`Phrase FX3 step ${index + 1}`} className={fieldClass} value={fx3} disabled={!padId} data-filled={fx3 !== 'OFF' ? 'true' : undefined}
-              onChange={(e) => {
-                const nextFx3 = normalizePunchFx3(e.target.value);
-                projectController.updateStep(patternIndex, index, { fx3: nextFx3, ...(nextFx3 === 'OFF' ? { fx3Value: undefined } : { fx3Value: step.fx3Value ?? 64 }) }, trackIndex);
-              }}>
-              <CommandOptions place="phrase" column={3} />
-            </select>
+            <div className="flex items-center gap-0.5 min-w-0">
+              <select aria-label={`Phrase FX1 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1} disabled={!padId} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
+                onChange={(e) => {
+                  const nextFx = normalizeVoiceFx(e.target.value);
+                  projectController.updateStep(patternIndex, index, { fx: nextFx, fxValue: startValue(nextFx, step.fxValue) }, trackIndex);
+                }}>
+                <CommandOptions place="phrase" column={1} />
+              </select>
+              {fx1 !== 'OFF' && padId && <CommandValue code={fx1} value={step.fxValue} label={`Phrase FX1 step ${index + 1}`}
+                onChange={(value) => projectController.updateStep(patternIndex, index, { fxValue: value }, trackIndex)} />}
+            </div>
+            <div className="flex items-center gap-0.5 min-w-0">
+              <select aria-label={`Phrase FX2 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx2} disabled={!padId} data-filled={fx2 !== 'OFF' ? 'true' : undefined}
+                onChange={(e) => {
+                  const nextFx2 = normalizeVoiceFx(e.target.value);
+                  projectController.updateStep(patternIndex, index, { fx2: nextFx2, fx2Value: startValue(nextFx2, step.fx2Value) }, trackIndex);
+                }}>
+                <CommandOptions place="phrase" column={2} />
+              </select>
+              {fx2 !== 'OFF' && padId && <CommandValue code={fx2} value={step.fx2Value} label={`Phrase FX2 step ${index + 1}`}
+                onChange={(value) => projectController.updateStep(patternIndex, index, { fx2Value: value }, trackIndex)} />}
+            </div>
+            <div className="flex items-center gap-0.5 min-w-0">
+              <select aria-label={`Phrase FX3 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx3} disabled={!padId} data-filled={fx3 !== 'OFF' ? 'true' : undefined}
+                onChange={(e) => {
+                  const nextFx3 = normalizePunchFx3(e.target.value);
+                  projectController.updateStep(patternIndex, index, { fx3: nextFx3, fx3Value: startValue(nextFx3, step.fx3Value) }, trackIndex);
+                }}>
+                <CommandOptions place="phrase" column={3} />
+              </select>
+              {fx3 !== 'OFF' && padId && <CommandValue code={fx3} value={step.fx3Value} label={`Phrase FX3 step ${index + 1}`}
+                onChange={(value) => projectController.updateStep(patternIndex, index, { fx3Value: value }, trackIndex)} />}
+            </div>
             <select aria-label={`Phrase condition step ${index + 1}`} className={fieldClass}
               value={step.trig?.fillOnly ? 'FILL' : step.trig?.cycleCondition ?? ''}
               onChange={(e) => {

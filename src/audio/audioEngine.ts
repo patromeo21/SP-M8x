@@ -62,6 +62,10 @@ export interface VoiceModulation {
   fx?: VoiceFxCommand;
   fx2?: VoiceFxCommand;
   punchIn?: PunchInCommand;
+  /** Release the note this many seconds after `offset` (table OFF, Stage 4.4e-3). */
+  noteOffAfter?: number;
+  /** Cut the note this many seconds after `offset` (table KIL, Stage 4.4e-3). */
+  killAfter?: number;
 }
 
 const normalizePadKey = (padId: string | number): string => String(padId);
@@ -796,6 +800,15 @@ class AudioEngine {
       this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
       const voice = this.activeVoices.get(voiceId);
       if (voice) voice.envelope = ahdsrEnvelope;
+      // Table OFF / KIL rows end this note (Stage 4.4e-3); the earliest end wins.
+      for (const change of modulation) {
+        if (!Number.isFinite(change.offset) || change.offset < 0) continue;
+        if (change.killAfter !== undefined && Number.isFinite(change.killAfter)) {
+          this.killVoiceAt(voiceId, targetGainTime + change.offset + Math.max(0, change.killAfter));
+        } else if (change.noteOffAfter !== undefined && Number.isFinite(change.noteOffAfter)) {
+          this.releaseVoiceAt(voiceId, targetGainTime + change.offset + Math.max(0, change.noteOffAfter));
+        }
+      }
     } else {
       source.disconnect();
       hpfNode.disconnect();
@@ -896,6 +909,16 @@ class AudioEngine {
     for (const [voiceId, voice] of this.activeVoices) {
       if (voice.padId === padId) this.stopVoiceAt(voiceId, time, fadeSeconds);
     }
+  }
+
+  /** Note off (Stage 4.4e-3): the sound's release fades the voice from `time`. */
+  public releaseVoiceAt(voiceId: string, time: number): void {
+    this.stopVoiceAt(voiceId, time, 0.004, true, true);
+  }
+
+  /** Kill (Stage 4.4e-3): cuts the voice at `time` with a 4 ms fade, ignoring the release. */
+  public killVoiceAt(voiceId: string, time: number): void {
+    this.stopVoiceAt(voiceId, time, 0.004, false, false);
   }
 
   public releaseGatedVoice(voiceId: string, time: number, useAdsrRelease = true): void {

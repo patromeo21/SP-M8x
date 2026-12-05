@@ -9,7 +9,7 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { freeTableKey, padTableKey, tableRowsAt } from './tablePlayhead';
-import { CommandOptions } from './commands';
+import { CommandOptions, CommandValue, commandInfo } from './commands';
 import {
   MAX_HOP_COUNT,
   freeTableLabel,
@@ -34,12 +34,16 @@ const GRID: React.CSSProperties = {
   alignItems: 'center',
 };
 
-function voiceFx(raw: unknown): VoiceSlotFxCode {
-  return raw === 'FL' || raw === 'DL' || raw === 'PS' ? raw : 'OFF';
+/** OFF and KIL also work in table rows (Stage 4.4e-3). */
+type TableNoteCode = 'NOFF' | 'KIL';
+const tableNote = (raw: unknown): raw is TableNoteCode => raw === 'NOFF' || raw === 'KIL';
+
+function voiceFx(raw: unknown): VoiceSlotFxCode | TableNoteCode {
+  return raw === 'FL' || raw === 'DL' || raw === 'PS' || tableNote(raw) ? raw : 'OFF';
 }
 
-function punchFx(raw: unknown): PunchInSlotFxCode {
-  return raw === 'PM' || raw === 'LF' || raw === 'BC' ? raw : 'OFF';
+function punchFx(raw: unknown): PunchInSlotFxCode | TableNoteCode {
+  return raw === 'PM' || raw === 'LF' || raw === 'BC' || tableNote(raw) ? raw : 'OFF';
 }
 
 function fxRange(code: VoiceSlotFxCode | PunchInSlotFxCode): { min: number; max: number; fallback: number } {
@@ -139,7 +143,7 @@ function FxCell({ slot, index, step, edit, lit = false }: {
             edit(index, { [FLOW_KEY[slot]]: code === 'TIC' ? { code: 'TIC', value: 1 } : { code: 'HOP', value: 1, count: 0 } } as Partial<TableStep>);
             return;
           }
-          const fallback = code === 'OFF' ? undefined : fxRange(code as VoiceSlotFxCode | PunchInSlotFxCode).fallback;
+          const fallback = code === 'OFF' ? undefined : commandInfo(code)?.defaultValue ?? 64;
           edit(index, {
             [FLOW_KEY[slot]]: undefined,
             ...(slot === 1 ? { reset: false } : {}),
@@ -167,13 +171,8 @@ function FxCell({ slot, index, step, edit, lit = false }: {
           )}
         </>
       ) : sound !== 'OFF' && (
-        <input type="number" aria-label={`Instrument table FX${slot} value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
-          min={fxRange(sound).min} max={fxRange(sound).max} value={step[VALUE_KEY[slot]] ?? fxRange(sound).fallback}
-          onChange={(event) => {
-            const { min, max, fallback } = fxRange(sound);
-            const raw = Math.round(Number(event.target.value));
-            edit(index, { [VALUE_KEY[slot]]: Number.isFinite(raw) ? Math.max(min, Math.min(max, raw)) : fallback } as Partial<TableStep>);
-          }} />
+        <CommandValue code={sound} value={step[VALUE_KEY[slot]]} label={`Instrument table FX${slot} row ${index + 1}`}
+          onChange={(value) => edit(index, { [VALUE_KEY[slot]]: value } as Partial<TableStep>)} />
       )}
     </div>
   );

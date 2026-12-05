@@ -23,8 +23,24 @@ export function clampSubTickOffset(raw: unknown): number {
   return Math.max(-8, Math.min(8, Math.round(raw)));
 }
 
-const clampFxValue = (raw: unknown): number | undefined =>
-  typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(127, Math.round(raw))) : undefined;
+/** PS slides run -24..24 semitones; every other sound command 0..127 (Stage 4.4e-3 fixes negative PS). */
+const clampFxValue = (raw: unknown, code?: string): number | undefined => {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  const [min, max] = code === 'PS' ? [-24, 24] : [0, 127];
+  return Math.max(min, Math.min(max, Math.round(raw)));
+};
+
+/** A note command in an FX cell (Stage 4.4e-3): NOFF / KIL / DEL / RET with value 0-255. */
+export interface NoteCommand {
+  code: 'NOFF' | 'KIL' | 'DEL' | 'RET';
+  value: number;
+}
+
+export function toNoteCommand(rawCode: unknown, rawValue: unknown): NoteCommand | undefined {
+  if (rawCode !== 'NOFF' && rawCode !== 'KIL' && rawCode !== 'DEL' && rawCode !== 'RET') return undefined;
+  const value = typeof rawValue === 'number' && Number.isFinite(rawValue) ? Math.max(0, Math.min(255, Math.round(rawValue))) : 0;
+  return { code: rawCode, value };
+}
 
 function normalizeVoiceFxCode(raw: unknown): VoiceSlotFxCode | undefined {
   if (typeof raw !== 'string' || raw === '' || raw === '00') return undefined;
@@ -40,7 +56,7 @@ function normalizePunchInFxCode(raw: unknown): PunchInSlotFxCode | undefined {
 export function toVoiceFxCommand(rawCode: unknown, rawValue: unknown): VoiceFxCommand | undefined {
   const code = normalizeVoiceFxCode(rawCode);
   if (!code) return undefined;
-  const value = clampFxValue(rawValue);
+  const value = clampFxValue(rawValue, code);
   return value === undefined ? { code } : { code, value };
 }
 
@@ -64,12 +80,16 @@ export function tableRowToModulation(
   const fx = toVoiceFxCommand(row.fx, row.fxValue);
   const fx2 = toVoiceFxCommand(row.fx2, row.fx2Value);
   const punchIn = toPunchInCommand(row.fx3, row.fx3Value);
+  // OFF and KIL in a table row end the note XX ticks after that row (Stage 4.4e-3).
+  const noteCommands = [toNoteCommand(row.fx, row.fxValue), toNoteCommand(row.fx2, row.fx2Value), toNoteCommand(row.fx3, row.fx3Value)];
+  const noteOff = noteCommands.find((command) => command?.code === 'NOFF');
+  const kill = noteCommands.find((command) => command?.code === 'KIL');
   const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
   const volume =
     typeof row.volume === 'number' && Number.isFinite(row.volume)
       ? Math.max(0, Math.min(1, row.volume / 127))
       : undefined;
-  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined) {
+  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill) {
     return null;
   }
   const tickOffset = clampSubTickOffset(row.subTickOffset);
@@ -81,6 +101,8 @@ export function tableRowToModulation(
     ...(fx !== undefined ? { fx } : {}),
     ...(fx2 !== undefined ? { fx2 } : {}),
     ...(punchIn !== undefined ? { punchIn } : {}),
+    ...(noteOff ? { noteOffAfter: noteOff.value * tickSeconds } : {}),
+    ...(kill ? { killAfter: kill.value * tickSeconds } : {}),
   };
 }
 
