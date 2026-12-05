@@ -31,7 +31,7 @@ import {
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
-import { freeTableKey, padTableKey, recordTableRun } from './tablePlayhead';
+import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
   applyRandom,
   cellValue,
@@ -467,13 +467,15 @@ export class TrackerBridge {
         else if (release) audioEngine.releaseVoiceAt(id, when + release.value * tickSeconds);
       }
       // Show the table playheads in the table window (Stage 4.4d-3b); display only.
+      // PLAYING VIA (Stage 4.6d) names the pad and step driving each table.
       const tick = tickSeconds;
-      if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window);
-      else recordTableRun(padTableKey(padId), instrument.table, instrument.tableTic, when, tick, window);
+      const via = `${padId} · STEP ${String(stepIndex + 1).padStart(2, '0')}`;
+      if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window, `${via} · TBL`);
+      else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, when, tick, window, via);
       const freeTable = tbxId === null || tbxId === undefined
         ? undefined
         : projectController.getTables().find((item) => item.id === tbxId);
-      if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tick, window);
+      if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tick, window, `${via} · TBX`);
     }
 
     if (voiceId && triggerMode === 'gate') {

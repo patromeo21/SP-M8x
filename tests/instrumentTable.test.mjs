@@ -13,6 +13,7 @@ const bundle = await build({
       "export * from './src/tracker/tableModulation.ts';",
       "export * as playhead from './src/tracker/tablePlayhead.ts';",
       "export * as variation from './src/tracker/variation.ts';",
+      "export * as tableUsage from './src/tracker/tableUsage.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -22,7 +23,7 @@ const bundle = await build({
 const {
   audioEngine, projectController, trackerBridge,
   buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation, toVoiceFxCommand,
-  MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES, variation,
+  MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES, variation, tableUsage,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const row = (pitch = null, volume = null, extra = {}) => ({ pitch, volume, ...extra });
@@ -754,4 +755,48 @@ test('LINK shares the sound only; UNLINK copies it back; no chains; undoable (St
   projectController.resetPadAdsr('D3', 'pad-cleared');
   assert.equal(projectController.getPadLinkOwner('D3'), null, 'clearing a linked pad ends the link');
   assert.equal(projectController.getPadAdsr('A3').attackTime, 0.3, "and leaves A3's sound alone");
+});
+
+test('stack editing: each pad in a stack gets its own note, volume and FX; remove one (Stage 4.6c)', () => {
+  const event = (padId, note) => ({
+    id: `ev-${padId}-${note}`, note, instrumentId: padId, padId, velocity: 100, subTickOffset: 0,
+    playMode: 'one-shot', sliceStartFrame: 0, sliceEndFrame: 10, isReversed: false,
+  });
+  projectController.setPadPolyphonic('A1', true);
+  projectController.setPadPolyphonic('A2', true);
+  projectController.setPadPolyphonic('A3', true);
+  const track = projectController.getSelectedTrackIndex();
+  for (const [padIndex, note] of [[0, 'C-4'], [1, 'E-4'], [2, 'G-4']]) projectController.recordPolyphonicHit(0, 9, track, event(padIndex, note));
+  const stepAt = () => projectController.getState().tracker.patterns[0].tracks[track].steps[9];
+  assert.equal(stepAt().events.length, 3);
+  projectController.updateStepEvent(0, 9, track, 1, { note: 'F-4', velocity: 40, fx2: 'PIT', fx2Value: 99, fx3: 'BC', fx3Value: 127 });
+  const edited = stepAt().events[1];
+  assert.deepEqual([edited.note, edited.velocity, edited.fx2, edited.fx2Value, edited.fx3, edited.fx3Value], ['F-4', 40, 'PIT', 48, 'BC', 127],
+    'values go through the phrase-step checks (PIT clamps to 48)');
+  projectController.updateStepEvent(0, 9, track, 1, { fx2: 'OFF' });
+  assert.equal(stepAt().events[1].fx2, undefined, 'OFF clears the cell');
+  assert.throws(() => projectController.updateStepEvent(0, 9, track, 7, { velocity: 1 }), /No such pad/);
+  projectController.removeStepEvent(0, 9, track, 0);
+  assert.equal(stepAt().events.length, 2);
+  assert.deepEqual([stepAt().instrumentId, stepAt().note], [1, 'F-4'], 'the step follows the first pad left');
+  projectController.removeStepEvent(0, 9, track, 0);
+  assert.equal(stepAt().events, undefined, 'one pad left: a plain step again');
+  assert.equal(stepAt().instrumentId, 2);
+});
+
+test('table identity: USED BY lists pads and steps; PLAYING VIA names the driver; linked pads share a playhead (Stage 4.6d)', () => {
+  const { soundTableUsers, freeTableUsers } = tableUsage;
+  const state = {
+    sampler: { padInstruments: { A1: 0, A2: 1, B1: 0 } },
+    tracker: { patterns: [{ length: 16, tracks: [{ steps: [
+      { tbl: 0 }, { tbl: 16 }, { tableId: 2 }, { tbl: 129 }, {}, ...Array(11).fill({}),
+    ] }] }] },
+  };
+  assert.deepEqual(soundTableUsers(state, 'B1'), { pads: ['A1', 'B1'], steps: ['P1 T1 S01 TBL', 'P1 T1 S02 TBL'] },
+    'A1 owns it, B1 is linked; TBL 0 (A1) and TBL 16 (B1, which plays A1) both count');
+  assert.deepEqual(freeTableUsers(state, 2), { pads: [], steps: ['P1 T1 S03 TBX', 'P1 T1 S04 TBL'] }, 'T129 = free table 2');
+  assert.equal(playhead.soundTableKey('B1', 'A1'), playhead.padTableKey('A1'));
+  const steps = [row(0, null), row(1, null)];
+  playhead.recordTableRun('free:99', { start: 'trig', steps }, 1, 10, 0.01, 1, 'A1 · STEP 05 · TBX');
+  assert.equal(playhead.tableRowsAt('free:99', 10.005).via, 'A1 · STEP 05 · TBX');
 });

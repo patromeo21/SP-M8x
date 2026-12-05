@@ -8,7 +8,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
-import { freeTableKey, padTableKey, tableRowsAt } from './tablePlayhead';
+import { freeTableKey, soundTableKey, tableRowsAt } from './tablePlayhead';
+import { freeTableUsers, soundTableUsers } from './tableUsage';
 import { CommandOptions, CommandValue, commandInfo } from './commands';
 import { shownCellCode } from './commandRegistry';
 import {
@@ -169,8 +170,12 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
   // Playheads (Stage 4.4d-3b): which row each column is on, read against the audio clock.
   const [heads, setHeads] = useState<(number | null)[]>([null, null, null, null]);
   const [playing, setPlaying] = useState(false);
+  const [via, setVia] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
-  const runKey = target.kind === 'pad' ? padTableKey(target.padId) : freeTableKey(target.tableId);
+  // A linked pad plays its owner's table, so it shows the owner's playhead (Stage 4.6d).
+  const runKey = target.kind === 'pad'
+    ? soundTableKey(target.padId, projectController.getPadLinkOwner(target.padId))
+    : freeTableKey(target.tableId);
   useEffect(() => {
     let frame = 0;
     let last = '';
@@ -178,11 +183,12 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
       const context = audioEngine.getContext();
       const now = context ? tableRowsAt(runKey, context.currentTime) : null;
       const rows = now?.rows ?? [null, null, null, null];
-      const signature = `${rows.join(',')}|${now?.playing ? 1 : 0}`;
+      const signature = `${rows.join(',')}|${now?.playing ? 1 : 0}|${now?.via ?? ''}`;
       if (signature !== last) {
         last = signature;
         setHeads(rows);
         setPlaying(Boolean(now?.playing));
+        setVia(now?.via ?? null);
       }
       frame = requestAnimationFrame(tick);
     };
@@ -196,6 +202,8 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
     if (row !== null) setPage(Math.floor(row / ROWS_PER_PAGE));
   }, [heads, follow]);
 
+  const state = projectController.getState();
+  const users = target.kind === 'pad' ? soundTableUsers(state, target.padId) : freeTableUsers(state, target.tableId);
   const access = tableAccess(target, auditionPadId);
   if (!access) return <p className="text-zinc-400">That table no longer exists.</p>;
   const { length } = access;
@@ -237,12 +245,26 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           <span className="text-fuchsia-300">FX2 {heads[2] === null ? '--' : heads[2] + 1}</span>{' · '}
           <span className="text-emerald-300">FX3 {heads[3] === null ? '--' : heads[3] + 1}</span>
         </span>
+        {via && (
+          <span role="status" aria-label="Playing via" className={`text-[10px] ${playing ? 'text-amber-200' : 'text-zinc-500'}`}>
+            VIA {via}
+          </span>
+        )}
         {onAudition && auditionPadId && (
           <button type="button" className={`${buttonClass} border-emerald-500/70 text-emerald-300`}
             aria-label={`Audition ${padName} with its table`} onClick={() => onAudition(auditionPadId)}>
             AUDITION
           </button>
         )}
+      </div>
+      <div className="flex flex-wrap items-center gap-1 text-[10px]" aria-label="Used by">
+        <span className="text-zinc-400">USED BY:</span>
+        {users.pads.length === 0 && users.steps.length === 0 && <span className="text-zinc-500">nothing yet</span>}
+        {users.pads.map((id, index) => (
+          <span key={id} className="px-1 border border-violet-600/60 text-violet-200">{index > 0 ? `⛓${id}` : id}</span>
+        ))}
+        {users.steps.slice(0, 6).map((ref) => <span key={ref} className="px-1 border border-zinc-700 text-zinc-300">{ref}</span>)}
+        {users.steps.length > 6 && <span className="text-zinc-500">+{users.steps.length - 6} more</span>}
       </div>
 
       <div className="flex flex-wrap items-center gap-1 text-[10px]" aria-label="Table row tools">

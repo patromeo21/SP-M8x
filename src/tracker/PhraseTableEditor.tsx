@@ -18,6 +18,7 @@ import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo } from './commands';
 import { shownCellCode } from './commandRegistry';
+import { FREE_TABLE_BASE } from '../project/instruments';
 import { plannedSlice } from '../sampler/sliceMapping';
 import { samplerCommands } from './samplerCommands';
 import { noteToSemitoneOffset } from './trackerBridge';
@@ -305,8 +306,33 @@ export function PhraseTableEditor({
                 <option key={item.id} value={item.id}>{freeTableLabel(item.id)}{(item.start ?? 'grid') === 'grid' ? ' GRID' : ''}</option>
               ))}
             </select></label>
-            <button type="button" aria-label="New free table" className={buttonClass}
-              onClick={() => setTableView(projectController.createTable(trackIndex))}>＋</button>
+            {(() => {
+              // Table identity (Stage 4.6d): ⇄ jumps between the sound table and the free table the
+              // focused step runs; ＋ makes a new free table and puts it in the focused step's TBX.
+              const focusedStep = focusedPhraseStepIndex === null ? undefined : pattern?.tracks[trackIndex]?.steps[focusedPhraseStepIndex];
+              const stepFreeTable = typeof focusedStep?.tableId === 'number'
+                ? focusedStep.tableId
+                : typeof focusedStep?.tbl === 'number' && focusedStep.tbl >= FREE_TABLE_BASE ? focusedStep.tbl - FREE_TABLE_BASE + 1 : null;
+              const swapTo: 'sound' | number | null = tableView === 'sound'
+                ? (stepFreeTable !== null && tables.some((item) => item.id === stepFreeTable) ? stepFreeTable : null)
+                : 'sound';
+              return (
+                <>
+                  <button type="button" className={buttonClass} disabled={swapTo === null}
+                    aria-label={swapTo === 'sound' ? 'Switch to the sound table' : swapTo === null ? 'Focus a step that runs a free table to switch to it' : `Switch to ${freeTableLabel(swapTo)}, run by the focused step`}
+                    onClick={() => { if (swapTo !== null) setTableView(swapTo); }}>⇄</button>
+                  <button type="button" className={buttonClass}
+                    aria-label={focusedPhraseStepIndex === null ? 'New free table' : `New free table in the TBX of step ${focusedPhraseStepIndex + 1}`}
+                    onClick={() => {
+                      const id = projectController.createTable(trackIndex);
+                      if (focusedPhraseStepIndex !== null && focusedStep && focusedStep.instrumentId !== null) {
+                        projectController.updateStep(patternIndex, focusedPhraseStepIndex, { tableId: id, tbl: null }, trackIndex);
+                      }
+                      setTableView(id);
+                    }}>＋</button>
+                </>
+              );
+            })()}
             {freeIsGrid && (<>
             <button type="button" className={`${buttonClass} border-amber-500/70 text-amber-300`}
               aria-label={selectedClearPadIds.length > 0 ? 'Clear table for selected pads' : 'Clear full table'}
@@ -403,6 +429,8 @@ function PhraseRows({
   onLatchMicroStep: (phraseStepIndex: number, microOffset: number) => void;
 }) {
   const [page, setPage] = useState(0);
+  /** Stack editing (Stage 4.6c): the stacked step whose pads are open for editing. */
+  const [openStack, setOpenStack] = useState<number | null>(null);
   const [euclideanOpen, setEuclideanOpen] = useState(false);
   const [euclideanSteps, setEuclideanSteps] = useState<number>(pattern.length);
   const [euclideanHits, setEuclideanHits] = useState(Math.min(4, pattern.length));
@@ -472,10 +500,12 @@ function PhraseRows({
           sliceCount,
         }) : undefined;
 
+        const stackEvents = isPolyStacked && Array.isArray(step.events) ? step.events : [];
         return (
+          <React.Fragment key={index}>
           <div
             className={`phrase-row phrase-sequencer-grid ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${isDimmedByLock ? 'opacity-45' : ''} ${playing && isCurrent && delayedSteps[index % 16] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
-            style={PHRASE_GRID_TEMPLATE} key={index} data-step={index + 1} data-poly-count={stackedPadIds.length}
+            style={PHRASE_GRID_TEMPLATE} data-step={index + 1} data-poly-count={stackedPadIds.length}
             data-poly-stack={isPolyStacked ? stackSummary : undefined}
             onClick={() => { if (padId) onFocusStepPad(index, padId); }}
           >
@@ -549,7 +579,12 @@ function PhraseRows({
               </select>
               {isPolyStacked && (
                 <div className="phrase-poly-badges flex items-center gap-0.5 shrink-0" aria-label={`Stacked pads step ${index + 1}`}>
-                  <span className="px-1 py-0.5 text-[9px] font-bold text-amber-200 bg-amber-950/70 border border-amber-500/50 rounded">{stackSummary}</span>
+                  <button type="button" aria-expanded={openStack === index} disabled={stackEvents.length === 0}
+                    aria-label={`${openStack === index ? 'Close' : 'Edit'} each pad in the stack on step ${index + 1}`}
+                    onClick={(e) => { e.stopPropagation(); setOpenStack(openStack === index ? null : index); }}
+                    className="px-1 py-0.5 text-[9px] font-bold text-amber-200 bg-amber-950/70 border border-amber-500/50 rounded">
+                    {openStack === index ? '▴' : '▾'} {stackSummary}
+                  </button>
                   {stackedPadIds.map((stackPadId) => {
                     const isSelectedStackPad = focusedPadId === stackPadId && isFocusedRow;
                     return (
@@ -617,6 +652,57 @@ function PhraseRows({
               <option value="3:4">3:4</option><option value="4:4">4:4</option>
             </select>
           </div>
+          {openStack === index && stackEvents.map((ev, eventIndex) => {
+            // Stack editing (Stage 4.6c): each pad in the stack has its own note, volume and FX.
+            // The step's own FX still apply to the first pad as well.
+            const evPadId = instrumentIdToPadId(typeof ev.instrumentId === 'number' ? ev.instrumentId : ev.padId) ?? '?';
+            const update = (patch: Parameters<typeof projectController.updateStepEvent>[4]) =>
+              projectController.updateStepEvent(patternIndex, index, trackIndex, eventIndex, patch);
+            const cells = [
+              { column: 1 as const, code: shownCellCode(ev.fx), value: ev.fxValue, codeKey: 'fx' as const, valueKey: 'fxValue' as const },
+              { column: 2 as const, code: shownCellCode(ev.fx2), value: ev.fx2Value, codeKey: 'fx2' as const, valueKey: 'fx2Value' as const },
+              { column: 3 as const, code: shownCellCode(ev.fx3), value: ev.fx3Value, codeKey: 'fx3' as const, valueKey: 'fx3Value' as const },
+            ];
+            return (
+              <div key={`${index}-${ev.id}`} className="phrase-stack-row phrase-sequencer-grid bg-amber-950/20 text-[9px]" style={PHRASE_GRID_TEMPLATE}
+                data-stack-step={index + 1} data-stack-pad={evPadId}>
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="font-bold text-amber-200">└{evPadId}</span>
+                  <button type="button" disabled={transportBusy} aria-label={`Remove ${evPadId} from the stack on step ${index + 1}`}
+                    onClick={() => { projectController.removeStepEvent(patternIndex, index, trackIndex, eventIndex); if (stackEvents.length <= 2) setOpenStack(null); }}
+                    className="px-1 text-rose-300">✕</button>
+                </div>
+                <span className="text-zinc-500">{eventIndex === 0 ? '+STEP FX' : ''}</span>
+                <span />
+                <select aria-label={`Note of ${evPadId} on step ${index + 1}`} className={fieldClass} value={ev.note}
+                  onChange={(e) => update({ note: e.target.value })}>
+                  {Array.from({ length: 72 }, (_, i) => noteName(i + 24)).map((note) => <option key={note} value={note}>{note}</option>)}
+                  <option value="OFF">OFF</option>
+                </select>
+                <span className="text-zinc-400 truncate">{evPadId}</span>
+                <label className="flex items-center gap-1 min-w-0">
+                  <input aria-label={`Volume of ${evPadId} on step ${index + 1}`} type="range" min="0" max="127" className="w-full min-w-0"
+                    value={ev.velocity} onChange={(e) => update({ velocity: Number(e.target.value) })} />
+                  <span className="tabular-nums shrink-0">{ev.velocity}</span>
+                </label>
+                {cells.map((cell) => (
+                  <div key={cell.column} className="flex items-center gap-0.5 min-w-0">
+                    <select aria-label={`FX${cell.column} of ${evPadId} on step ${index + 1}`} className={`${fieldClass} flex-1`} value={cell.code}
+                      onChange={(e) => {
+                        const code: CellCode = cell.column === 3 ? normalizePunchFx3(e.target.value) : normalizeVoiceFx(e.target.value);
+                        update({ [cell.codeKey]: code, [cell.valueKey]: code === 'OFF' ? undefined : startValue(code, cell.value) });
+                      }}>
+                      <CommandOptions place="phrase" column={cell.column} />
+                    </select>
+                    {cell.code !== 'OFF' && <CommandValue code={cell.code} value={cell.value} label={`FX${cell.column} of ${evPadId} on step ${index + 1}`}
+                      onChange={(value) => update({ [cell.valueKey]: value })} />}
+                  </div>
+                ))}
+                <span />
+              </div>
+            );
+          })}
+          </React.Fragment>
         );
       })}
       <div className="phrase-page-controls flex flex-wrap items-center gap-1.5 mt-1">

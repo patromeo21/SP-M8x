@@ -12,6 +12,11 @@ export interface StepEvent {
   subTickOffset: number; // -4 to +4
   fx?: string;
   fxValue?: number;
+  /** Per-pad FX2 / FX3 in a stack (Stage 4.6c). */
+  fx2?: string;
+  fx2Value?: number;
+  fx3?: string;
+  fx3Value?: number;
   // Snapshot inheritance: pad playback settings stamped at record time
   playMode: PlayMode;
   triggerMode?: TriggerMode;

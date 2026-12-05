@@ -1692,6 +1692,70 @@ class ProjectController {
     return this.selectedTrackIndex;
   }
 
+  /**
+   * Stack editing (Stage 4.6c): change one pad's note, volume or FX inside a stacked step.
+   * FX codes and values go through the same checks as a phrase step.
+   */
+  public updateStepEvent(
+    patternIndex: number,
+    stepIndex: number,
+    trackIndex: number,
+    eventIndex: number,
+    patch: Partial<Pick<StepEvent, 'note' | 'velocity' | 'fx' | 'fxValue' | 'fx2' | 'fx2Value' | 'fx3' | 'fx3Value'>>,
+  ): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    this.validateStepIndex(patternIndex, stepIndex);
+    const step = track.steps[stepIndex];
+    const event = step.events?.[eventIndex];
+    if (!step.events || !event) throw new Error('No such pad in this stack.');
+    const merged = { ...event, ...patch };
+    // Reuse the phrase-step checks for the note and FX cells.
+    const checked = migrateStep({
+      note: merged.note, instrumentId: event.instrumentId ?? event.padId, velocity: merged.velocity,
+      fx: merged.fx, fxValue: merged.fxValue, fx2: merged.fx2, fx2Value: merged.fx2Value, fx3: merged.fx3, fx3Value: merged.fx3Value,
+    });
+    const { fx: _fx, fxValue: _fxValue, fx2: _fx2, fx2Value: _fx2Value, fx3: _fx3, fx3Value: _fx3Value, ...base } = event;
+    const cell = (code: string | undefined, value: number | undefined) =>
+      code && code !== 'OFF' ? { code, ...(value === undefined ? {} : { value }) } : null;
+    const c1 = cell(checked.fx, checked.fxValue);
+    const c2 = cell(checked.fx2, checked.fx2Value);
+    const c3 = cell(checked.fx3, checked.fx3Value);
+    const next: StepEvent = {
+      ...base,
+      note: checked.note,
+      velocity: merged.velocity,
+      ...(c1 ? { fx: c1.code, ...(c1.value === undefined ? {} : { fxValue: c1.value }) } : {}),
+      ...(c2 ? { fx2: c2.code, ...(c2.value === undefined ? {} : { fx2Value: c2.value }) } : {}),
+      ...(c3 ? { fx3: c3.code, ...(c3.value === undefined ? {} : { fx3Value: c3.value }) } : {}),
+    };
+    validateStepEvent(next);
+    const events = [...step.events];
+    events[eventIndex] = next;
+    track.steps[stepIndex] = { ...step, events };
+    this.notify();
+  }
+
+  /**
+   * Stack editing (Stage 4.6c): take one pad out of a stacked step. The step's own note and pad
+   * follow the first pad left; with one pad left the step is a plain step again.
+   */
+  public removeStepEvent(patternIndex: number, stepIndex: number, trackIndex: number, eventIndex: number): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    this.validateStepIndex(patternIndex, stepIndex);
+    const step = track.steps[stepIndex];
+    if (!step.events?.[eventIndex]) throw new Error('No such pad in this stack.');
+    const events = step.events.filter((_, index) => index !== eventIndex);
+    const first = events[0];
+    track.steps[stepIndex] = {
+      ...step,
+      ...(first ? { note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity } : {}),
+      events: events.length > 1 ? events : undefined,
+    };
+    this.notify();
+  }
+
   public recordPolyphonicHit(
     patternIndex: number,
     stepIndex: number,

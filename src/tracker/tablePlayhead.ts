@@ -15,6 +15,8 @@ interface TableRun {
   end: number;
   tickSeconds: number;
   visits: TableVisit[];
+  /** Who is driving it, e.g. "A1 · STEP 05 · TBX" (Stage 4.6d). */
+  via?: string;
 }
 
 const runs = new Map<string, TableRun>();
@@ -30,12 +32,13 @@ export function recordTableRun(
   start: number,
   tickSeconds: number,
   windowSeconds: number,
+  via?: string,
 ): void {
   if (!table || table.start === 'grid' || table.steps.length === 0) return;
   if (!Number.isFinite(start) || !(tickSeconds > 0) || !(windowSeconds > 0)) return;
   const visits = buildTrigTableTimeline(table.steps, instrumentTableLength(table), tic, tickSeconds, windowSeconds);
   if (visits.length === 0) return;
-  runs.set(key, { start, end: start + windowSeconds, tickSeconds, visits });
+  runs.set(key, { start, end: start + windowSeconds, tickSeconds, visits, ...(via ? { via } : {}) });
 }
 
 /**
@@ -43,19 +46,27 @@ export function recordTableRun(
  * or null when nothing is playing. `last` is the last row shown, kept after the note ends
  * so a paused view stays on its page.
  */
-export function tableRowsAt(key: string, now: number): { rows: (number | null)[]; playing: boolean } | null {
+export function tableRowsAt(key: string, now: number): { rows: (number | null)[]; playing: boolean; via?: string } | null {
   const run = runs.get(key);
   if (!run) return null;
   const playing = now >= run.start && now < run.end;
   const at = Math.min(now, run.end) - run.start;
   const rows: (number | null)[] = [null, null, null, null];
-  if (at < 0) return { rows, playing: false };
+  if (at < 0) return { rows, playing: false, ...(run.via ? { via: run.via } : {}) };
   const tick = at / run.tickSeconds;
   for (const visit of run.visits) {
     if (visit.tick > tick) break;
     rows[visit.column] = visit.row;
   }
-  return { rows, playing };
+  return { rows, playing, ...(run.via ? { via: run.via } : {}) };
+}
+
+/**
+ * The key a pad's sound table plays under: a linked pad (Stage 4.6a) plays its owner's table,
+ * so both show the same playhead.
+ */
+export function soundTableKey(padId: string, linkOwner: string | null): string {
+  return padTableKey(linkOwner ?? padId);
 }
 
 export function clearTableRuns(): void {

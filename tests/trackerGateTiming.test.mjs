@@ -45,6 +45,7 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
   const envelope = { attackTime: 0.01, holdTime: 0, decayTime: 0.2, sustainLevel: 0.5, releaseTime: 0.4 };
   const controller = {
     getState: () => ({ settings: { bpm: 120 }, sampler: { pads: {} }, tracker: { tables: [] } }),
+    getPadLinkOwner: () => null,
     getPadInstrument: () => ({
       volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope, lowpassHz: 900, highpassHz: 120, resonance: 0.5,
       modSlots: [
@@ -138,6 +139,7 @@ test('legacy loop events follow the current pad range, preserved from base', asy
   };
   const controller = {
     getState: () => ({ settings: { bpm: 120 }, sampler: { pads: {} }, tracker: { tables: [] } }),
+    getPadLinkOwner: () => null,
     getPadInstrument: () => ({ volume: 1, fineTune: 0, pan: 0, modSlots: [] }),
   };
 
