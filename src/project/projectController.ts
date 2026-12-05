@@ -37,6 +37,10 @@ import {
   validateResonance,
   validateTableStart,
   validateTableLength,
+  FREE_TABLE_BASE as POOL_FREE_TABLE_BASE,
+  MAX_FREE_TABLES as POOL_MAX_FREE_TABLES,
+  freeTableNumber as poolFreeTableNumber,
+  freeTableLabel as poolFreeTableLabel,
   instrumentTableLength,
   DEFAULT_TABLE_LENGTH,
   validateTableTic,
@@ -81,7 +85,10 @@ export interface TrackerStepItem {
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
+  /** TBX (Stage 4.4d-4): a free table that runs alongside the sound's own table, this hit only. */
   tableId?: number | null;
+  /** TBL (Stage 4.4d-4): pool table number 0-255 that replaces the sound's own table for this hit only. */
+  tbl?: number | null;
   sliceIndex?: number;
   events?: StepEvent[];
   trig?: ConditionalTrig;
@@ -143,10 +150,10 @@ export interface TrackerTable {
  * One table pool, numbered like the M8 (Stage 4.4d-2): tables 0-127 belong to the 128 sounds,
  * 128-255 are free tables. A free table's number is 127 + its stored id, so old saves keep their ids.
  */
-export const FREE_TABLE_BASE = 128;
-export const MAX_FREE_TABLES = 128;
-export const freeTableNumber = (tableId: number): number => FREE_TABLE_BASE - 1 + tableId;
-export const freeTableLabel = (tableId: number): string => `T${freeTableNumber(tableId)}`;
+export const FREE_TABLE_BASE = POOL_FREE_TABLE_BASE;
+export const MAX_FREE_TABLES = POOL_MAX_FREE_TABLES;
+export const freeTableNumber = poolFreeTableNumber;
+export const freeTableLabel = poolFreeTableLabel;
 
 export interface Pattern {
   id: number;
@@ -287,6 +294,9 @@ function migrateStep(value: unknown): TrackerStepItem {
   }
   if (step.trig !== undefined && !validateConditionalTrig(step.trig)) {
     throw new Error('Invalid phrase step condition.');
+  }
+  if (step.tbl !== undefined && step.tbl !== null && (!Number.isInteger(step.tbl) || (step.tbl as number) < 0 || (step.tbl as number) > 255)) {
+    throw new Error('TBL must be a table number 0 to 255.');
   }
   const fx1 = typeof step.fx === 'string' && step.fx === 'DR' ? 'OFF' : step.fx;
   const fx1Value = sanitizeFxSlotValue(step.fxValue);

@@ -330,3 +330,52 @@ test('the table window can read where each column is playing (Stage 4.4d-3b)', (
   playhead.recordTableRun('pad:T2', { start: 'grid', steps: [row(1)] }, 1, 0, 0.01, 1);
   assert.equal(playhead.tableRowsAt('pad:T2', 0.5), null, 'GRID tables show no playhead');
 });
+
+test('TBL swaps the table for that hit only; TBX runs alongside; both act on the first event only (Stage 4.4d-4)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState, getTables: projectController.getTables,
+  };
+  const triggered = [];
+  const own = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1,
+    table: { start: 'trig', length: 1, steps: [row(1)] } };
+  const other = { ...own, table: { start: 'trig', length: 1, steps: [row(7)] } };
+  const free = { id: 2, name: 'T129', trackIndex: 0, start: 'trig', length: 1, steps: [row(-5)] };
+  const byPad = { A1: own, A2: other };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { triggered.push({ padId, pitches: (options.modulation ?? []).filter((c) => c.offset === 0).map((c) => c.semitoneOffset).sort((a, b) => a - b) }); return 'voice'; };
+    projectController.getPadInstrument = (padId) => byPad[padId] ?? own;
+    projectController.getTables = () => [free];
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {}, A2: {} } }, tracker: { tables: [free] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tbl: 1 }, 1, 0, undefined, 0.125, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tbl: 129 }, 1, 0, undefined, 0.125, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tableId: 2 }, 1, 0, undefined, 0.125, false, 0);
+    assert.deepEqual(triggered.map((t) => t.pitches), [[1], [7], [-5], [1], [-5, 1]],
+      'own table; TBL A2 table; TBL T129; own again next hit; TBX adds T129 beside the own table');
+    triggered.length = 0;
+    const first = { instrumentId: 0, padId: 0, note: 'C-4' };
+    const second = { instrumentId: 1, padId: 1, note: 'C-4' };
+    const stacked = { instrumentId: 0, note: 'C-4', tbl: 129, events: [first, second] };
+    trackerBridge.triggerEvent(stacked, 1, 0, first, 0.125, false, 0);
+    trackerBridge.triggerEvent(stacked, 1, 0, second, 0.125, false, 0);
+    assert.deepEqual(triggered.map((t) => [t.padId, t.pitches]), [['A1', [-5]], ['A2', [7]]], 'the stacked pad keeps its own table');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState, getTables: originals.getTables });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
+test('TBL on a phrase step is saved and validated (Stage 4.4d-4)', () => {
+  projectController.updateStep(0, 3, { note: 'C-4', instrumentId: 0, tbl: 200 }, 0);
+  assert.equal(projectController.getState().tracker.patterns[0].tracks[0].steps[3].tbl, 200);
+  assert.throws(() => projectController.updateStep(0, 3, { tbl: 256 }, 0), /TBL/);
+  assert.throws(() => projectController.updateStep(0, 3, { tbl: 1.5 }, 0), /TBL/);
+  projectController.updateStep(0, 3, { tbl: null }, 0);
+  assert.equal(projectController.getState().tracker.patterns[0].tracks[0].steps[3].tbl, null);
+});

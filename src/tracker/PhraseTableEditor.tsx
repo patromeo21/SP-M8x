@@ -8,6 +8,7 @@ import {
   type TrackerTable,
   type VoiceSlotFxCode,
   freeTableLabel,
+  freeTableNumber,
 } from '../project/projectController';
 import type { PadSlot } from '../sampler/usePadBank';
 import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
@@ -117,6 +118,15 @@ function getStackedPadIds(step: TrackerStepItem): string[] {
     }
   }
   return ordered;
+}
+
+/** Sound tables a TBL can point at: pads whose instrument has a table (pool numbers 0-127). */
+function listSoundTables(): { number: number; label: string }[] {
+  return Object.keys(projectController.getState().sampler.pads)
+    .map((pad) => ({ pad, number: padIdToInstrumentId(pad) }))
+    .filter((item): item is { pad: string; number: number } => item.number !== null && projectController.getPadInstrument(item.pad).table !== null)
+    .sort((a, b) => a.number - b.number)
+    .map((item) => ({ number: item.number, label: item.pad }));
 }
 
 export function PhraseTableEditor({
@@ -420,7 +430,7 @@ function PhraseRows({
   return (
     <div className="phrase-grid-scroll phrase-sequencer-list flex-1 min-h-0" aria-label="Vertical phrase steps">
       <div className="phrase-grid-header phrase-sequencer-grid" style={PHRASE_GRID_TEMPLATE}>
-        <span>STEP</span><span>SUB</span><span>TBL</span><span>NOTE</span><span>INST / POLY</span>
+        <span>STEP</span><span>SUB</span><span>TBL/X</span><span>NOTE</span><span>INST / POLY</span>
         <span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>COND</span>
       </div>
       {steps.slice(page * 16, page * 16 + 16).map((step, row) => {
@@ -467,11 +477,26 @@ function PhraseRows({
               <button type="button" className="px-1 shrink-0" aria-label={`Move step ${index + 1} later`} disabled={!padId}
                 onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, microOffset + 1); }}>+</button>
             </div>
-            <select aria-label={`Phrase table step ${index + 1}`} className={fieldClass} value={step.tableId ?? ''} disabled={!padId}
-              data-filled={step.tableId !== null ? 'true' : undefined}
-              onChange={(e) => projectController.updateStep(patternIndex, index, { tableId: e.target.value ? Number(e.target.value) : null }, trackIndex)}>
+            <select aria-label={`Phrase table step ${index + 1}`} className={fieldClass}
+              value={typeof step.tbl === 'number' ? `l:${step.tbl}` : typeof step.tableId === 'number' ? `x:${step.tableId}` : ''} disabled={!padId}
+              data-filled={typeof step.tbl === 'number' || typeof step.tableId === 'number' ? 'true' : undefined}
+              onChange={(e) => {
+                // TBL swaps the sound's table for this hit; TBX runs a free table alongside it (Stage 4.4d-4).
+                const [kind, raw] = e.target.value.split(':');
+                const value = Number(raw);
+                projectController.updateStep(patternIndex, index, {
+                  tbl: kind === 'l' ? value : null,
+                  tableId: kind === 'x' ? value : null,
+                }, trackIndex);
+              }}>
               <option value="">---</option>
-              {projectController.getTables().map((t) => <option key={t.id} value={t.id}>{freeTableLabel(t.id)}</option>)}
+              <optgroup label="TBL · this hit uses">
+                {listSoundTables().map((item) => <option key={`l${item.number}`} value={`l:${item.number}`}>TBL {item.label}</option>)}
+                {projectController.getTables().map((t) => <option key={`l${t.id}`} value={`l:${freeTableNumber(t.id)}`}>TBL {freeTableLabel(t.id)}</option>)}
+              </optgroup>
+              <optgroup label="TBX · also runs">
+                {projectController.getTables().map((t) => <option key={`x${t.id}`} value={`x:${t.id}`}>TBX {freeTableLabel(t.id)}</option>)}
+              </optgroup>
             </select>
             <select aria-label={`Phrase note step ${index + 1}`} className={fieldClass} value={step.note || '---'} disabled={!padId}
               data-filled={step.note && step.note !== '---' ? 'true' : undefined}
