@@ -68,6 +68,7 @@ If it conflicts with live code, the code wins; report the conflict.
 - Stage 4.6: move remaining sample settings into the instrument (4.1b).
 - Stage 5: per-instrument degrade and sends; SP-404MKII v5.50 manual read before FX work.
 - Stage 6: velocity from touch with a fixed-velocity toggle.
+- Stage 6 (discuss after Stages 4 and 5 are coded and verified): CAPTURE — move a knob while the loop plays and SP-M8x writes it as tracker data, into the phrase FX column (one value per step) or into a table (a per-hit motion). Easy knob-recording feel, result stays editable commands. Owner request 2026-12-05.
 - Proposed dedicated stage after Stage 5: time-stretch (BPM/BAR/vinyl modes).
 - 128-instrument workflow notes and enhancement list are in the owner's notes (not forced 44.1 kHz; RAM is decoded float32; avoid Ogg on Safari; SharedArrayBuffer needs COOP/COEP; measure estimates; WAVSYN/FMSYN/MACROSYN need their own stage; AudioWorklet JS before WASM; verify scheduler and .sp8 export Base64). Decide with the instrument-pool workflow.
 
