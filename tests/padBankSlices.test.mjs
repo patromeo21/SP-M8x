@@ -60,6 +60,7 @@ test('restored slices share a single decode and each receives the buffer', async
       plyMode: item.plyMode ?? (item.playbackMode === 'loop' || (!item.playbackMode && item.loop) ? 'fwd-loop' : 'fwd'),
     }),
     readStoredAudio: async () => new Blob(['audio']),
+    legacyPlaybackMode: (mode) => (mode === 'legato' ? 'gate' : mode),
     savePadSettings: async (pad) => { savedSettings.push(pad); }, saveSample: async () => {},
     deletePads: async () => {
       if (failDeletion) throw new Error('Deletion failed');
@@ -87,7 +88,7 @@ test('restored slices share a single decode and each receives the buffer', async
               ? 'export const {useState,useRef,useCallback,useEffect} = globalThis.__padTest.react;'
               : args.path.endsWith('audioEngine')
                 ? 'export const audioEngine = globalThis.__padTest.engine;'
-                : 'export const {readStoredPads,migrateStoredPad,readStoredAudio,savePadSettings,saveSample,saveSlices,deletePads} = globalThis.__padTest.storage;',
+                : 'export const {readStoredPads,migrateStoredPad,legacyPlaybackMode,readStoredAudio,savePadSettings,saveSample,saveSlices,deletePads} = globalThis.__padTest.storage;',
             loader: 'js',
           }));
         },
