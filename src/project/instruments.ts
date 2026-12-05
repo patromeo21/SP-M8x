@@ -35,6 +35,15 @@ export const TICKS_PER_STEP = 8;
 export const MAX_TABLE_ROWS = 512;
 /** Rows in a new instrument table; LEN extends it in steps of 16 up to MAX_TABLE_ROWS. */
 export const DEFAULT_TABLE_LENGTH = 16;
+
+/**
+ * One table pool, numbered like the M8 (Stage 4.4d-2): tables 0-127 belong to the 128 sounds,
+ * 128-255 are free tables. A free table's number is 127 + its stored id, so old saves keep their ids.
+ */
+export const FREE_TABLE_BASE = 128;
+export const MAX_FREE_TABLES = 128;
+export const freeTableNumber = (tableId: number): number => FREE_TABLE_BASE - 1 + tableId;
+export const freeTableLabel = (tableId: number): string => `T${freeTableNumber(tableId)}`;
 /** Table speed in ticks per row, as on the M8 (TIC 01-FE). 1 = a row every tick. */
 export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
 

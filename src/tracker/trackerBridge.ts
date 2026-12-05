@@ -12,7 +12,7 @@ import {
   type TableStep,
   type TrackerStepItem,
 } from '../project/projectController';
-import { resolveModulators } from '../project/instruments';
+import { FREE_TABLE_BASE, freeTableNumber, resolveModulators, type InstrumentTable } from '../project/instruments';
 import {
   SUBTICKS_PER_STEP,
   buildInstrumentTableModulation,
@@ -165,6 +165,26 @@ function resolveEventRange(
   return rangeFromPercent(startPct, endPct, buffer.length);
 }
 
+/**
+ * Finds the table a TBL number points at (Stage 4.4d-4): 0-127 are the sounds' own tables,
+ * 128-255 the free tables. Returns undefined for no TBL or a table that is empty or missing.
+ */
+function resolveTblTable(ref: number | null | undefined): { table: InstrumentTable; key: string } | undefined {
+  if (ref === null || ref === undefined || !Number.isInteger(ref)) return undefined;
+  if (ref < FREE_TABLE_BASE) {
+    const ownerPad = instrumentIdToPadId(ref);
+    if (!ownerPad) return undefined;
+    const table = projectController.getPadInstrument(ownerPad).table;
+    return table ? { table, key: padTableKey(ownerPad) } : undefined;
+  }
+  const free = projectController.getTables().find((item) => freeTableNumber(item.id) === ref);
+  if (!free) return undefined;
+  return {
+    table: { start: free.start ?? 'grid', steps: free.steps, ...(free.length === undefined ? {} : { length: free.length }) },
+    key: freeTableKey(free.id),
+  };
+}
+
 function buildTableModulation(
   tableId: number | null | undefined,
   stepIndex: number,
@@ -289,9 +309,14 @@ export class TrackerBridge {
       noteSemitones,
       plyMode.endsWith('-loop') || triggerMode === 'gate',
     );
-    const trackTable = buildTableModulation(step.tableId, stepIndex, safeDuration, instrument.tableTic, window);
+    // TBL and TBX are voice-scope (Stage 4.4d-4): the step's own values belong to its first event only.
+    const primary = !event || event === step.events?.[0];
+    const tbxId = primary ? step.tableId : undefined;
+    const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
+    const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
+    const trackTable = buildTableModulation(tbxId, stepIndex, safeDuration, instrument.tableTic, window);
     const instrumentTable = buildInstrumentTableModulation(
-      instrument,
+      ownTable,
       safeDuration / SUBTICKS_PER_STEP,
       window,
       stepIndex * SUBTICKS_PER_STEP,
@@ -330,10 +355,11 @@ export class TrackerBridge {
     if (voiceId) {
       // Show the table playheads in the table window (Stage 4.4d-3b); display only.
       const tick = safeDuration / SUBTICKS_PER_STEP;
-      recordTableRun(padTableKey(padId), instrument.table, instrument.tableTic, when, tick, window);
-      const freeTable = step.tableId === null || step.tableId === undefined
+      if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window);
+      else recordTableRun(padTableKey(padId), instrument.table, instrument.tableTic, when, tick, window);
+      const freeTable = tbxId === null || tbxId === undefined
         ? undefined
-        : projectController.getTables().find((item) => item.id === step.tableId);
+        : projectController.getTables().find((item) => item.id === tbxId);
       if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tick, window);
     }
 
