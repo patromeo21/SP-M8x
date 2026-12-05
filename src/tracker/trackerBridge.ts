@@ -24,6 +24,7 @@ import {
   toVoiceFxCommand,
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
+import { isVoiceCommand } from './commandRegistry';
 import { freeTableKey, padTableKey, recordTableRun } from './tablePlayhead';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
@@ -299,9 +300,16 @@ export class TrackerBridge {
     const gateKey = `${routedTrack}:${padId}`;
     if (triggerMode === 'gate') this.stopGateVoice(gateKey, when);
 
-    const fx = toVoiceFxCommand(event?.fx ?? step.fx, event?.fxValue ?? step.fxValue);
-    const fx2 = toVoiceFxCommand(event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value);
-    const punchIn = toPunchInCommand(event?.fx3 ?? step.fx3, event?.fx3Value ?? step.fx3Value);
+    // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
+    // pads use only their own FX. Track-scope commands never reach a voice.
+    const primary = !event || event === step.events?.[0];
+    const voiceCode = (eventCode: string | undefined, stepCode: string | undefined): string | undefined => {
+      const code = eventCode ?? (primary ? stepCode : undefined);
+      return isVoiceCommand(code) ? code : undefined;
+    };
+    const fx = toVoiceFxCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined));
+    const fx2 = toVoiceFxCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined));
+    const punchIn = toPunchInCommand(voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined));
     // The instrument's own table starts with the note (Stage 4.4b).
     const noteSemitones = (settings?.pitch ?? 0) + semitoneOffset;
     const window = noteWindowSeconds(
@@ -310,7 +318,6 @@ export class TrackerBridge {
       plyMode.endsWith('-loop') || triggerMode === 'gate',
     );
     // TBL and TBX are voice-scope (Stage 4.4d-4): the step's own values belong to its first event only.
-    const primary = !event || event === step.events?.[0];
     const tbxId = primary ? step.tableId : undefined;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;

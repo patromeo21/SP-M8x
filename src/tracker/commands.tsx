@@ -1,92 +1,12 @@
 /**
  * SP-M8x Hybrid Music Production Suite
- * commands.ts — The one list of FX commands for phrase and table cells (Stage 4.4e-1).
- *
- * Every command has a name, a group (as in the M8's Effect Command Help), a value range, a scope
- * (track = the row or track; voice = only the event it sits on), whether it adds to the sound's
- * value (relative) or sets it (absolute), and where it is allowed. Commands that are not built yet
- * stay `available: false` so the pickers never offer something that does nothing.
+ * commands.tsx — Command picker options and the help line (Stage 4.4e-1). The list itself is in commandRegistry.ts.
  */
 
 import { useEffect, useState } from 'react';
+import { commandInfo, commandsFor, type CommandColumn } from './commandRegistry';
 
-export type CommandGroup = 'Sound' | 'Mod' | 'Note' | 'Flow' | 'Variation' | 'Throws' | 'Chops';
-export type CommandScope = 'track' | 'voice';
-export type CommandMode = 'relative' | 'absolute';
-export type CommandPlace = 'phrase' | 'table' | 'both';
-/** Which cells may hold it today: FX1-FX3, the table FLOW column, or the phrase TBL/X column. */
-export type CommandColumn = 1 | 2 | 3 | 'flow' | 'tblx';
-
-export interface CommandInfo {
-  code: string;
-  name: string;
-  group: CommandGroup;
-  /** One line for the help bar. */
-  help: string;
-  min: number;
-  max: number;
-  defaultValue: number;
-  scope: CommandScope;
-  mode: CommandMode;
-  place: CommandPlace;
-  columns: readonly CommandColumn[];
-  available: boolean;
-}
-
-const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Variation', 'Chops', 'Flow'];
-
-export const COMMANDS: readonly CommandInfo[] = [
-  // Built today.
-  { code: 'FL', name: 'Filter', group: 'Sound', help: 'Filters this hit: higher values are darker (0-127).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
-  { code: 'DL', name: 'Delay', group: 'Throws', help: 'Echo on this hit: the value sets echo time and feedback (0-127).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
-  { code: 'PS', name: 'Pitch slide', group: 'Note', help: 'Slides this hit up or down by -24 to +24 semitones.', min: -24, max: 24, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2], available: true },
-  { code: 'PM', name: 'Punch mute', group: 'Throws', help: 'Mutes this hit (punch-in).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'LF', name: 'Lo-fi dip', group: 'Throws', help: 'Lowers this hit by up to 20% (punch-in). Real lo-fi comes with LOF in 4.4e.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'BC', name: 'Crush dip', group: 'Throws', help: 'Lowers this hit by up to 35% (punch-in). Real bitcrush comes in 4.4e.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'TIC', name: 'Table tick', group: 'Flow', help: 'Ticks per row. In an FX column: that column only. In FLOW: every column (1-254).', min: 1, max: 254, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3, 'flow'], available: true },
-  { code: 'HOP', name: 'Hop', group: 'Flow', help: 'Sends this column to a row, a set number of times per note (0 = always).', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true },
-  { code: 'THO', name: 'Table hop', group: 'Flow', help: 'Sends every column of the table to a row.', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: ['flow'], available: true },
-  { code: 'TBL', name: 'Table', group: 'Flow', help: 'This hit uses another table instead of the sound\'s own.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: ['tblx'], available: true },
-  { code: 'TBX', name: 'Aux table', group: 'Flow', help: 'A free table runs beside the sound\'s own table for this hit.', min: 128, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: ['tblx'], available: true },
-  // Approved, not built yet (each switches on in its own commit).
-  { code: 'VOL', name: 'Volume', group: 'Sound', help: 'Adds to or takes from the sound\'s volume.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'PIT', name: 'Pitch', group: 'Sound', help: 'Shifts pitch in semitones.', min: -48, max: 48, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'FIN', name: 'Fine tune', group: 'Sound', help: 'Shifts pitch in cents.', min: -100, max: 100, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'PAN', name: 'Pan', group: 'Sound', help: 'Moves the hit left or right.', min: -64, max: 64, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'LPF', name: 'Low-pass', group: 'Sound', help: 'Moves the low-pass cutoff.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'HPF', name: 'High-pass', group: 'Sound', help: 'Moves the high-pass cutoff.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'RES', name: 'Resonance', group: 'Sound', help: 'Moves the filter resonance.', min: -127, max: 127, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'OFF', name: 'Note off', group: 'Note', help: 'Releases the note after a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'KIL', name: 'Kill', group: 'Note', help: 'Cuts the note dead after a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'DEL', name: 'Delay hit', group: 'Note', help: 'Starts the row (phrase) or table playhead late by a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'RET', name: 'Retrigger', group: 'Note', help: 'Re-hits every Y ticks with a volume ramp X.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'PSL', name: 'Portamento', group: 'Note', help: 'Glides to the new note over a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'CHA', name: 'Chance', group: 'Variation', help: 'Chance that the commands beside it run.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'NTH', name: 'Every Nth', group: 'Variation', help: 'Runs only on every Nth loop.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'RND', name: 'Random', group: 'Variation', help: 'Randomizes the command above it (seeded).', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'SED', name: 'Seed', group: 'Variation', help: 'Sets the random seed for this track.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: false },
-  { code: 'SLI', name: 'Slice', group: 'Chops', help: 'Plays a slice of the sample.', min: 1, max: 128, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'DJC', name: 'DJ filter', group: 'Throws', help: 'DJ filter: below centre low-pass, above centre high-pass.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-  { code: 'XRZ', name: 'Reverb freeze', group: 'Throws', help: 'Freezes the reverb tail.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
-];
-
-const BY_CODE = new Map(COMMANDS.map((command) => [command.code, command]));
-
-export function commandInfo(code: string | undefined | null): CommandInfo | undefined {
-  return code ? BY_CODE.get(code) : undefined;
-}
-
-/** The commands a cell may offer today, grouped in help order. */
-export function commandsFor(place: 'phrase' | 'table', column: CommandColumn): { group: CommandGroup; commands: CommandInfo[] }[] {
-  return GROUP_ORDER.map((group) => ({
-    group,
-    commands: COMMANDS.filter((command) =>
-      command.available &&
-      command.group === group &&
-      (command.place === 'both' || command.place === place) &&
-      command.columns.includes(column)),
-  })).filter((entry) => entry.commands.length > 0);
-}
+export * from './commandRegistry';
 
 /** Option list for a picker: OFF (empty) first, then each group. */
 export function CommandOptions({ place, column }: { place: 'phrase' | 'table'; column: CommandColumn }) {
@@ -97,7 +17,7 @@ export function CommandOptions({ place, column }: { place: 'phrase' | 'table'; c
         <optgroup key={group} label={group}>
           {commands.map((command) => (
             <option key={command.code} value={command.code} title={command.help}>
-              {command.code} · {command.name}
+              {command.code} · {command.name} [{command.scope === 'track' ? 'T' : 'V'}]
             </option>
           ))}
         </optgroup>

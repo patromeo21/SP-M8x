@@ -379,3 +379,34 @@ test('TBL on a phrase step is saved and validated (Stage 4.4d-4)', () => {
   projectController.updateStep(0, 3, { tbl: null }, 0);
   assert.equal(projectController.getState().tracker.patterns[0].tracks[0].steps[3].tbl, null);
 });
+
+test('step FX belong to the first pad of a stack; track commands never reach a voice (Stage 4.4e-2)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const triggered = [];
+  const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { triggered.push([padId, options.fx?.code ?? null, options.punchIn?.code ?? null]); return 'voice'; };
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {}, A2: {}, A3: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    const first = { instrumentId: 0, padId: 0, note: 'C-4' };
+    const second = { instrumentId: 1, padId: 1, note: 'C-4' };
+    const third = { instrumentId: 2, padId: 2, note: 'C-4', fx: 'DL', fxValue: 40 };
+    const step = { instrumentId: 0, note: 'C-4', fx: 'FL', fxValue: 64, fx3: 'PM', events: [first, second, third] };
+    for (const event of step.events) trackerBridge.triggerEvent(step, 1, 0, event, 0.125, false, 0);
+    assert.deepEqual(triggered, [['A1', 'FL', 'PM'], ['A2', null, null], ['A3', 'DL', null]],
+      'first pad gets the step FX, the second gets none, the third keeps its own');
+    triggered.length = 0;
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'CHA', fxValue: 64 }, 1, 0, undefined, 0.125, false, 0);
+    assert.deepEqual(triggered, [['A1', null, null]], 'a track-scope command is kept off the voice');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
