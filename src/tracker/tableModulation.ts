@@ -10,6 +10,7 @@ import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation'
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { instrumentTableLength, type Instrument } from '../project/instruments';
 import { renameFxCell } from '../project/fxRenames';
+import { applyRandom } from './variation';
 import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
 
 export const SUBTICKS_PER_STEP = 8;
@@ -146,11 +147,14 @@ export function toPunchInCommand(rawCode: unknown, rawValue: unknown): PunchInCo
  * is added). Returns null when the row changes nothing.
  */
 export function tableRowToModulation(
-  row: TableStep | undefined,
+  rawRow: TableStep | undefined,
   rowSeconds: number,
   tickSeconds: number,
+  random?: () => number,
 ): VoiceModulation | null {
-  if (!row) return null;
+  if (!rawRow) return null;
+  // RND (Stage 4.4e-6c) wobbles the cell to its left on each visit; without a roll source it does nothing.
+  const row = random ? applyRandom(rawRow, random) : rawRow;
   const fx = toVoiceFxCommand(row.fx, row.fxValue);
   const fx2 = toVoiceFxCommand(row.fx2, row.fx2Value);
   const punchIn = toPunchInCommand(row.fx3, row.fx3Value);
@@ -207,6 +211,7 @@ export function buildInstrumentTableModulation(
   tickSeconds: number,
   windowSeconds: number,
   gridStartTick?: number,
+  random?: () => number,
 ): VoiceModulation[] | undefined {
   const table = instrument.table;
   if (!table || table.steps.length === 0) return undefined;
@@ -216,7 +221,7 @@ export function buildInstrumentTableModulation(
   const locked = table.start === 'grid' && gridStartTick !== undefined && Number.isFinite(gridStartTick);
   const changes: VoiceModulation[] = [];
   if (!locked) {
-    const trig = buildTrigTableChanges(table.steps, length, tic, tickSeconds, windowSeconds);
+    const trig = buildTrigTableChanges(table.steps, length, tic, tickSeconds, windowSeconds, undefined, random);
     return trig.length > 0 ? trig : undefined;
   }
   // GRID: locked to the song position; flow commands do not apply.
@@ -228,7 +233,7 @@ export function buildInstrumentTableModulation(
     const rowTick = Math.max(0, rowIndex * tic - startTick);
     const rowSeconds = rowTick * tickSeconds;
     if (rowSeconds >= windowSeconds) break;
-    const change = tableRowToModulation(table.steps[rowIndex % length], rowSeconds, tickSeconds);
+    const change = tableRowToModulation(table.steps[rowIndex % length], rowSeconds, tickSeconds, random);
     if (change) {
       changes.push(change);
       if (changes.length >= MAX_TABLE_CHANGES_PER_NOTE) break;
@@ -293,6 +298,7 @@ export function buildTrigTableChanges(
   tickSeconds: number,
   windowSeconds: number,
   onVisit?: (visit: TableVisit) => void,
+  random?: () => number,
 ): VoiceModulation[] {
   const wrap = (row: number) => ((row % length) + length) % length;
   const heads = COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic) }));
@@ -308,7 +314,9 @@ export function buildTrigTableChanges(
       if (head.tick !== now) return;
       onVisit?.({ column: index, row: head.row, tick: now });
       const step = steps[head.row];
-      const part = columnPart(step, column);
+      // RND rolls on the whole row, so an RND in FX2 still reaches FX1's playhead (Stage 4.4e-6c).
+      const rolls = random && ((column === 'fx1' && step?.fx2 === 'RND') || (column === 'fx2' && step?.fx3 === 'RND'));
+      const part = columnPart(rolls && step && random ? applyRandom(step, random) : step, column);
       const change = tableRowToModulation(part, now * tickSeconds, tickSeconds);
       // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
       if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;

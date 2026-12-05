@@ -12,6 +12,7 @@ const bundle = await build({
       "export { trackerBridge } from './src/tracker/trackerBridge.ts';",
       "export * from './src/tracker/tableModulation.ts';",
       "export * as playhead from './src/tracker/tablePlayhead.ts';",
+      "export * as variation from './src/tracker/variation.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -21,7 +22,7 @@ const bundle = await build({
 const {
   audioEngine, projectController, trackerBridge,
   buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation, toVoiceFxCommand,
-  MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES,
+  MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES, variation,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const row = (pitch = null, volume = null, extra = {}) => ({ pitch, volume, ...extra });
@@ -569,4 +570,83 @@ test('old FX names take their new names: DL->ECH, PS->BND, LF->LOF, FL->LPF (Sta
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'FL', fxValue: 127, fx3: 'LOF', fx3Value: 9 }, 0, 0.01);
   assert.deepEqual(change.sound, { lowpassOctaves: -4 }, 'an old FL cell plays as LPF');
   assert.deepEqual(change.punchIn, { code: 'LOF', value: 9 });
+});
+
+test('variation rolls are seeded: repeatable, varied per loop, and kept in range (Stage 4.4e-6c)', () => {
+  const { seededUnit, chancePasses, nthPasses, applyRandom, withoutFx, trackSeed, defaultPatternSeed } = variation;
+  assert.equal(seededUnit(7, 3, 1, 5), seededUnit(7, 3, 1, 5), 'same inputs, same roll');
+  assert.notEqual(seededUnit(7, 3, 1, 5), seededUnit(7, 4, 1, 5), 'the next loop rolls differently');
+  assert.deepEqual([chancePasses(0, 0), chancePasses(255, 0.9999), chancePasses(128, 0.49), chancePasses(128, 0.51)], [false, true, true, false]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((pass) => nthPasses(2, pass)), [true, false, true, false, true]);
+  assert.ok(nthPasses(0, 3) && nthPasses(1, 3), '00 and 01 mean every loop');
+  assert.deepEqual(applyRandom({ fx: 'PIT', fxValue: 40, fx2: 'RND', fx2Value: 30 }, () => 1), { fx: 'PIT', fxValue: 48, fx2: 'RND', fx2Value: 30 }, 'kept inside PIT ±48');
+  assert.deepEqual(applyRandom({ fx: 'RND', fxValue: 30 }, () => 1), { fx: 'RND', fxValue: 30 }, 'RND in FX1 has nothing to its left');
+  assert.deepEqual(withoutFx({ note: 'C-4', fx: 'ECH', fxValue: 4, fx2: 'NTH', fx2Value: 2, fx3: 'VOL', fx3Value: 9 }), { note: 'C-4', fx2: 'NTH', fx2Value: 2 });
+  assert.notEqual(trackSeed([], 5, 0), trackSeed([], 5, 1), 'each track rolls on its own');
+  assert.equal(trackSeed([{ fx2: 'SED', fx2Value: 9 }], 5, 0), trackSeed([{ fx: 'SED', fxValue: 9 }], 77, 3), 'SED fixes the seed whatever the phrase');
+  assert.notEqual(defaultPatternSeed(0), defaultPatternSeed(1));
+});
+
+test('CHA, NTH and RND act on phrase steps, loop by loop; RE-ROLL changes the rolls (Stage 4.4e-6c)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  const steps = [
+    { note: 'C-4', instrumentId: 0, fx: 'CHA', fxValue: 128 },
+    { note: 'C-4', instrumentId: 0, fx: 'ECH', fxValue: 40, fx2: 'NTH', fx2Value: 2 },
+    { note: 'C-4', instrumentId: 0, fx: 'PIT', fxValue: 10, fx2: 'RND', fx2Value: 8 },
+  ];
+  const pattern = { id: 0, name: 'P', length: 16, seed: 1234, tracks: [{ id: 0, steps }] };
+  let hits = [];
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { hits.push(options); return 'voice'; };
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { patterns: [pattern], tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    const run = (stepIndex, passes) => Array.from({ length: passes }, (_, pass) => {
+      hits = [];
+      trackerBridge.scheduleStep(stepIndex, 1, 0.125, undefined, 0, false, new Set([0]), pass);
+      return hits[0];
+    });
+    const chance = run(0, 64).map(Boolean);
+    const played = chance.filter(Boolean).length;
+    assert.ok(played > 16 && played < 48, `CHA 80 plays about half the loops (${played}/64)`);
+    assert.deepEqual(run(0, 64).map(Boolean), chance, 'the same run plays the same way every time');
+    assert.deepEqual(run(1, 4).map((hit) => hit.fx?.code ?? null), ['DL', null, 'DL', null], 'NTH 2: the note always plays, ECH every 2nd loop');
+    const pitches = run(2, 16).map((hit) => hit.semitoneOffset);
+    assert.ok(pitches.every((p) => p >= 2 && p <= 18), 'PIT 10 wobbles by up to ±8');
+    assert.ok(new Set(pitches).size > 3, 'and differs loop to loop');
+    pattern.seed = 99;
+    assert.notDeepEqual(run(0, 64).map(Boolean), chance, 'a new seed rolls a new run');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
+test('RE-ROLL and SED are saved and validated (Stage 4.4e-6c)', () => {
+  const seed = projectController.setPatternSeed(0);
+  assert.equal(projectController.getState().tracker.patterns[0].seed, seed);
+  projectController.setPatternSeed(0, 42);
+  assert.equal(projectController.getState().tracker.patterns[0].seed, 42);
+  assert.throws(() => projectController.setPatternSeed(0, -1), /seed/);
+  projectController.updateStep(0, 8, { note: 'C-4', instrumentId: 0, fx: 'SED', fxValue: 300, fx2: 'RND', fx2Value: 12, fx3: 'CHA', fx3Value: 64 }, 0);
+  const step = projectController.getState().tracker.patterns[0].tracks[0].steps[8];
+  assert.deepEqual([step.fx, step.fxValue, step.fx2, step.fx2Value, step.fx3, step.fx3Value], ['SED', 255, 'RND', 12, 'CHA', 64]);
+});
+
+test('table RND wobbles the cell to its left on each visit; no rolls, no wobble (Stage 4.4e-6c)', () => {
+  const steps = [row(null, null, { fx: 'PIT', fxValue: 0, fx2: 'RND', fx2Value: 12 })];
+  const table = { tableTic: 1, table: { start: 'trig', length: 1, steps } };
+  let n = 0;
+  const random = () => [0, 1, 0.5][n++ % 3];
+  const rolled = buildInstrumentTableModulation(table, 0.01, 0.03, undefined, random).filter((c) => c.sound).map((c) => c.sound.semitones);
+  assert.deepEqual(rolled, [-12, 12, 0], 'each visit rolls again');
+  const still = buildInstrumentTableModulation(table, 0.01, 0.03).filter((c) => c.sound).map((c) => c.sound.semitones);
+  assert.deepEqual(still, [0, 0, 0]);
 });

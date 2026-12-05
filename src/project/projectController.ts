@@ -79,9 +79,13 @@ const isSoundCommand = (code: unknown): code is SoundCommandCode => typeof code 
 export type ModCommandCode = `${'EA' | 'LA' | 'ET' | 'LT'}${1 | 2 | 3 | 4}`;
 const isModCommand = (code: unknown): code is ModCommandCode => typeof code === 'string' && /^(EA|LA|ET|LT)[1-4]$/.test(code);
 const modCommandRange = (code: ModCommandCode): readonly [number, number] => (code[1] === 'A' ? [-100, 100] : [0, 255]);
+/** Variation commands (Stage 4.4e-6c), allowed in any FX cell, values 0-255. */
+export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'SED';
+const isVariationCommand = (code: unknown): code is VariationCommandCode =>
+  code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'SED';
 /** Codes any FX cell may hold besides its own column's codes. */
 const anyCellCode = (code: unknown): boolean =>
-  typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code));
+  typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code) || isVariationCommand(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 export type PhraseLength = 16 | 32 | 64;
 
@@ -105,9 +109,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -147,11 +151,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode;
+  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode;
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -186,6 +190,8 @@ export interface Pattern {
   name: string;
   length: PhraseLength;
   tracks: PhraseTrack[];
+  /** Random seed for CHA / NTH / RND (Stage 4.4e-6c); absent = the phrase's default seed. */
+  seed?: number;
 }
 
 export interface PhraseTrack {
@@ -273,7 +279,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
       ? SOUND_COMMAND_RANGES[code]
       : isModCommand(code)
       ? modCommandRange(code)
-      : typeof code === 'string' && NOTE_COMMAND_CODES.has(code)
+      : (typeof code === 'string' && NOTE_COMMAND_CODES.has(code)) || isVariationCommand(code)
       ? [0, 255]
       : code === undefined || code === null
         ? [-127, 255]
@@ -281,7 +287,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode;
+type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
 
 function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | AnyCellCode | '' | undefined {
   if (code === undefined) return undefined;
@@ -555,6 +561,9 @@ function migrateProject(state: ProjectState): boolean {
         changed = true;
       }
       if (!isPhraseLength(pattern.length)) throw new Error('Invalid phrase length.');
+      if (pattern.seed !== undefined && (!Number.isInteger(pattern.seed) || pattern.seed < 0 || pattern.seed > 0xffffffff)) {
+        throw new Error('Invalid phrase seed.');
+      }
       const storedLength = pattern.tracks[0]?.steps?.length;
       if (!isPhraseLength(storedLength) || storedLength < pattern.length) {
         throw new Error('Invalid phrase track length.');
@@ -1161,6 +1170,17 @@ class ProjectController {
     if (!Number.isInteger(index) || !this.state.tracker.patterns[index]) return;
     this.state.settings.activePatternIndex = index;
     this.notify();
+  }
+
+  /** RE-ROLL (Stage 4.4e-6c): gives the phrase a new random seed, or a chosen one. */
+  public setPatternSeed(patternIndex: number, seed: number = Math.floor(Math.random() * 0x100000000)): number {
+    this.assertWritable();
+    const pattern = this.state.tracker.patterns[patternIndex];
+    if (!pattern) throw new Error('Invalid pattern.');
+    if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('A seed must be a whole number from 0 to 4294967295.');
+    pattern.seed = seed;
+    this.notify();
+    return seed;
   }
 
   public setPatternLength(patternIndex: number, length: PhraseLength): void {

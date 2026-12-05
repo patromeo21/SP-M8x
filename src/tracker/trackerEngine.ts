@@ -531,6 +531,7 @@ export class TrackerEngine {
           segment.patternIndex,
           boundary,
           TRACK_MASKS[trackMask],
+          Math.floor(localStep / segment.length),
         );
         if (this.metronomeEnabled) {
           const stepInBar = scheduledStep % BAR_STEPS;

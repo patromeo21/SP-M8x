@@ -284,6 +284,9 @@ export function PhraseTableEditor({
               onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
               {[16, 32, 64].map((length) => <option key={length} value={length}>{length}</option>)}
             </select></label>
+            <button type="button" className={buttonClass} aria-label="Re-roll this phrase's random seed (CHA, NTH, RND)"
+              title={pattern.seed === undefined ? 'Seed: default' : `Seed ${pattern.seed.toString(16).toUpperCase().padStart(8, '0')}`}
+              onClick={() => projectController.setPatternSeed(patternIndex)}>RE-ROLL</button>
             <button type="button" className={`${buttonClass} border-amber-500/70 text-amber-300`}
               aria-label={selectedClearPadIds.length > 0 ? 'Clear selected pads in phrase' : 'Clear full phrase'}
               disabled={transportBusy} onClick={handleClearPhrase}>

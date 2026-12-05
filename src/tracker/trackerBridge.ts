@@ -30,6 +30,17 @@ import {
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
 import { freeTableKey, padTableKey, recordTableRun } from './tablePlayhead';
+import {
+  applyRandom,
+  cellValue,
+  chancePasses,
+  defaultPatternSeed,
+  nthPasses,
+  seededRandom,
+  seededUnit,
+  trackSeed,
+  withoutFx,
+} from './variation';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
 
@@ -196,6 +207,7 @@ function buildTableModulation(
   stepDuration: number,
   tableTic = 1,
   windowSeconds = 0,
+  random?: () => number,
 ): VoiceModulation[] | undefined {
   if (tableId === null || tableId === undefined) return undefined;
   const tables = projectController.getState().tracker.tables;
@@ -208,6 +220,8 @@ function buildTableModulation(
       { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
       stepDuration / SUBTICKS_PER_STEP,
       windowSeconds,
+      undefined,
+      random,
     );
   }
 
@@ -218,7 +232,7 @@ function buildTableModulation(
   for (let sub = 0; sub < SUBTICKS_PER_STEP; sub++) {
     const rawIdx = (baseTick + sub) % table.steps.length;
     const row: TableStep | undefined = table.steps[rawIdx];
-    const change = tableRowToModulation(row, sub * subTickSec, subTickSec);
+    const change = tableRowToModulation(row, sub * subTickSec, subTickSec, random);
     if (change) modulation.push(change);
   }
 
@@ -242,6 +256,8 @@ export class TrackerBridge {
     stepDuration = 0.125,
     _boundary = false,
     stepIndex = 0,
+    /** Seeded rolls for table RND (Stage 4.4e-6c); live and test calls may leave it out. */
+    random?: () => number,
   ): void {
     const note = event?.note ?? step.note;
     const rawInstrumentId = toInstrumentNumberOrNull(event?.instrumentId ?? event?.padId ?? step.instrumentId);
@@ -349,12 +365,13 @@ export class TrackerBridge {
     const tbxId = primary ? step.tableId : undefined;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
-    const trackTable = buildTableModulation(tbxId, stepIndex, safeDuration, instrument.tableTic, window);
+    const trackTable = buildTableModulation(tbxId, stepIndex, safeDuration, instrument.tableTic, window, random);
     const instrumentTable = buildInstrumentTableModulation(
       ownTable,
       safeDuration / SUBTICKS_PER_STEP,
       window,
       stepIndex * SUBTICKS_PER_STEP,
+      random,
     );
     const modulation = mergeVoiceModulation(instrumentTable, trackTable);
 
@@ -459,6 +476,8 @@ export class TrackerBridge {
     patternIndex: number,
     boundary: boolean,
     allowedTracks: ReadonlySet<number>,
+    /** Which loop of the phrase this is, from 0 (Stage 4.4e-6c: CHA, NTH, RND). */
+    pass = 0,
   ): void {
     const state = projectController.getState();
     const pattern =
@@ -477,15 +496,27 @@ export class TrackerBridge {
       const effectiveStepIdx = inRmxRange ? rmxScope.stepIndex : stepIndex;
       const steps = track.steps;
       if (!steps || steps.length === 0) continue;
-      const step = steps[effectiveStepIdx % steps.length];
-      if (!step) continue;
+      const stored = steps[effectiveStepIdx % steps.length];
+      if (!stored) continue;
 
-      if (Array.isArray(step.events) && step.events.length > 0) {
-        for (const ev of step.events) {
-          this.triggerEvent(step, stepTime, track.id, ev as BridgeStepEvent, effectiveDuration, boundary, effectiveStepIdx);
+      // Variation (Stage 4.4e-6c): seeded per track, rolled per loop and step.
+      const seed = trackSeed(steps, pattern.seed ?? defaultPatternSeed(state.tracker.patterns.indexOf(pattern)), track.id);
+      const chance = cellValue(stored, 'CHA');
+      if (chance !== undefined && !chancePasses(chance, seededUnit(seed, pass, track.id, effectiveStepIdx, 1))) continue;
+      const nth = cellValue(stored, 'NTH');
+      const fxThisLoop = nth === undefined || nthPasses(nth, pass);
+      const random = seededRandom(seed, pass, track.id, effectiveStepIdx);
+      const step = applyRandom(fxThisLoop ? stored : withoutFx(stored), random);
+      const events = Array.isArray(step.events) && !fxThisLoop
+        ? step.events.map((ev) => withoutFx(ev as BridgeStepEvent))
+        : step.events;
+
+      if (Array.isArray(events) && events.length > 0) {
+        for (const ev of events) {
+          this.triggerEvent(step, stepTime, track.id, ev as BridgeStepEvent, effectiveDuration, boundary, effectiveStepIdx, random);
         }
       } else {
-        this.triggerEvent(step, stepTime, track.id, undefined, effectiveDuration, boundary, effectiveStepIdx);
+        this.triggerEvent(step, stepTime, track.id, undefined, effectiveDuration, boundary, effectiveStepIdx, random);
       }
     }
   }

@@ -20,9 +20,11 @@ test('pickers only offer commands that work today, in the cells that can run the
   const slots = [1, 2, 3, 4];
   const modAmounts = [...slots.map((n) => `EA${n}`), ...slots.map((n) => `LA${n}`)];
   const modRestarts = [...slots.map((n) => `ET${n}`), ...slots.map((n) => `LT${n}`)];
-  assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH']);
-  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'PM', 'LOF', 'BC']);
-  assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', 'TIC', 'HOP']);
+  assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', 'CHA', 'NTH', 'SED']);
+  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'PM', 'LOF', 'BC', 'CHA', 'NTH', 'RND', 'SED']);
+  assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', 'RND', 'TIC', 'HOP']);
+  assert.ok(!codes('phrase', 1).includes('RND'), 'RND needs a cell to its left (Stage 4.4e-6c)');
+  assert.ok(!codes('table', 2).includes('CHA'), 'CHA, NTH and SED are phrase-only');
   assert.ok(!COMMANDS.some((command) => ['FL', 'DL', 'PS', 'LF'].includes(command.code)), 'old names are gone (Stage 4.4e-6a)');
   assert.ok(!codes('phrase', 1).includes('ET1'), 'mod restarts are table-only (Stage 4.4e-5)');
   assert.deepEqual(codes('table', 'flow'), ['TIC', 'THO']);
@@ -47,5 +49,5 @@ test('every command has a sane, unique entry (Stage 4.4e-1)', () => {
 
 test('cells show every built command, so mod commands no longer show as OFF (Stage 4.4e-6a)', () => {
   assert.deepEqual(['EA1', 'LT4', 'ECH', 'BND', 'LOF', 'VOL', 'RET'].map(shownCellCode), ['EA1', 'LT4', 'ECH', 'BND', 'LOF', 'VOL', 'RET']);
-  assert.deepEqual(['FL', 'CHA', 'nope', undefined, 7].map(shownCellCode), ['OFF', 'OFF', 'OFF', 'OFF', 'OFF'], 'retired, unbuilt and junk codes show empty');
+  assert.deepEqual(['FL', 'XRZ', 'nope', undefined, 7].map(shownCellCode), ['OFF', 'OFF', 'OFF', 'OFF', 'OFF'], 'retired, unbuilt and junk codes show empty');
 });
