@@ -556,7 +556,7 @@ function PhraseRows({
                 {projectController.getTables().map((t) => <option key={`x${t.id}`} value={`x:${t.id}`}>TBX {freeTableLabel(t.id)}</option>)}
               </optgroup>
             </select>
-            <select aria-label={`Phrase note step ${index + 1}`} className={fieldClass} value={step.note || '---'} disabled={!padId}
+            <select aria-label={`Phrase note step ${index + 1}`} className={fieldClass} value={step.note || '---'}
               data-filled={step.note && step.note !== '---' ? 'true' : undefined}
               onChange={(e) => projectController.updateStep(patternIndex, index, { note: e.target.value }, trackIndex)}>
               <option value="---">---</option>
@@ -606,36 +606,36 @@ function PhraseRows({
               <span className="tabular-nums shrink-0">{step.velocity ?? 127}</span>
             </label>
             <div className="flex items-center gap-0.5 min-w-0">
-              <select aria-label={`Phrase FX1 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1} disabled={!padId} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
+              <select aria-label={`Phrase FX1 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
                 onChange={(e) => {
                   const nextFx = normalizeVoiceFx(e.target.value);
                   projectController.updateStep(patternIndex, index, { fx: nextFx, fxValue: startValue(nextFx, step.fxValue) }, trackIndex);
                 }}>
                 <CommandOptions place="phrase" column={1} />
               </select>
-              {fx1 !== 'OFF' && padId && <CommandValue code={fx1} value={step.fxValue} label={`Phrase FX1 step ${index + 1}`}
+              {fx1 !== 'OFF' && <CommandValue code={fx1} value={step.fxValue} label={`Phrase FX1 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fxValue: value }, trackIndex)} />}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
-              <select aria-label={`Phrase FX2 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx2} disabled={!padId} data-filled={fx2 !== 'OFF' ? 'true' : undefined}
+              <select aria-label={`Phrase FX2 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx2} data-filled={fx2 !== 'OFF' ? 'true' : undefined}
                 onChange={(e) => {
                   const nextFx2 = normalizeVoiceFx(e.target.value);
                   projectController.updateStep(patternIndex, index, { fx2: nextFx2, fx2Value: startValue(nextFx2, step.fx2Value) }, trackIndex);
                 }}>
                 <CommandOptions place="phrase" column={2} />
               </select>
-              {fx2 !== 'OFF' && padId && <CommandValue code={fx2} value={step.fx2Value} label={`Phrase FX2 step ${index + 1}`}
+              {fx2 !== 'OFF' && <CommandValue code={fx2} value={step.fx2Value} label={`Phrase FX2 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fx2Value: value }, trackIndex)} />}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
-              <select aria-label={`Phrase FX3 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx3} disabled={!padId} data-filled={fx3 !== 'OFF' ? 'true' : undefined}
+              <select aria-label={`Phrase FX3 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx3} data-filled={fx3 !== 'OFF' ? 'true' : undefined}
                 onChange={(e) => {
                   const nextFx3 = normalizePunchFx3(e.target.value);
                   projectController.updateStep(patternIndex, index, { fx3: nextFx3, fx3Value: startValue(nextFx3, step.fx3Value) }, trackIndex);
                 }}>
                 <CommandOptions place="phrase" column={3} />
               </select>
-              {fx3 !== 'OFF' && padId && <CommandValue code={fx3} value={step.fx3Value} label={`Phrase FX3 step ${index + 1}`}
+              {fx3 !== 'OFF' && <CommandValue code={fx3} value={step.fx3Value} label={`Phrase FX3 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fx3Value: value }, trackIndex)} />}
             </div>
             <select aria-label={`Phrase condition step ${index + 1}`} className={fieldClass}

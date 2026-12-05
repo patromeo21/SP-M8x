@@ -848,3 +848,9 @@ test('FX-only steps and note-only bends act on the note ringing on the track (St
     trackerBridge.setPadSettingsProvider(null);
   }
 });
+
+test('a phrase step can hold a note or FX with no pad (Stage 4.7 FX-only and note-only steps)', () => {
+  projectController.updateStep(0, 11, { instrumentId: null, note: 'G-4', fx: 'LPF', fxValue: -40 }, 0);
+  const step = projectController.getState().tracker.patterns[0].tracks[0].steps[11];
+  assert.deepEqual([step.instrumentId, step.note, step.fx, step.fxValue], [null, 'G-4', 'LPF', -40]);
+});
