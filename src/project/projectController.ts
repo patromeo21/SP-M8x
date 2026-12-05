@@ -87,7 +87,8 @@ const isVariationCommand = (code: unknown): code is VariationCommandCode =>
 const anyCellCode = (code: unknown): boolean =>
   typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code) || isVariationCommand(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
-export type PhraseLength = 16 | 32 | 64;
+/** Phrase lengths in steps; 48 (3 bars) added in Stage 4.4e-6d. */
+export type PhraseLength = 16 | 32 | 48 | 64;
 
 export interface PadProjectData {
   id: string;
@@ -240,7 +241,7 @@ const VOICE_SLOT_CODES = new Set<string>(['ECH', 'BND', 'OFF']);
 const PUNCH_IN_SLOT_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
 
 function isPhraseLength(value: number): value is PhraseLength {
-  return value === 16 || value === 32 || value === 64;
+  return value === 16 || value === 32 || value === 48 || value === 64;
 }
 
 function emptyStep(): TrackerStepItem {

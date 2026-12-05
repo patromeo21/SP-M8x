@@ -282,7 +282,7 @@ export function PhraseTableEditor({
             <button type="button" className={buttonClass} aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>＋</button>
             <label className="control-block">LEN <select aria-label="Phrase length" className={fieldClass} value={pattern.length} disabled={transportBusy}
               onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
-              {[16, 32, 64].map((length) => <option key={length} value={length}>{length}</option>)}
+              {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
             </select></label>
             <button type="button" className={buttonClass} aria-label="Re-roll this phrase's random seed (CHA, NTH, RND)"
               title={pattern.seed === undefined ? 'Seed: default' : `Seed ${pattern.seed.toString(16).toUpperCase().padStart(8, '0')}`}
