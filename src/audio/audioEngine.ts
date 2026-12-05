@@ -55,6 +55,8 @@ export interface ActiveVoice {
   envelope?: AHDSRParams;
   /** Mod envelope releases waiting for let-go or OFF (Stage 4.4e-5). */
   modRelease?: { param: AudioParam; values: Float32Array; duration: number; notBefore: number }[];
+  /** Where the note started, for FX-only steps and note-only bends to move it from (Stage 4.7). */
+  live?: LiveVoiceBase;
   playbackPosition?: {
     originalBuffer: AudioBuffer;
     direction: 1 | -1;
@@ -64,6 +66,39 @@ export interface ActiveVoice {
     introDuration: number;
     loopDuration: number;
   };
+}
+
+/** Sound command offsets: VOL, PIT, FIN, PAN, LPF, HPF, RES (Stage 4.4e-4). */
+export interface SoundOffsets {
+  semitones?: number; cents?: number; volume?: number; pan?: number;
+  lowpassOctaves?: number; highpassOctaves?: number; resonance?: number;
+}
+
+/** A note's starting point, kept so later steps can move it while it rings (Stage 4.7). */
+export interface LiveVoiceBase {
+  /** Total pitch in semitones (note + pad tuning + fine). */
+  semitones: number;
+  volume: number;
+  pan: number;
+  lowpassHz: number;
+  highpassHz: number;
+  resonance: number;
+  /** The pitch the voice was last moved to, for the next glide to start from. */
+  currentSemitones: number;
+}
+
+/**
+ * A change to a ringing note from a later step (Stage 4.7). Sound offsets replace the ones the
+ * note started with and last until the next note; pitch moves glide over `glide` seconds (0 = jump).
+ */
+export interface LiveVoiceChange {
+  sound?: SoundOffsets;
+  /** Move to this total pitch (note-only bends). */
+  pitchTo?: { semitones: number; glide: number };
+  /** Bend by this many semitones from where it is (BND). */
+  bendBy?: { semitones: number; glide: number };
+  /** Echo throw on the ringing note (ECH). */
+  echo?: VoiceFxCommand;
 }
 
 export interface VoiceModulation {
@@ -78,10 +113,7 @@ export interface VoiceModulation {
   /** Cut the note this many seconds after `offset` (table KIL, Stage 4.4e-3). */
   killAfter?: number;
   /** Sound commands from a table row, added to the voice's base (Stage 4.4e-4). They last until changed. */
-  sound?: {
-    semitones?: number; cents?: number; volume?: number; pan?: number;
-    lowpassOctaves?: number; highpassOctaves?: number; resonance?: number;
-  };
+  sound?: SoundOffsets;
   /** Table RET (Stage 4.4e-4): re-hit every `every` s within `within` s; ramp 1-7 quieter, 9-15 louder. */
   retrigger?: { every: number; ramp: number; within: number };
   /** Table EA/LA/ET/LT rows (Stage 4.4e-5): folded into the mod curves before the note starts. */
@@ -870,6 +902,15 @@ class AudioEngine {
       const voice = this.activeVoices.get(voiceId);
       if (voice) {
         voice.envelope = ahdsrEnvelope;
+        voice.live = {
+          semitones,
+          volume,
+          pan: clamp(options.pan ?? 0, -1, 1),
+          lowpassHz: clamp(options.lowpassHz ?? 20000, 80, 20000),
+          highpassHz: clamp(options.highpassHz ?? 20, 20, 8000),
+          resonance: clamp(options.resonance ?? 0, 0, 1),
+          currentSemitones: semitones,
+        };
         if (modRelease.length > 0) voice.modRelease = modRelease;
       }
       // Table RET rows re-hit within their row (Stage 4.4e-4); the table carries on in each re-hit.
@@ -1014,6 +1055,67 @@ class AudioEngine {
   }
 
   /** Note off (Stage 4.4e-3): the sound's release fades the voice from `time`. */
+  /**
+   * Moves a ringing note from a later step (Stage 4.7: FX-only steps and note-only bends).
+   * Where a mod curve or table is already moving the same control, that part is skipped rather
+   * than breaking the note; later table rows on the same control still win.
+   */
+  public changeVoiceAt(voiceId: string, time: number, change: LiveVoiceChange): boolean {
+    const voice = this.activeVoices.get(voiceId);
+    const live = voice?.live;
+    if (!voice || !live || (voice.stopTime !== undefined && voice.stopTime <= time)) return false;
+    const attempt = (what: string, apply: () => void) => {
+      try {
+        apply();
+      } catch (error) {
+        console.warn(`[SP-M8x AudioEngine] Skipped a live ${what} change:`, error);
+      }
+    };
+    const filters = this.voiceFilters.get(voiceId);
+    const sound = change.sound;
+    if (sound) {
+      const { volume, pan, lowpassOctaves, highpassOctaves, resonance, semitones, cents } = sound;
+      if (volume !== undefined) attempt('volume', () => voice.slot.eventGain.gain.setValueAtTime(clamp(live.volume + volume, 0, 1), time));
+      if (pan !== undefined) attempt('pan', () => voice.slot.panner.pan.setValueAtTime(clamp(live.pan + pan, -1, 1), time));
+      if (filters && lowpassOctaves !== undefined) {
+        attempt('low-pass', () => filters.lpf.frequency.setValueAtTime(clamp(live.lowpassHz * 2 ** lowpassOctaves, 80, 20000), time));
+      }
+      if (filters && highpassOctaves !== undefined) {
+        attempt('high-pass', () => filters.hpf.frequency.setValueAtTime(clamp(live.highpassHz * 2 ** highpassOctaves, 20, 8000), time));
+      }
+      if (filters && resonance !== undefined) {
+        attempt('resonance', () => filters.lpf.Q.setValueAtTime(resonanceToQ(clamp(live.resonance + resonance, 0, 1)), time));
+      }
+      if (semitones !== undefined || cents !== undefined) {
+        this.moveVoicePitch(voice, live, time, live.semitones + (semitones ?? 0) + (cents ?? 0) / 100, 0);
+      }
+    }
+    if (change.pitchTo) this.moveVoicePitch(voice, live, time, change.pitchTo.semitones, change.pitchTo.glide);
+    if (change.bendBy) this.moveVoicePitch(voice, live, time, live.currentSemitones + change.bendBy.semitones, change.bendBy.glide);
+    const pool = this.fxPool;
+    const echo = change.echo;
+    if (echo && pool) attempt('echo', () => pool.applyTableOpcode(voice.slot, echo, time));
+    return true;
+  }
+
+  private moveVoicePitch(voice: ActiveVoice, live: LiveVoiceBase, time: number, semitones: number, glide: number): void {
+    const target = clamp(semitones, -48, 48);
+    const from = 2 ** (live.currentSemitones / 12);
+    const to = 2 ** (target / 12);
+    try {
+      voice.source.playbackRate.setValueAtTime(from, time);
+      if (glide > 0) voice.source.playbackRate.linearRampToValueAtTime(to, time + glide);
+      else voice.source.playbackRate.setValueAtTime(to, time);
+      const changes = voice.rateChanges ?? (voice.rateChanges = []);
+      changes.push({ time, rate: from });
+      changes.push(glide > 0 ? { time: time + glide, rate: to, linear: true } : { time, rate: to });
+      changes.sort((a, b) => a.time - b.time);
+      live.currentSemitones = target;
+    } catch (error) {
+      console.warn('[SP-M8x AudioEngine] Skipped a live pitch change:', error);
+    }
+  }
+
   public releaseVoiceAt(voiceId: string, time: number): void {
     this.stopVoiceAt(voiceId, time, 0.004, true, true);
   }

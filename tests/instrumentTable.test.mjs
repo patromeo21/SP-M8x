@@ -800,3 +800,51 @@ test('table identity: USED BY lists pads and steps; PLAYING VIA names the driver
   playhead.recordTableRun('free:99', { start: 'trig', steps }, 1, 10, 0.01, 1, 'A1 · STEP 05 · TBX');
   assert.equal(playhead.tableRowsAt('free:99', 10.005).via, 'A1 · STEP 05 · TBX');
 });
+
+test('FX-only steps and note-only bends act on the note ringing on the track (Stage 4.7)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    hasVoice: audioEngine.hasVoice, changeVoiceAt: audioEngine.changeVoiceAt, killVoiceAt: audioEngine.killVoiceAt,
+    releaseVoiceAt: audioEngine.releaseVoiceAt,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const sound = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  const log = [];
+  let ringing = true;
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { log.push(['hit', padId, options.scheduledTime]); return `v${log.length}`; };
+    audioEngine.hasVoice = () => ringing;
+    audioEngine.changeVoiceAt = (id, time, change) => { log.push(['change', id, time, change]); return true; };
+    audioEngine.killVoiceAt = (id, time) => log.push(['kil', id, time]);
+    audioEngine.releaseVoiceAt = (id, time) => log.push(['off', id, time]);
+    projectController.getPadInstrument = () => sound;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({ pitch: 2 }));
+    const tick = 0.125 / 8;
+    const step = (s, time = 1) => { log.length = 0; trackerBridge.triggerEvent({ note: '---', instrumentId: null, ...s }, time, 0, undefined, 0.125, false, 0); return [...log]; };
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 0, 0, undefined, 0.125, false, 0);
+    const fxOnly = step({ fx: 'LPF', fxValue: -64, fx2: 'KIL', fx2Value: 4 });
+    assert.equal(fxOnly[0][0], 'change');
+    assert.ok(Math.abs(fxOnly[0][3].sound.lowpassOctaves + 2.0157) < 1e-3, 'LPF -64 darkens the ringing note by about 2 octaves');
+    assert.deepEqual(fxOnly[1], ['kil', 'v1', 1 + 4 * tick], 'KIL 04 cuts it 4 ticks after the step');
+    const bend = step({ note: 'G-4' });
+    assert.deepEqual(bend[0][3].pitchTo, { semitones: 9, glide: 0 }, 'a bare note re-pitches it from the pad tuning (+2), instantly');
+    const slide = step({ note: 'G-4', fx: 'PSL', fxValue: 8 });
+    assert.ok(Math.abs(slide[0][3].pitchTo.glide - 8 * tick) < 1e-12, 'PSL 08 glides over 8 ticks');
+    sound.table = { start: 'trig', steps: [{ pitch: null, volume: null, fx: 'PSL', fxValue: 4 }] };
+    assert.ok(Math.abs(step({ note: 'A-4' })[0][3].pitchTo.glide - 4 * tick) < 1e-12, 'PSL in row 1 of the sound table: always glide');
+    sound.table = null;
+    assert.deepEqual(step({}), [], 'an empty step does nothing');
+    ringing = false;
+    assert.deepEqual(step({ fx: 'VOL', fxValue: -20 }), [], 'nothing ringing: nothing happens');
+  } finally {
+    Object.assign(audioEngine, {
+      getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad, hasVoice: originals.hasVoice,
+      changeVoiceAt: originals.changeVoiceAt, killVoiceAt: originals.killVoiceAt, releaseVoiceAt: originals.releaseVoiceAt,
+    });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});

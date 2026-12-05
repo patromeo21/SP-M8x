@@ -414,3 +414,27 @@ test('LOF and BC colour the hit instead of dipping it; only hits that use them g
     delete globalThis.window;
   }
 });
+
+test('a later step can move a ringing note: glide, filter, volume (Stage 4.7)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const t = context.currentTime;
+    const id = audioEngine.triggerPad('A1', { semitoneOffset: 0, lowpassHz: 8000, volume: 0.8 });
+    const voice = audioEngine.activeVoices.get(id);
+    assert.equal(audioEngine.changeVoiceAt(id, t + 0.5, { pitchTo: { semitones: 12, glide: 0.1 }, sound: { lowpassOctaves: -1, volume: -0.3 } }), true);
+    const rate = voice.source.playbackRate.events.filter((event) => event[2] >= t + 0.5 - 1e-9);
+    assert.deepEqual(rate.map((event) => [event[0], +event[1].toFixed(6)]), [['set', 1], ['linear', 2]], 'glides an octave up over 0.1 s');
+    const lpf = audioEngine.voiceFilters.get(id).lpf.frequency.events.at(-1);
+    assert.deepEqual([lpf[1], lpf[2]], [4000, t + 0.5], 'LPF -1 octave from where the note started');
+    const gain = voice.slot.eventGain.gain.events.at(-1);
+    assert.ok(Math.abs(gain[1] - 0.5) < 1e-9);
+    audioEngine.changeVoiceAt(id, t + 0.7, { bendBy: { semitones: -12, glide: 0 } });
+    assert.equal(+voice.source.playbackRate.events.at(-1)[1].toFixed(6), 1, 'a bend starts from where the last move left it');
+    assert.equal(audioEngine.changeVoiceAt('nope', t, { sound: { volume: 0 } }), false);
+    audioEngine.stopAllVoices();
+  } finally {
+    delete globalThis.window;
+  }
+});

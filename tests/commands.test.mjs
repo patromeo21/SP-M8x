@@ -16,7 +16,7 @@ const codes = (place, column) => commandsFor(place, column).flatMap((group) => g
 
 test('pickers only offer commands that work today, in the cells that can run them (Stage 4.4e-1)', () => {
   const sound = ['VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES'];
-  const note = ['NOFF', 'KIL', 'DEL', 'RET'];
+  const note = ['NOFF', 'KIL', 'DEL', 'RET', 'PSL']; // PSL on since Stage 4.7
   const slots = [1, 2, 3, 4];
   const chops = ['SLI', 'STA', 'LEN', 'LOP', 'PLY'];
   assert.ok(!codes('table', 1).includes('STA'), 'sampler commands are phrase-only (Stage 4.5c)');

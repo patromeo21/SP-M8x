@@ -67,7 +67,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `LA${n}`, name: `LFO ${n} amount`, group: 'Mod', help: `Adds to MOD${n}'s LFO amount (-100 to +100 %). Does nothing if MOD${n} is an envelope.`, min: -100, max: 100, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: true })),
   ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `ET${n}`, name: `Env ${n} restart`, group: 'Mod', help: `Restarts MOD${n}'s envelope XX ticks after this row, like a re-pluck (8 ticks = 1 step).`, min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true })),
   ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `LT${n}`, name: `LFO ${n} restart`, group: 'Mod', help: `Restarts MOD${n}'s LFO from the top XX ticks after this row (8 ticks = 1 step).`, min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true })),
-  { code: 'PSL', name: 'Portamento', group: 'Note', help: 'Glides to the new note over a number of ticks.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
+  { code: 'PSL', name: 'Portamento', group: 'Note', help: 'Note-only step: glide there over XX ticks. Row 1 of a sound table: that pad always glides.', min: 0, max: 255, defaultValue: 8, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'CHA', name: 'Chance', group: 'Variation', help: 'Chance the step plays at all: 00 never, 80 about half, FF always.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'NTH', name: 'Every Nth', group: 'Variation', help: 'The note always plays; this step\'s FX fire only every XXth loop.', min: 0, max: 255, defaultValue: 2, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'RND', name: 'Random', group: 'Variation', help: 'Wobbles the value of the command to its left by up to ±XX.', min: 0, max: 255, defaultValue: 16, scope: 'voice', mode: 'absolute', place: 'both', columns: [2, 3], available: true },
@@ -118,4 +118,14 @@ export function isVoiceCommand(code: string | undefined | null): boolean {
 export function shownCellCode(raw: unknown): string {
   if (typeof raw !== 'string') return 'OFF';
   return commandInfo(raw)?.available ? raw : 'OFF';
+}
+
+/**
+ * Commands that are set when a note starts, so they do nothing on a step without a note
+ * (Stage 4.7: FX-only steps act on the ringing note, but can't add these to it).
+ */
+const NEEDS_NOTE = /^(LOF|BC|DEL|SLI|STA|LEN|LOP|PLY|TBL|TBX|(EA|LA|ET|LT)[1-4])$/;
+
+export function commandNeedsNote(code: unknown): boolean {
+  return typeof code === 'string' && NEEDS_NOTE.test(code);
 }

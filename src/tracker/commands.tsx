@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { commandInfo, commandsFor, type CommandColumn } from './commandRegistry';
+import { commandInfo, commandNeedsNote, commandsFor, type CommandColumn } from './commandRegistry';
 
 export * from './commandRegistry';
 
@@ -58,7 +58,9 @@ export function CommandHelpLine() {
   const info = commandInfo(code);
   return (
     <span role="status" aria-label="Command help" className="text-[11px] text-zinc-400 truncate">
-      {info ? `${info.label ?? info.code} ${info.name}: ${info.help}` : 'Tap an FX cell to see what its command does.'}
+      {info
+        ? `${info.label ?? info.code} ${info.name}: ${info.help}${commandNeedsNote(info.code) ? ' Needs a note on its step.' : ''}`
+        : 'Tap an FX cell to see what its command does.'}
     </span>
   );
 }

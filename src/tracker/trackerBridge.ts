@@ -244,6 +244,72 @@ function buildTableModulation(
 export class TrackerBridge {
   private provider: PadSettingsProvider | null = null;
   private activeGateVoices = new Map<string, (time?: number) => void>();
+  /** The last note each track played, for FX-only steps and note-only bends (Stage 4.7). */
+  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; options: Parameters<typeof audioEngine.triggerPad>[1] }>();
+
+  /**
+   * FX-only steps and note-only bends (Stage 4.7). A step without a pad moves the note still
+   * ringing on its track: OFF / KIL end it, sound commands move it from where it started, BND
+   * bends it, ECH throws it into its echo, RET re-hits it until the next step, and a bare note
+   * re-pitches it (instant, or gliding over PSL ticks from the step or from row 1 of the pad's
+   * sound table). LOF/BC, mod and sampler commands need a note and do nothing here.
+   */
+  private actOnRinging(step: TrackerStepItem, time: number, trackIndex: number, stepDuration: number): void {
+    const last = this.lastHits.get(trackIndex);
+    if (!last || !audioEngine.hasVoice(last.voiceId)) return;
+    const cells: [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
+    const note = typeof step.note === 'string' ? step.note.trim() : '';
+    const isNote = /^[A-G][-#]\d$/i.test(note);
+    const hasFx = cells.some(([code]) => typeof code === 'string' && code !== '' && code !== 'OFF');
+    if (!isNote && !hasFx) return;
+    const ctx = audioEngine.getContext();
+    const when = Number.isFinite(time) ? time + clampSubTickOffset(step.subTickOffset) * (Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP) : (ctx?.currentTime ?? 0);
+    const tickSeconds = Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP;
+    const cellValue = (code: string): number | undefined => {
+      const cell = cells.find(([cellCode]) => cellCode === code);
+      if (!cell) return undefined;
+      return typeof cell[1] === 'number' && Number.isFinite(cell[1]) ? cell[1] : 0;
+    };
+    const change: Parameters<typeof audioEngine.changeVoiceAt>[2] = {};
+    const sound = soundOffsets(cells);
+    if (sound) change.sound = sound;
+    if (isNote) {
+      const instrument = projectController.getPadInstrument(last.padId);
+      const tablePsl = (() => {
+        const first = instrument.table?.steps[0];
+        if (!first) return undefined;
+        const pairs: [unknown, unknown][] = [[first.fx, first.fxValue], [first.fx2, first.fx2Value], [first.fx3, first.fx3Value]];
+        const found = pairs.find(([code]) => code === 'PSL');
+        return found ? (typeof found[1] === 'number' ? found[1] : 0) : undefined;
+      })();
+      const glideTicks = cellValue('PSL') ?? tablePsl ?? 0;
+      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note), glide: Math.max(0, glideTicks) * tickSeconds };
+    }
+    const bend = toVoiceFxCommand(cells.find(([code]) => code === 'BND')?.[0], cellValue('BND'));
+    if (bend?.value !== undefined) change.bendBy = { semitones: bend.value, glide: Math.max(tickSeconds, stepDuration / 2) };
+    const echo = toVoiceFxCommand(cells.find(([code]) => code === 'ECH')?.[0], cellValue('ECH'));
+    if (echo) change.echo = echo;
+    audioEngine.changeVoiceAt(last.voiceId, when, change);
+    // RET XY re-hits the ringing note until the next step (Y ticks apart); KIL / OFF end it.
+    const retrigger = toNoteCommand('RET', cellValue('RET'));
+    if (cellValue('RET') !== undefined && retrigger && last.options) {
+      const every = (retrigger.value & 15) || 2;
+      let previous = last.voiceId;
+      for (let hit = 0; hit < 64 && hit * every * tickSeconds < stepDuration - 1e-9; hit++) {
+        const at = when + hit * every * tickSeconds;
+        audioEngine.killVoiceAt(previous, at);
+        const again = audioEngine.triggerPad(last.padId, { ...last.options, scheduledTime: at });
+        if (!again) break;
+        previous = again;
+      }
+      this.lastHits.set(trackIndex, { ...last, voiceId: previous });
+    }
+    const kill = cellValue('KIL');
+    const release = cellValue('NOFF');
+    const current = this.lastHits.get(trackIndex)?.voiceId ?? last.voiceId;
+    if (kill !== undefined) audioEngine.killVoiceAt(current, when + kill * tickSeconds);
+    else if (release !== undefined) audioEngine.releaseVoiceAt(current, when + release * tickSeconds);
+  }
 
   setPadSettingsProvider(provider: PadSettingsProvider | null): void {
     this.provider = provider;
@@ -263,7 +329,11 @@ export class TrackerBridge {
   ): void {
     const note = event?.note ?? step.note;
     const rawInstrumentId = toInstrumentNumberOrNull(event?.instrumentId ?? event?.padId ?? step.instrumentId);
-    if (!note || note === '---' || rawInstrumentId === null) return;
+    if (!note || note === '---' || rawInstrumentId === null) {
+      // Stage 4.7: a step with no pad acts on the note still ringing on this track.
+      if (!event) this.actOnRinging(step, time, trackIndex, stepDuration);
+      return;
+    }
 
     const padId = instrumentIdToPadId(rawInstrumentId);
     if (!padId) return;
@@ -435,6 +505,7 @@ export class TrackerBridge {
       chokeGroup: padData?.chokeGroup ?? null,
     };
     const voiceId = audioEngine.triggerPad(padId, triggerOptions);
+    if (voiceId) this.lastHits.set(trackIndex, { voiceId, padId, tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions });
 
     if (voiceId) {
       // RET XY: re-hit every Y ticks until the next step, each hit cutting the last; X ramps the
@@ -495,6 +566,7 @@ export class TrackerBridge {
   stopAllGateVoices(): void {
     for (const stop of this.activeGateVoices.values()) stop();
     this.activeGateVoices.clear();
+    this.lastHits.clear();
   }
 
   cancelPending(): void {
