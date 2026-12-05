@@ -14,7 +14,7 @@ import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
 import { exportSp8Bundle, importSp8Bundle } from '../project/sp8Bundle';
-import { readStoredAudio } from '../sampler/padStorage';
+import { legacyPlaybackMode, readStoredAudio } from '../sampler/padStorage';
 import type { StoredPad } from '../sampler/padStorage';
 import { createRecordedStepEvent } from '../project/stepModel';
 import {
@@ -268,7 +268,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           pad: {
             id: slot.id, sampleKey: slot.sampleKey, name: slot.name,
             startPct: slot.startPct, endPct: slot.endPct, pitch: slot.pitch,
-            loop: slot.plyMode.endsWith('-loop'), playbackMode: slot.triggerMode,
+            loop: slot.plyMode.endsWith('-loop'), playbackMode: legacyPlaybackMode(slot.triggerMode),
             triggerMode: slot.triggerMode, plyMode: slot.plyMode, loopStartFrame: slot.loopStartFrame,
             sliceMarkers: slot.sliceMarkers,
           },
@@ -481,7 +481,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     }
 
     let captured: { patternIndex: number; track: number; instrumentId: number; generation: number } | null = null;
-    const gated = padBank.getPadSettings(padId)?.triggerMode === 'gate';
+    // GATE and LEGATO holds record their let-go as an OFF (Stage 4.7b).
+    const heldMode = padBank.getPadSettings(padId)?.triggerMode;
+    const gated = heldMode === 'gate' || heldMode === 'legato';
     const release = padBank.triggerPad(padId, (time) => {
       if (!recordingRef.current) return;
       const position = trackerEngine.recordPosition(captureTime ?? time);
@@ -503,7 +505,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           padId: instrumentId,
           velocity: 127,
           subTickOffset: position.subTickOffset,
-          playMode: padSettings.triggerMode,
+          playMode: legacyPlaybackMode(padSettings.triggerMode),
           triggerMode: padSettings.triggerMode,
           plyMode: padSettings.plyMode,
           ...(resolvedSlice === undefined && padSettings.loopStartFrame !== undefined

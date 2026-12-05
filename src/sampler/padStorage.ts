@@ -72,7 +72,7 @@ function validPad(value: unknown): value is StoredPad {
     typeof record.endPct === 'number' && Number.isFinite(record.endPct) &&
     typeof record.pitch === 'number' && Number.isFinite(record.pitch) &&
     typeof record.loop === 'boolean' &&
-    (record.triggerMode === undefined || record.triggerMode === 'one-shot' || record.triggerMode === 'gate') &&
+    (record.triggerMode === undefined || record.triggerMode === 'one-shot' || record.triggerMode === 'gate' || record.triggerMode === 'legato') &&
     (record.plyMode === undefined || record.plyMode === 'fwd' || record.plyMode === 'rev' ||
       record.plyMode === 'fwd-loop' || record.plyMode === 'rev-loop') &&
     (record.loopStartFrame === undefined || (Number.isSafeInteger(record.loopStartFrame) && record.loopStartFrame >= 0)) &&
@@ -306,4 +306,9 @@ function findZeroCrossing(
   }
   // Fallback to exact target if no zero-crossing found within window
   return start;
+}
+
+/** The legacy playbackMode written next to triggerMode: LEGATO saves as 'gate' for older readers (Stage 4.7b). */
+export function legacyPlaybackMode(triggerMode: TriggerMode): PlaybackMode {
+  return triggerMode === 'legato' ? 'gate' : triggerMode;
 }

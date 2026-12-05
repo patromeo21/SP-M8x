@@ -854,3 +854,50 @@ test('a phrase step can hold a note or FX with no pad (Stage 4.7 FX-only and not
   const step = projectController.getState().tracker.patterns[0].tracks[0].steps[11];
   assert.deepEqual([step.instrumentId, step.note, step.fx, step.fxValue], [null, 'G-4', 'LPF', -40]);
 });
+
+test('LEGATO: same pad glides the held note, a bare OFF releases it, another pad ends it (Stage 4.7b)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    hasVoice: audioEngine.hasVoice, changeVoiceAt: audioEngine.changeVoiceAt, releaseVoiceAt: audioEngine.releaseVoiceAt,
+    releaseGatedVoice: audioEngine.releaseGatedVoice,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const sound = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1,
+    table: { start: 'trig', steps: [{ pitch: null, volume: null, fx: 'PSL', fxValue: 8 }] } };
+  const log = [];
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { log.push(['hit', padId, options.gated]); return `v${log.length}`; };
+    audioEngine.hasVoice = () => true;
+    audioEngine.changeVoiceAt = (id, time, change) => { log.push(['glide', id, change.pitchTo]); return true; };
+    audioEngine.releaseVoiceAt = (id, time) => log.push(['off', id, time]);
+    audioEngine.releaseGatedVoice = (id, time) => log.push(['gate-off', id, time]);
+    projectController.getPadInstrument = () => sound;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {}, A2: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({ triggerMode: 'legato' }));
+    const tick = 0.125 / 8;
+    const play = (step, time) => trackerBridge.triggerEvent(step, time, 0, undefined, 0.125, false, 0);
+    play({ instrumentId: 0, note: 'C-4' }, 0);
+    play({ instrumentId: 0, note: 'E-4' }, 0.125);
+    assert.deepEqual(log[0], ['hit', 'A1', true], 'LEGATO holds like GATE');
+    assert.equal(log[1][0], 'glide', 'the second note does not re-hit');
+    assert.equal(log[1][2].semitones, 4);
+    assert.ok(Math.abs(log[1][2].glide - 8 * tick) < 1e-12, 'it glides by the table PSL');
+    play({ instrumentId: 0, note: 'G-4', fx: 'PSL', fxValue: 0 }, 0.25);
+    assert.deepEqual(log[2][2], { semitones: 7, glide: 0 }, "the step's PSL 00 makes it jump");
+    play({ instrumentId: null, note: 'OFF' }, 0.375);
+    assert.deepEqual(log.slice(3).map((entry) => entry[0]), ['gate-off', 'off'], 'a bare OFF releases the held note');
+    log.length = 0;
+    play({ instrumentId: 0, note: 'C-4' }, 1);
+    play({ instrumentId: 1, note: 'C-4' }, 1.125);
+    assert.deepEqual(log.map((entry) => entry[0]), ['hit', 'gate-off', 'off', 'hit'], 'another pad ends the LEGATO hold and plays fresh');
+  } finally {
+    Object.assign(audioEngine, {
+      getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad, hasVoice: originals.hasVoice,
+      changeVoiceAt: originals.changeVoiceAt, releaseVoiceAt: originals.releaseVoiceAt, releaseGatedVoice: originals.releaseGatedVoice,
+    });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});

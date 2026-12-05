@@ -23,6 +23,7 @@ import {
   noteWindowSeconds,
   tableRowToModulation,
   soundOffsets,
+  tablePslTicks,
   modCommands,
   toNoteCommand,
   toPunchInCommand,
@@ -245,7 +246,7 @@ export class TrackerBridge {
   private provider: PadSettingsProvider | null = null;
   private activeGateVoices = new Map<string, (time?: number) => void>();
   /** The last note each track played, for FX-only steps and note-only bends (Stage 4.7). */
-  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; options: Parameters<typeof audioEngine.triggerPad>[1] }>();
+  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; gateKey: string; legato: boolean; options: Parameters<typeof audioEngine.triggerPad>[1] }>();
 
   /**
    * FX-only steps and note-only bends (Stage 4.7). A step without a pad moves the note still
@@ -254,11 +255,25 @@ export class TrackerBridge {
    * re-pitches it (instant, or gliding over PSL ticks from the step or from row 1 of the pad's
    * sound table). LOF/BC, mod and sampler commands need a note and do nothing here.
    */
+  /** Glide ticks for a bend or legato note: the step's PSL, else PSL in row 1 of the pad's sound table. */
+  private glideTicks(cells: readonly (readonly [unknown, unknown])[], padId: string): number {
+    const stepPsl = cells.find(([code]) => code === 'PSL');
+    if (stepPsl) return typeof stepPsl[1] === 'number' && Number.isFinite(stepPsl[1]) ? Math.max(0, stepPsl[1]) : 0;
+    return tablePslTicks(projectController.getPadInstrument(padId).table) ?? 0;
+  }
+
   private actOnRinging(step: TrackerStepItem, time: number, trackIndex: number, stepDuration: number): void {
     const last = this.lastHits.get(trackIndex);
     if (!last || !audioEngine.hasVoice(last.voiceId)) return;
     const cells: [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
     const note = typeof step.note === 'string' ? step.note.trim() : '';
+    // A bare OFF releases the ringing note (and its GATE / LEGATO hold).
+    if (note.toUpperCase() === 'OFF') {
+      const offAt = Number.isFinite(time) ? time + clampSubTickOffset(step.subTickOffset) * (Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP) : time;
+      this.stopGateVoice(last.gateKey, offAt);
+      audioEngine.releaseVoiceAt(last.voiceId, offAt);
+      return;
+    }
     const isNote = /^[A-G][-#]\d$/i.test(note);
     const hasFx = cells.some(([code]) => typeof code === 'string' && code !== '' && code !== 'OFF');
     if (!isNote && !hasFx) return;
@@ -274,16 +289,7 @@ export class TrackerBridge {
     const sound = soundOffsets(cells);
     if (sound) change.sound = sound;
     if (isNote) {
-      const instrument = projectController.getPadInstrument(last.padId);
-      const tablePsl = (() => {
-        const first = instrument.table?.steps[0];
-        if (!first) return undefined;
-        const pairs: [unknown, unknown][] = [[first.fx, first.fxValue], [first.fx2, first.fx2Value], [first.fx3, first.fx3Value]];
-        const found = pairs.find(([code]) => code === 'PSL');
-        return found ? (typeof found[1] === 'number' ? found[1] : 0) : undefined;
-      })();
-      const glideTicks = cellValue('PSL') ?? tablePsl ?? 0;
-      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note), glide: Math.max(0, glideTicks) * tickSeconds };
+      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note), glide: this.glideTicks(cells, last.padId) * tickSeconds };
     }
     const bend = toVoiceFxCommand(cells.find(([code]) => code === 'BND')?.[0], cellValue('BND'));
     if (bend?.value !== undefined) change.bendBy = { semitones: bend.value, glide: Math.max(tickSeconds, stepDuration / 2) };
@@ -450,7 +456,33 @@ export class TrackerBridge {
     const padData = projectController.getState().sampler.pads[padId];
     const instrument = projectController.getPadInstrument(padId);
     const gateKey = `${routedTrack}:${padId}`;
-    if (triggerMode === 'gate') this.stopGateVoice(gateKey, when);
+    const sustained = triggerMode === 'gate' || triggerMode === 'legato';
+    const lastOnTrack = this.lastHits.get(trackIndex);
+    // LEGATO (Stage 4.7b): a new note on the same pad while it still holds moves the ringing note
+    // (gliding by PSL) instead of re-hitting it; the step's sound commands move it too.
+    if (triggerMode === 'legato' && lastOnTrack && lastOnTrack.padId === padId && lastOnTrack.legato &&
+        this.activeGateVoices.has(gateKey) && audioEngine.hasVoice(lastOnTrack.voiceId)) {
+      const cells: [unknown, unknown][] = [
+        [voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)],
+        [voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)],
+        [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
+      ];
+      const { semitones: phrasePitch, cents: phraseCents, ...phraseRest } = phraseSound ?? {};
+      audioEngine.changeVoiceAt(lastOnTrack.voiceId, when, {
+        pitchTo: {
+          semitones: (settings?.pitch ?? 0) + instrument.fineTune / 100 + semitoneOffset + (phrasePitch ?? 0) + (phraseCents ?? 0) / 100,
+          glide: this.glideTicks(cells, padId) * tickSeconds,
+        },
+        ...(Object.keys(phraseRest).length > 0 ? { sound: phraseRest } : {}),
+      });
+      return;
+    }
+    // A different pad on this track ends a LEGATO hold, so the track stays one line.
+    if (lastOnTrack?.legato && lastOnTrack.padId !== padId) {
+      this.stopGateVoice(lastOnTrack.gateKey, when);
+      audioEngine.releaseVoiceAt(lastOnTrack.voiceId, when);
+    }
+    if (sustained) this.stopGateVoice(gateKey, when);
 
     const fx = toVoiceFxCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined));
     const fx2 = toVoiceFxCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined));
@@ -460,7 +492,7 @@ export class TrackerBridge {
     const window = noteWindowSeconds(
       (endFrame - startFrame) / sampleRate,
       noteSemitones,
-      plyMode.endsWith('-loop') || triggerMode === 'gate',
+      plyMode.endsWith('-loop') || sustained,
     );
     // TBL and TBX are voice-scope (Stage 4.4d-4): the step's own values belong to its first event only.
     const tbxId = primary ? step.tableId : undefined;
@@ -493,7 +525,7 @@ export class TrackerBridge {
       fx2,
       punchIn,
       trackIndex: routedTrack,
-      gated: triggerMode === 'gate',
+      gated: sustained,
       padVolume: instrument.volume,
       fineTuneCents: instrument.fineTune + (phraseSound?.cents ?? 0),
       pan: Math.max(-1, Math.min(1, instrument.pan + (phraseSound?.pan ?? 0))),
@@ -505,7 +537,12 @@ export class TrackerBridge {
       chokeGroup: padData?.chokeGroup ?? null,
     };
     const voiceId = audioEngine.triggerPad(padId, triggerOptions);
-    if (voiceId) this.lastHits.set(trackIndex, { voiceId, padId, tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions });
+    if (voiceId) {
+      this.lastHits.set(trackIndex, {
+        voiceId, padId, gateKey, legato: triggerMode === 'legato',
+        tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions,
+      });
+    }
 
     if (voiceId) {
       // RET XY: re-hit every Y ticks until the next step, each hit cutting the last; X ramps the
@@ -549,7 +586,7 @@ export class TrackerBridge {
       if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tick, window, `${via} · TBX`);
     }
 
-    if (voiceId && triggerMode === 'gate') {
+    if (voiceId && sustained) {
       this.activeGateVoices.set(gateKey, (releaseTime) => {
         audioEngine.releaseGatedVoice(voiceId, releaseTime ?? audioEngine.getContext()?.currentTime ?? when);
       });

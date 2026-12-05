@@ -81,7 +81,8 @@ export interface Pad {
   adsr?: AdsrEnvelope;
 }
 
-export type TriggerMode = 'one-shot' | 'gate';
+/** LEGATO (Stage 4.7b): sustains like GATE; a new note on the same pad glides the ringing note. */
+export type TriggerMode = 'one-shot' | 'gate' | 'legato';
 export type PlyMode = 'fwd' | 'rev' | 'fwd-loop' | 'rev-loop';
 
 export interface PunchInFXState {

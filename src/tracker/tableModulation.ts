@@ -367,3 +367,16 @@ export function mergeVoiceModulation(
   if (!second) return first;
   return [...first, ...second];
 }
+
+/**
+ * PSL in row 1 of a sound's table (Stage 4.7): the pad glides by that many ticks on every bend
+ * or LEGATO note, the M8 table trick. Undefined when row 1 has no PSL.
+ */
+export function tablePslTicks(table: { steps: TableStep[] } | null | undefined): number | undefined {
+  const first = table?.steps[0];
+  if (!first) return undefined;
+  const pairs: [unknown, unknown][] = [[first.fx, first.fxValue], [first.fx2, first.fx2Value], [first.fx3, first.fx3Value]];
+  const found = pairs.find(([code]) => code === 'PSL');
+  if (!found) return undefined;
+  return typeof found[1] === 'number' && Number.isFinite(found[1]) ? Math.max(0, found[1]) : 0;
+}

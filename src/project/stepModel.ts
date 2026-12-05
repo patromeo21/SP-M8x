@@ -48,7 +48,7 @@ export function validateStepEvent(event: StepEvent): void {
     throw new Error('Step event microtiming must be -8 to 8.');
   }
   if (!PLAY_MODES.includes(event.playMode)) throw new Error(`Invalid play mode: ${event.playMode}`);
-  if (event.triggerMode !== undefined && event.triggerMode !== 'one-shot' && event.triggerMode !== 'gate') {
+  if (event.triggerMode !== undefined && event.triggerMode !== 'one-shot' && event.triggerMode !== 'gate' && event.triggerMode !== 'legato') {
     throw new Error('Invalid event trigger mode.');
   }
   if (event.plyMode !== undefined &&

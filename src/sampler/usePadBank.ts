@@ -8,9 +8,9 @@ import { audioEngine } from '../audio/audioEngine';
 import { computeNormalizeGain } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
 import { resolveModulators, tickSeconds } from '../project/instruments';
-import { buildInstrumentTableModulation, noteWindowSeconds } from '../tracker/tableModulation';
+import { buildInstrumentTableModulation, noteWindowSeconds, tablePslTicks } from '../tracker/tableModulation';
 import { padTableKey, soundTableKey, recordTableRun } from '../tracker/tablePlayhead';
-import { deletePads, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
+import { deletePads, legacyPlaybackMode, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 import { gridSliceMarkers, gridSliceRanges, sliceRange } from './gridSlices';
 import type { PadPlayMode } from './chromatic';
@@ -98,7 +98,7 @@ function storedPad(slot: PadSlot): StoredPad {
   return {
     id: slot.id, sampleKey: slot.sampleKey, name: slot.name, startPct: slot.startPct,
     endPct: slot.endPct, pitch: slot.pitch, loop: slot.plyMode.endsWith('-loop'),
-    playbackMode: slot.triggerMode, triggerMode: slot.triggerMode, plyMode: slot.plyMode,
+    playbackMode: legacyPlaybackMode(slot.triggerMode), triggerMode: slot.triggerMode, plyMode: slot.plyMode,
     ...(slot.loopStartFrame === undefined ? {} : { loopStartFrame: slot.loopStartFrame }),
     sliceMarkers: slot.sliceMarkers,
     ...(slot.normalizeGain === undefined ? {} : { normalizeGain: slot.normalizeGain }),
@@ -117,6 +117,8 @@ export function usePadBank(): PadBankApi {
 
   const slotsRef = useRef(slots);
   const loopVoices = useRef(new Map<string, string>());
+  /** LEGATO live holds (Stage 4.7b): the held voice per pad and the keys still down, oldest first. */
+  const legatoHolds = useRef(new Map<string, { voiceId: string; keys: number[] }>());
   const activeGates = useRef(new Set<() => void>());
   const pendingLoads = useRef(new Map<string, Promise<AudioBuffer>>());
   const reservedPads = useRef(new Set<string>());
@@ -444,7 +446,35 @@ export function usePadBank(): PadBankApi {
       return noop;
     }
     const triggerMode = slot.triggerMode;
+    // GATE and LEGATO both hold while pressed (Stage 4.7b).
+    const sustained = triggerMode === 'gate' || triggerMode === 'legato';
     const plyMode = slot.plyMode;
+    // LEGATO live: another key on a pad that's already held glides the held note there instead
+    // of re-hitting; letting go returns to the key still held, and the last key ends it.
+    const hold = triggerMode === 'legato' ? legatoHolds.current.get(padId) : undefined;
+    if (hold && audioEngine.hasVoice(hold.voiceId)) {
+      const instrument = projectController.getPadInstrument(padId);
+      const bpm = projectController.getState().settings.bpm;
+      const glide = (tablePslTicks(instrument.table) ?? 0) * tickSeconds(bpm);
+      const pitchOf = (offset: number) => slot.pitch + instrument.fineTune / 100 + offset;
+      const now = () => audioEngine.getContext()?.currentTime ?? 0;
+      hold.keys.push(semitoneOffset);
+      audioEngine.changeVoiceAt(hold.voiceId, now(), { pitchTo: { semitones: pitchOf(semitoneOffset), glide } });
+      let keyReleased = false;
+      return () => {
+        if (keyReleased) return;
+        keyReleased = true;
+        const index = hold.keys.lastIndexOf(semitoneOffset);
+        const wasTop = index === hold.keys.length - 1;
+        if (index >= 0) hold.keys.splice(index, 1);
+        if (hold.keys.length === 0) {
+          legatoHolds.current.delete(padId);
+          audioEngine.releaseGatedVoice(hold.voiceId, now());
+        } else if (wasTop) {
+          audioEngine.changeVoiceAt(hold.voiceId, now(), { pitchTo: { semitones: pitchOf(hold.keys[hold.keys.length - 1]), glide } });
+        }
+      };
+    }
     const isLoop = plyMode.endsWith('-loop');
     if (isLoop && triggerMode === 'one-shot' && stopLoop(padId, semitoneOffset, resolvedSlice)) return noop;
     const generation = playbackGeneration.current;
@@ -452,12 +482,12 @@ export function usePadBank(): PadBankApi {
     let gateVoice: string | null = null;
 
     void audioReady.then(() => {
-      if (generation !== playbackGeneration.current || reservedPads.current.has(padId) || (triggerMode === 'gate' && released) ||
+      if (generation !== playbackGeneration.current || reservedPads.current.has(padId) || (sustained && released) ||
           slotsRef.current[padId].sampleKey !== sampleKey) return null;
       return slot.buffer ?? ensureBuffer(padId, sampleKey);
     }).then((buffer) => {
       const current = slotsRef.current[padId];
-      if (!buffer || generation !== playbackGeneration.current || reservedPads.current.has(padId) || (triggerMode === 'gate' && released) ||
+      if (!buffer || generation !== playbackGeneration.current || reservedPads.current.has(padId) || (sustained && released) ||
           current.sampleKey !== sampleKey || current.triggerMode !== triggerMode || current.plyMode !== plyMode) return;
       if (isLoop && triggerMode === 'one-shot' && stopLoop(padId, semitoneOffset, resolvedSlice)) return;
       const range = resolvedSlice === undefined ? rangeFromPercent(current.startPct, current.endPct, buffer.length) :
@@ -472,7 +502,7 @@ export function usePadBank(): PadBankApi {
         instrument,
         tickSeconds(bpm),
         noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
-          current.pitch + semitoneOffset, isLoop || triggerMode === 'gate'),
+          current.pitch + semitoneOffset, isLoop || sustained),
         undefined,
         Math.random, // live hits roll table RND freshly each time (Stage 4.4e-6c)
       );
@@ -485,7 +515,7 @@ export function usePadBank(): PadBankApi {
         ...(resolvedSlice === undefined ? {} : { loopStartFrame: start }),
         loop: isLoop,
         reverse: plyMode.startsWith('rev'),
-        gated: triggerMode === 'gate',
+        gated: sustained,
         padVolume: instrument.volume,
         fineTuneCents: instrument.fineTune,
         pan: instrument.pan,
@@ -504,7 +534,7 @@ export function usePadBank(): PadBankApi {
         if (startedAt !== undefined) {
           recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, startedAt, tickSeconds(bpm),
             noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
-              current.pitch + semitoneOffset, isLoop || triggerMode === 'gate'), `${padId} · LIVE`);
+              current.pitch + semitoneOffset, isLoop || sustained), `${padId} · LIVE`);
         }
       }
       if (voiceId && onTriggered) {
@@ -515,7 +545,8 @@ export function usePadBank(): PadBankApi {
         }
       }
       if (isLoop && triggerMode === 'one-shot' && voiceId) loopVoices.current.set(`${padId}:${semitoneOffset}:${resolvedSlice ?? 0}`, voiceId);
-      if (triggerMode === 'gate') gateVoice = voiceId;
+      if (sustained) gateVoice = voiceId;
+      if (triggerMode === 'legato' && voiceId) legatoHolds.current.set(padId, { voiceId, keys: [semitoneOffset] });
     }).catch((error: unknown) => {
       if (slotsRef.current[padId]?.sampleKey !== sampleKey) return;
       console.error('[usePadBank] Could not play pad:', error);
@@ -525,6 +556,25 @@ export function usePadBank(): PadBankApi {
     const release = () => {
       if (released) return;
       released = true;
+      const held = triggerMode === 'legato' ? legatoHolds.current.get(padId) : undefined;
+      if (held && gateVoice && held.voiceId === gateVoice) {
+        const index = held.keys.indexOf(semitoneOffset);
+        const wasTop = index === held.keys.length - 1;
+        if (index >= 0) held.keys.splice(index, 1);
+        if (held.keys.length > 0) {
+          // Other keys still held: keep the note and return to the newest held key.
+          if (wasTop) {
+            const instrument = projectController.getPadInstrument(padId);
+            const glide = (tablePslTicks(instrument.table) ?? 0) * tickSeconds(projectController.getState().settings.bpm);
+            audioEngine.changeVoiceAt(gateVoice, audioEngine.getContext()?.currentTime ?? 0, {
+              pitchTo: { semitones: slot.pitch + instrument.fineTune / 100 + held.keys[held.keys.length - 1], glide },
+            });
+          }
+          activeGates.current.delete(release);
+          return;
+        }
+        legatoHolds.current.delete(padId);
+      }
       if (gateVoice) {
         // Follows the instrument's envelope release, like phrase playback (a fixed 4 ms fade clicked).
         audioEngine.releaseGatedVoice(gateVoice, audioEngine.getContext()?.currentTime ?? 0);
@@ -532,7 +582,7 @@ export function usePadBank(): PadBankApi {
       }
       activeGates.current.delete(release);
     };
-    if (triggerMode === 'gate') activeGates.current.add(release);
+    if (sustained) activeGates.current.add(release);
     return release;
   }, [ensureBuffer, stopLoop, storageReady]);
 
@@ -556,6 +606,7 @@ export function usePadBank(): PadBankApi {
 
   const stopGatedVoices = useCallback(() => {
     for (const release of [...activeGates.current]) release();
+    legatoHolds.current.clear();
     audioEngine.stopGatedVoices();
   }, []);
 

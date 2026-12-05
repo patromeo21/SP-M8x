@@ -116,10 +116,13 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         <button
           type="button"
           disabled={!pad.buffer}
-          onClick={() => onUpdatePad(pad.id, { triggerMode: pad.triggerMode === 'one-shot' ? 'gate' : 'one-shot' })}
+          // ONE-SHOT -> GATE -> LEGATO (Stage 4.7b) -> ONE-SHOT.
+          onClick={() => onUpdatePad(pad.id, {
+            triggerMode: pad.triggerMode === 'one-shot' ? 'gate' : pad.triggerMode === 'gate' ? 'legato' : 'one-shot',
+          })}
           aria-label={`Trigger mode ${pad.triggerMode}`}
           className={`sampler-mode chop-action text-[9px] font-bold disabled:opacity-40 ${
-            pad.triggerMode === 'gate' ? 'text-purple-300' : 'text-zinc-400'
+            pad.triggerMode === 'gate' ? 'text-purple-300' : pad.triggerMode === 'legato' ? 'text-sky-300' : 'text-zinc-400'
           }`}
         >
           {pad.triggerMode.toUpperCase()}
