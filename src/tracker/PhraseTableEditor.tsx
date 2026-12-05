@@ -15,6 +15,7 @@ import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
+import { CommandHelpLine, CommandOptions, commandHelpHandlers } from './commands';
 import {
   buildMagnifierSubticks,
   closeMagnifier,
@@ -34,8 +35,6 @@ const notes = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#',
 const noteName = (midi: number) => `${notes[midi % 12]}${Math.floor(midi / 12) - 1}`;
 const stepNumber = (stepIndex: number) => String(stepIndex + 1).padStart(2, '0');
 const QUICK_SPANS = [2, 4, 8, 16, 32, 64] as const;
-const VOICE_FX_OPTIONS: readonly VoiceSlotFxCode[] = ['OFF', 'FL', 'DL', 'PS'];
-const PUNCH_FX3_OPTIONS: readonly PunchInSlotFxCode[] = ['OFF', 'PM', 'LF', 'BC'];
 
 const PHRASE_GRID_TEMPLATE: React.CSSProperties = {
   display: 'grid',
@@ -261,7 +260,8 @@ export function PhraseTableEditor({
       : null;
 
   return (
-    <section ref={sectionRef} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+    <section ref={sectionRef} {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+      <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
           onChange={(event) => projectController.setSelectedTrackIndex(Number(event.target.value))}>
@@ -547,21 +547,21 @@ function PhraseRows({
                 const nextFx = normalizeVoiceFx(e.target.value);
                 projectController.updateStep(patternIndex, index, { fx: nextFx, ...(nextFx === 'OFF' ? { fxValue: undefined } : { fxValue: step.fxValue ?? 64 }) }, trackIndex);
               }}>
-              {VOICE_FX_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
+              <CommandOptions place="phrase" column={1} />
             </select>
             <select aria-label={`Phrase FX2 step ${index + 1}`} className={fieldClass} value={fx2} disabled={!padId} data-filled={fx2 !== 'OFF' ? 'true' : undefined}
               onChange={(e) => {
                 const nextFx2 = normalizeVoiceFx(e.target.value);
                 projectController.updateStep(patternIndex, index, { fx2: nextFx2, ...(nextFx2 === 'OFF' ? { fx2Value: undefined } : { fx2Value: step.fx2Value ?? 64 }) }, trackIndex);
               }}>
-              {VOICE_FX_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
+              <CommandOptions place="phrase" column={2} />
             </select>
             <select aria-label={`Phrase FX3 step ${index + 1}`} className={fieldClass} value={fx3} disabled={!padId} data-filled={fx3 !== 'OFF' ? 'true' : undefined}
               onChange={(e) => {
                 const nextFx3 = normalizePunchFx3(e.target.value);
                 projectController.updateStep(patternIndex, index, { fx3: nextFx3, ...(nextFx3 === 'OFF' ? { fx3Value: undefined } : { fx3Value: step.fx3Value ?? 64 }) }, trackIndex);
               }}>
-              {PUNCH_FX3_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
+              <CommandOptions place="phrase" column={3} />
             </select>
             <select aria-label={`Phrase condition step ${index + 1}`} className={fieldClass}
               value={step.trig?.fillOnly ? 'FILL' : step.trig?.cycleCondition ?? ''}
@@ -787,7 +787,7 @@ function TableRows({
                   projectController.updateTableStep(table.id, index, { reset: false, fx, fxValue: defaultValue }, trackIndex);
                   setPitchSlidePopup(fx === 'PS' ? index : null);
                 }}>
-                {VOICE_FX_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
+                <CommandOptions place="table" column={1} />
               </select>
               {(activeFx === 'FL' || activeFx === 'DL') && (
                 <>
@@ -850,7 +850,7 @@ function TableRows({
                   const nextFx2 = normalizeVoiceFx(e.target.value);
                   projectController.updateTableStep(table.id, index, { fx2: nextFx2, fx2Value: nextFx2 === 'OFF' ? undefined : fx2Value }, trackIndex);
                 }}>
-                {VOICE_FX_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
+                <CommandOptions place="table" column={2} />
               </select>
             </div>
             <div className="table-fx3-cell flex items-center gap-1 min-w-0">
@@ -859,7 +859,7 @@ function TableRows({
                   const nextFx3 = normalizePunchFx3(e.target.value);
                   projectController.updateTableStep(table.id, index, { fx3: nextFx3, fx3Value: nextFx3 === 'OFF' ? undefined : fx3Value }, trackIndex);
                 }}>
-                {PUNCH_FX3_OPTIONS.map((code) => <option key={code} value={code}>{code}</option>)}
+                <CommandOptions place="table" column={3} />
               </select>
             </div>
           </div>

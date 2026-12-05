@@ -9,6 +9,7 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { freeTableKey, padTableKey, tableRowsAt } from './tablePlayhead';
+import { CommandOptions } from './commands';
 import {
   MAX_HOP_COUNT,
   freeTableLabel,
@@ -146,9 +147,7 @@ function FxCell({ slot, index, step, edit, lit = false }: {
             [VALUE_KEY[slot]]: fallback,
           } as Partial<TableStep>);
         }}>
-        {options.map((code) => <option key={code} value={code}>{code}</option>)}
-        <option value="TIC">TIC</option>
-        <option value="HOP">HOP</option>
+        <CommandOptions place="table" column={slot} />
       </select>
       {flow ? (
         <>
@@ -319,9 +318,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
                     const code = event.target.value;
                     edit(index, { flow: code === 'TIC' ? { code: 'TIC', value: access.tic } : code === 'THO' ? { code: 'THO', value: 1 } : undefined });
                   }}>
-                  <option value="OFF">OFF</option>
-                  <option value="TIC">TIC</option>
-                  <option value="THO">THO</option>
+                  <CommandOptions place="table" column="flow" />
                 </select>
                 {step.flow && (
                   <input type="number" aria-label={`Instrument table flow value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
