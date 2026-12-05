@@ -7,6 +7,7 @@
  * Instruments are numbered 0-127 internally and labelled iA1-iH16 for display.
  */
 
+import { renameFxCells } from './fxRenames';
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import {
   LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS,
@@ -285,7 +286,8 @@ export function validateInstrumentTable(raw: unknown): InstrumentTable {
   if (table.length !== undefined) validateTableLength(table.length);
   return {
     start: table.start,
-    steps: steps.map((step) => ({ ...step })),
+    // Old FX names (Stage 4.4e-6a) take their new names.
+    steps: steps.map((step) => renameFxCells({ ...step })),
     ...(table.length === undefined ? {} : { length: table.length }),
   };
 }

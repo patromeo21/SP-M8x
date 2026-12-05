@@ -53,10 +53,10 @@ test('a GRID table stays locked to the song position (Stage 4.4b)', () => {
 
 test('table rows convert like track table rows, and edge cases stay quiet (Stage 4.4b)', () => {
   const tick = 0.08;
-  const change = tableRowToModulation(row(3, 127, { subTickOffset: 4, fx: 'FL', fxValue: 40, fx3: 'PM', fx3Value: 9 }), 0.5, tick);
+  const change = tableRowToModulation(row(3, 127, { subTickOffset: 4, fx: 'ECH', fxValue: 40, fx3: 'PM', fx3Value: 9 }), 0.5, tick);
   assert.ok(near(change.offset, 0.5 + (4 * tick) / 8), 'microtiming moves the row within its tick');
   assert.deepEqual([change.semitoneOffset, change.volume, change.fx, change.punchIn],
-    [3, 1, { code: 'FL', value: 40 }, { code: 'PM', value: 9 }]);
+    [3, 1, { code: 'DL', value: 40 }, { code: 'PM', value: 9 }]);
   assert.equal(tableRowToModulation(row(), 0, tick), null, 'an empty row changes nothing');
   assert.equal(tableRowToModulation(undefined, 0, tick), null);
   assert.ok(tableRowToModulation(row(1, null, { subTickOffset: -8 }), 0, tick).offset >= 0, 'offsets never go negative');
@@ -181,7 +181,7 @@ test('table rows can be pasted, cleared, inserted and deleted (Stage 4.4c-2)', (
   projectController.setPadTableStart('C3', 'trig');
   projectController.updatePadTableStep('C3', 0, { pitch: 5 });
   projectController.updatePadTableStep('C3', 1, { pitch: 7, volume: 90 });
-  projectController.setPadTableRow('C3', 3, { pitch: 7, volume: 90, fx: 'FL', fxValue: 40 });
+  projectController.setPadTableRow('C3', 3, { pitch: 7, volume: 90, fx: 'ECH', fxValue: 40 });
   const rows = () => projectController.getPadInstrumentTable('C3').steps.map((r) => [r.pitch, r.volume]);
   assert.deepEqual(rows(), [[5, null], [7, 90], [null, null], [7, 90]], 'paste writes a whole row and pads the gap');
   projectController.insertPadTableRow('C3', 1);
@@ -285,7 +285,7 @@ test('a free TRIG table on a phrase step runs from the note at the sound\'s TIC 
 
 test('each FX column has its own playhead: HOP and TIC move one column only (Stage 4.4d-3)', () => {
   const at = (changes, key) => changes.filter((c) => c[key] !== undefined).map((c) => [Math.round(c.offset * 1000), key === 'fx' ? c.fx.value : c[key]]).sort((a, b) => a[0] - b[0]);
-  const fl = (value) => ({ fx: 'FL', fxValue: value });
+  const fl = (value) => ({ fx: 'ECH', fxValue: value });
   // FX1 loops rows 1-2 with HOP; pitch runs through all 4 rows.
   const steps = [row(1, null, fl(10)), row(2, null, { fx1Flow: { code: 'HOP', value: 1 } }), row(3), row(4)];
   const hop = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps } }, 0.01, 0.055);
@@ -296,7 +296,7 @@ test('each FX column has its own playhead: HOP and TIC move one column only (Sta
   const once = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps: counted } }, 0.01, 0.055);
   assert.deepEqual(at(once, 'fx'), [[0, 1], [20, 1], [40, 3]], 'HOP 1 x1 loops once, then the column reaches row 3');
   // A column TIC slows only that column.
-  const slow = [row(5, null, { fx1Flow: { code: 'TIC', value: 3 }, fx2: 'FL', fx2Value: 4 }), row(6, null, fl(20))];
+  const slow = [row(5, null, { fx1Flow: { code: 'TIC', value: 3 }, fx2: 'ECH', fx2Value: 4 }), row(6, null, fl(20))];
   const mixed = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps: slow } }, 0.01, 0.04);
   assert.deepEqual(at(mixed, 'semitoneOffset'), [[0, 5], [10, 6], [20, 5], [30, 6]], 'pitch keeps TIC 1');
   assert.deepEqual(at(mixed, 'fx'), [[30, 20]], 'FX1 waits 3 ticks on row 1, then plays row 2');
@@ -397,9 +397,9 @@ test('step FX belong to the first pad of a stack; track commands never reach a v
     const first = { instrumentId: 0, padId: 0, note: 'C-4' };
     const second = { instrumentId: 1, padId: 1, note: 'C-4' };
     const third = { instrumentId: 2, padId: 2, note: 'C-4', fx: 'DL', fxValue: 40 };
-    const step = { instrumentId: 0, note: 'C-4', fx: 'FL', fxValue: 64, fx3: 'PM', events: [first, second, third] };
+    const step = { instrumentId: 0, note: 'C-4', fx: 'ECH', fxValue: 64, fx3: 'PM', events: [first, second, third] };
     for (const event of step.events) trackerBridge.triggerEvent(step, 1, 0, event, 0.125, false, 0);
-    assert.deepEqual(triggered, [['A1', 'FL', 'PM'], ['A2', null, null], ['A3', 'DL', null]],
+    assert.deepEqual(triggered, [['A1', 'DL', 'PM'], ['A2', null, null], ['A3', 'DL', null]],
       'first pad gets the step FX, the second gets none, the third keeps its own');
     triggered.length = 0;
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'CHA', fxValue: 64 }, 1, 0, undefined, 0.125, false, 0);
@@ -494,7 +494,7 @@ test('sound commands add up: phrase values shift the hit, table rows carry only 
 });
 
 test('table DEL holds a column; table RET re-hits within its row (Stage 4.4e-4)', () => {
-  const steps = [row(1, null, { fx: 'DEL', fxValue: 2 }), row(2, null, { fx: 'FL', fxValue: 9 })];
+  const steps = [row(1, null, { fx: 'DEL', fxValue: 2 }), row(2, null, { fx: 'ECH', fxValue: 9 })];
   const changes = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps } }, 0.01, 0.045);
   const fx = changes.filter((c) => c.fx).map((c) => Math.round(c.offset * 1000));
   const pitch = changes.filter((c) => c.semitoneOffset !== undefined).map((c) => Math.round(c.offset * 1000));
@@ -543,4 +543,30 @@ test('a phrase EA adds to its envelope slot for that hit; an LA aimed at it does
     Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
     trackerBridge.setPadSettingsProvider(null);
   }
+});
+
+test('old FX names take their new names: DL->ECH, PS->BND, LF->LOF, FL->LPF (Stage 4.4e-6a)', async () => {
+  const { renameFxCells } = await import(`data:text/javascript;base64,${Buffer.from((await build({
+    entryPoints: [new URL('../src/project/fxRenames.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm',
+  })).outputFiles[0].text).toString('base64')}`);
+  assert.deepEqual(renameFxCells({ fx: 'DL', fxValue: 40, fx2: 'PS', fx2Value: -7, fx3: 'LF', fx3Value: 9 }),
+    { fx: 'ECH', fxValue: 40, fx2: 'BND', fx2Value: -7, fx3: 'LOF', fx3Value: 9 });
+  assert.deepEqual(renameFxCells({ fx: 'FL', fxValue: 100 }), { fx: 'LPF', fxValue: -100 }, 'FL darker = LPF down');
+  assert.deepEqual(renameFxCells({ fx2: 'FL' }), { fx2: 'LPF', fx2Value: -64 }, 'a value-less FL takes the old default 64');
+  const current = { fx: 'VOL', fxValue: 3 };
+  assert.equal(renameFxCells(current), current, 'current names pass through untouched');
+  // Edits and saved rows use the new names.
+  projectController.updatePadTableStep('D5', 0, { fx: 'DL', fxValue: 30, fx2: 'FL', fx2Value: 50, fx3: 'LF', fx3Value: 70 });
+  const saved = projectController.getPadInstrumentTable('D5').steps[0];
+  assert.deepEqual([saved.fx, saved.fxValue, saved.fx2, saved.fx2Value, saved.fx3, saved.fx3Value], ['ECH', 30, 'LPF', -50, 'LOF', 70]);
+  projectController.updateStep(0, 7, { note: 'C-4', instrumentId: 0, fx: 'PS', fxValue: -12 }, 0);
+  const step = projectController.getState().tracker.patterns[0].tracks[0].steps[7];
+  assert.deepEqual([step.fx, step.fxValue], ['BND', -12]);
+  // Playback reads new names and any old cell that slipped through.
+  assert.deepEqual(toVoiceFxCommand('ECH', 30), { code: 'DL', value: 30 });
+  assert.deepEqual(toVoiceFxCommand('BND', -12), { code: 'PS', value: -12 });
+  assert.equal(toVoiceFxCommand('FL', 40), undefined, 'FL is no longer a throw');
+  const change = tableRowToModulation({ pitch: null, volume: null, fx: 'FL', fxValue: 127, fx3: 'LOF', fx3Value: 9 }, 0, 0.01);
+  assert.deepEqual(change.sound, { lowpassOctaves: -4 }, 'an old FL cell plays as LPF');
+  assert.deepEqual(change.punchIn, { code: 'LOF', value: 9 });
 });

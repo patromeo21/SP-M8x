@@ -9,24 +9,26 @@ import type { PunchInCommand, VoiceModulation } from '../audio/audioEngine';
 import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { instrumentTableLength, type Instrument } from '../project/instruments';
-import type { PunchInSlotFxCode, TableStep, VoiceSlotFxCode } from '../project/projectController';
+import { renameFxCell } from '../project/fxRenames';
+import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
 
 export const SUBTICKS_PER_STEP = 8;
 /** Most row changes scheduled for one note; keeps a held note on a short table cheap. */
 export const MAX_TABLE_CHANGES_PER_NOTE = 1024;
 
-const VOICE_CODES = new Set<string>(['FL', 'DL', 'PS', 'OFF']);
-const PUNCH_IN_CODES = new Set<string>(['PM', 'LF', 'BC', 'OFF']);
+/** Stored FX1/FX2 throw codes (Stage 4.4e-6a names) to the voice FX pool's own opcodes. */
+const VOICE_CODES: Readonly<Record<string, VoiceFxCommand['code']>> = { ECH: 'DL', BND: 'PS', OFF: 'OFF' };
+const PUNCH_IN_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
 
 export function clampSubTickOffset(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
   return Math.max(-8, Math.min(8, Math.round(raw)));
 }
 
-/** PS slides run -24..24 semitones; every other sound command 0..127 (Stage 4.4e-3 fixes negative PS). */
+/** BND (was PS) slides run -24..24 semitones; every other throw 0..127 (Stage 4.4e-3 fixes negative slides). */
 const clampFxValue = (raw: unknown, code?: string): number | undefined => {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
-  const [min, max] = code === 'PS' ? [-24, 24] : [0, 127];
+  const [min, max] = code === 'PS' || code === 'BND' ? [-24, 24] : [0, 127];
   return Math.max(min, Math.min(max, Math.round(raw)));
 };
 
@@ -61,7 +63,9 @@ const SOUND_FIELD: Record<string, [keyof SoundOffsets, number]> = {
 export function soundOffsets(cells: readonly (readonly [unknown, unknown])[]): SoundOffsets | undefined {
   const total: SoundOffsets = {};
   let found = false;
-  for (const [code, raw] of cells) {
+  for (const [rawCode, rawValue] of cells) {
+    // An old FL cell plays as LPF (Stage 4.4e-6a).
+    const { code, value: raw } = renameFxCell(rawCode, rawValue);
     if (typeof code !== 'string' || !(code in SOUND_LIMITS)) continue;
     const limit = SOUND_LIMITS[code];
     const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, Math.round(raw))) : 0;
@@ -110,15 +114,17 @@ export function toNoteCommand(rawCode: unknown, rawValue: unknown): NoteCommand 
   return { code: rawCode, value };
 }
 
-function normalizeVoiceFxCode(raw: unknown): VoiceSlotFxCode | undefined {
+/** ECH / BND (old DL / PS still read) to the voice FX pool's opcode; FL is LPF now, not a throw. */
+function normalizeVoiceFxCode(raw: unknown): VoiceFxCommand['code'] | undefined {
   if (typeof raw !== 'string' || raw === '' || raw === '00') return undefined;
-  if (raw === 'DR') return 'OFF';
-  return VOICE_CODES.has(raw) ? (raw as VoiceSlotFxCode) : undefined;
+  const renamed = renameFxCell(raw, undefined).code;
+  return typeof renamed === 'string' ? VOICE_CODES[renamed] : undefined;
 }
 
 function normalizePunchInFxCode(raw: unknown): PunchInSlotFxCode | undefined {
   if (typeof raw !== 'string' || raw === '' || raw === '00') return undefined;
-  return PUNCH_IN_CODES.has(raw) ? (raw as PunchInSlotFxCode) : undefined;
+  const renamed = renameFxCell(raw, undefined).code;
+  return typeof renamed === 'string' && PUNCH_IN_CODES.has(renamed) ? (renamed as PunchInSlotFxCode) : undefined;
 }
 
 export function toVoiceFxCommand(rawCode: unknown, rawValue: unknown): VoiceFxCommand | undefined {

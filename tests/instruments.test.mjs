@@ -11,7 +11,9 @@ const asModuleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).t
 async function loadInstruments() {
   const ahdsr = asModuleUrl(await compileFile('../src/audio/ahdsr.ts'));
   const modulation = asModuleUrl(await compileFile('../src/audio/modulation.ts'));
+  const fxRenames = asModuleUrl(await compileFile('../src/project/fxRenames.ts'));
   return import(asModuleUrl((await compileFile('../src/project/instruments.ts'))
+    .replace("'./fxRenames'", `'${fxRenames}'`)
     .replace("'../audio/ahdsr'", `'${ahdsr}'`)
     .replace("'../audio/modulation'", `'${modulation}'`)));
 }

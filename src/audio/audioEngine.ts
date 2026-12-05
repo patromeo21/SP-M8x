@@ -528,14 +528,14 @@ class AudioEngine {
 
   /**
    * Punch-in gain factor for the event stage. undefined = no change.
-   * OFF restores 1 (no punch-in); PM mutes; LF/other duck by their depth.
+   * OFF restores 1 (no punch-in); PM mutes; LOF/BC duck by their depth (real lo-fi/crush in 4.4e-6b).
    */
   private punchInFactor(punchIn: PunchInCommand | undefined): number | undefined {
     if (!punchIn) return undefined;
     if (punchIn.code === 'OFF') return 1;
     if (punchIn.code === 'PM') return 0;
     const depth = clamp((punchIn.value ?? 64) / 127, 0, 1);
-    return punchIn.code === 'LF' ? 1 - depth * 0.2 : 1 - depth * 0.35;
+    return punchIn.code === 'LOF' ? 1 - depth * 0.2 : 1 - depth * 0.35;
   }
 
   public triggerPad(

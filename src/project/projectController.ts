@@ -5,6 +5,7 @@
 
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
+import { renameFxCells } from './fxRenames';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -54,8 +55,10 @@ import {
 import type { FxBus } from '../fx/fxEngine';
 
 export type BankId = 'A' | 'B' | 'C' | 'D';
-export type VoiceSlotFxCode = 'FL' | 'DL' | 'PS' | 'OFF';
-export type PunchInSlotFxCode = 'PM' | 'LF' | 'BC' | 'OFF';
+/** FX1/FX2 throw codes (Stage 4.4e-6a names): ECH echo throw, BND bend. FL folded into LPF. */
+export type VoiceSlotFxCode = 'ECH' | 'BND' | 'OFF';
+/** FX3 punch-in codes (Stage 4.4e-6a names): PM mute, LOF lo-fi, BC crush. */
+export type PunchInSlotFxCode = 'PM' | 'LOF' | 'BC' | 'OFF';
 /**
  * Note commands (Stage 4.4e-3), allowed in any FX cell: NOFF (shown as OFF) releases the hit after
  * XX ticks, KIL cuts it, DEL starts it late, RET XY re-hits every Y ticks with volume ramp X.
@@ -227,8 +230,8 @@ const TABLE_PAGE_TICKS = 128;
 const TABLE_PAGES = 4;
 const MAX_RECORDED_EVENTS_PER_STEP = 3;
 
-const VOICE_SLOT_CODES = new Set<string>(['FL', 'DL', 'PS', 'OFF']);
-const PUNCH_IN_SLOT_CODES = new Set<string>(['PM', 'LF', 'BC', 'OFF']);
+const VOICE_SLOT_CODES = new Set<string>(['ECH', 'BND', 'OFF']);
+const PUNCH_IN_SLOT_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
 
 function isPhraseLength(value: number): value is PhraseLength {
   return value === 16 || value === 32 || value === 64;
@@ -256,7 +259,7 @@ function validateVolume(volume: number): void {
 }
 
 /**
- * FX values by command (Stage 4.4e-3): PS -24..24, note commands 0..255, others 0..127.
+ * FX values by command (Stage 4.4e-3): BND (was PS) -24..24, note commands 0..255, others 0..127.
  * With no code known (a value-only edit) the widest range is kept and playback clamps per command.
  */
 function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined {
@@ -264,7 +267,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new Error('Invalid FX parameter value.');
   }
-  const [min, max] = code === 'PS'
+  const [min, max] = code === 'BND'
     ? [-24, 24]
     : isSoundCommand(code)
       ? SOUND_COMMAND_RANGES[code]
@@ -301,7 +304,11 @@ function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | AnyCellCode
 
 function migrateStep(value: unknown): TrackerStepItem {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phrase step.');
-  const step = value as Record<string, unknown>;
+  // Old FX names (DL, PS, LF, FL) take their Stage 4.4e-6a names, on the step and its stacked events.
+  const renamed = renameFxCells(value as Record<string, unknown>);
+  const step = Array.isArray(renamed.events)
+    ? { ...renamed, events: (renamed.events as Record<string, unknown>[]).map((event) => renameFxCells(event)) }
+    : renamed;
   if (typeof step.note !== 'string') throw new Error('Invalid phrase note.');
   if (
     step.sliceIndex !== undefined &&
@@ -594,6 +601,14 @@ function normalizeTablePages(state: ProjectState): boolean {
     } else {
       validateTableStart(table.start);
     }
+    // Old FX names (Stage 4.4e-6a) take their new names.
+    table.steps.forEach((step, index) => {
+      const renamed = renameFxCells(step);
+      if (renamed !== step) {
+        table.steps[index] = renamed;
+        changed = true;
+      }
+    });
     if (table.steps.length === TABLE_PAGE_TICKS * TABLE_PAGES) {
       for (const step of table.steps) {
         if ((step.fx as string | undefined) === 'DR') {
@@ -661,7 +676,8 @@ function extendTableToRow(table: Pick<InstrumentTable, 'steps' | 'length'>, step
   }
 }
 
-function sanitizeTableStepChanges(changes: Partial<TableStep>): Partial<TableStep> {
+function sanitizeTableStepChanges(rawChanges: Partial<TableStep>): Partial<TableStep> {
+  const changes = renameFxCells(rawChanges);
   if (
     changes.pitch !== undefined &&
     changes.pitch !== null &&

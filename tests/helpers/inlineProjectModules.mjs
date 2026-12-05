@@ -18,9 +18,11 @@ const padEraseAndClear = compileSrc('tracker/padEraseAndClear.ts')
   .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
   .replace("'../types'", `'${dataUrl(types)}'`);
 const ahdsr = compileSrc('audio/ahdsr.ts');
-// instruments.ts imports ahdsr and modulation, so inline them too.
+// instruments.ts imports ahdsr, modulation and fxRenames, so inline them too.
 const modulation = compileSrc('audio/modulation.ts');
+const fxRenames = compile('fxRenames.ts');
 const instruments = compile('instruments.ts')
+  .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)
   .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
   .replace("'../audio/modulation'", `'${dataUrl(modulation)}'`);
 
@@ -30,6 +32,7 @@ export function inlineProjectModules(controllerSource) {
   return controllerSource
     .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts'))}'`)
     .replace("'./stepModel'", `'${dataUrl(compile('stepModel.ts'))}'`)
+    .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)
     .replace("'../tracker/stepTypes'", `'${dataUrl(stepTypes)}'`)
     .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
     .replace("'../tracker/padEraseAndClear'", `'${dataUrl(padEraseAndClear)}'`)

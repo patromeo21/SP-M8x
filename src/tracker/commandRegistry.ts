@@ -40,12 +40,11 @@ const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 
 
 export const COMMANDS: readonly CommandInfo[] = [
   // Built today.
-  { code: 'FL', name: 'Filter', group: 'Sound', help: 'Filters this hit: higher values are darker (0-127).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
-  { code: 'DL', name: 'Delay', group: 'Throws', help: 'Echo on this hit: the value sets echo time and feedback (0-127).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
-  { code: 'PS', name: 'Pitch slide', group: 'Note', help: 'Slides this hit up or down by -24 to +24 semitones.', min: -24, max: 24, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2], available: true },
+  { code: 'ECH', name: 'Echo throw', group: 'Throws', help: 'Echo on this hit (was DL): the value sets echo time and feedback (0-127).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
+  { code: 'BND', name: 'Bend', group: 'Note', help: 'Bends this hit up or down by -24 to +24 semitones (was PS).', min: -24, max: 24, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2], available: true },
   { code: 'PM', name: 'Punch mute', group: 'Throws', help: 'Mutes this hit (punch-in).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'LF', name: 'Lo-fi dip', group: 'Throws', help: 'Lowers this hit by up to 20% (punch-in). Real lo-fi comes with LOF in 4.4e.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'BC', name: 'Crush dip', group: 'Throws', help: 'Lowers this hit by up to 35% (punch-in). Real bitcrush comes in 4.4e.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
+  { code: 'LOF', name: 'Lo-fi', group: 'Throws', help: 'Lowers this hit by up to 20% for now (was LF). Real lo-fi comes in 4.4e-6b.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
+  { code: 'BC', name: 'Crush dip', group: 'Throws', help: 'Lowers this hit by up to 35% for now. Real bitcrush comes in 4.4e-6b.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
   { code: 'TIC', name: 'Table tick', group: 'Flow', help: 'Ticks per row. In an FX column: that column only. In FLOW: every column (1-254).', min: 1, max: 254, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3, 'flow'], available: true },
   { code: 'HOP', name: 'Hop', group: 'Flow', help: 'Sends this column to a row, a set number of times per note (0 = always).', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true },
   { code: 'THO', name: 'Table hop', group: 'Flow', help: 'Sends every column of the table to a row.', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: ['flow'], available: true },
@@ -105,4 +104,13 @@ export function commandScope(code: string | undefined | null): CommandScope | un
 /** Keeps a command for the voice path only when it is voice-scope (unknown legacy codes stay voice). */
 export function isVoiceCommand(code: string | undefined | null): boolean {
   return commandScope(code) !== 'track';
+}
+
+/**
+ * The code a cell shows: any built command stays as it is, anything else shows as OFF (empty).
+ * Reads the registry, so every new command shows up in the cells without another list to update.
+ */
+export function shownCellCode(raw: unknown): string {
+  if (typeof raw !== 'string') return 'OFF';
+  return commandInfo(raw)?.available ? raw : 'OFF';
 }

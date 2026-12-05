@@ -17,6 +17,7 @@ import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo } from './commands';
+import { shownCellCode } from './commandRegistry';
 import {
   buildMagnifierSubticks,
   closeMagnifier,
@@ -73,23 +74,17 @@ export interface EditorProps {
   onAuditionPad?: (padId: string) => void;
 }
 
-type CellCode = VoiceSlotFxCode | PunchInSlotFxCode | NoteCommandCode;
-const ANY_CELL_CODES = new Set(['NOFF', 'KIL', 'DEL', 'RET', 'VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES']);
-/** Note and sound commands fit in any FX cell (Stage 4.4e-3/4). */
-const isNoteCode = (code: string): code is NoteCommandCode => ANY_CELL_CODES.has(code);
+/** Any built command fits in any FX cell; the registry decides what a cell shows (Stage 4.4e-6a). */
+type CellCode = Exclude<TrackerStepItem['fx2'] | TrackerStepItem['fx3'], undefined | ''>;
+type VoiceCellCode = Exclude<TrackerStepItem['fx2'], undefined | ''>;
+type PunchCellCode = Exclude<TrackerStepItem['fx3'], undefined | ''>;
 
-function normalizeVoiceFx(raw: unknown): VoiceSlotFxCode | NoteCommandCode {
-  if (typeof raw !== 'string') return 'OFF';
-  const upper = raw.toUpperCase();
-  if (upper === 'FL' || upper === 'DL' || upper === 'PS' || isNoteCode(upper)) return upper;
-  return 'OFF';
+function normalizeVoiceFx(raw: unknown): VoiceCellCode {
+  return shownCellCode(typeof raw === 'string' ? raw.toUpperCase() : raw) as VoiceCellCode;
 }
 
-function normalizePunchFx3(raw: unknown): PunchInSlotFxCode | NoteCommandCode {
-  if (typeof raw !== 'string') return 'OFF';
-  const upper = raw.toUpperCase();
-  if (upper === 'PM' || upper === 'LF' || upper === 'BC' || isNoteCode(upper)) return upper;
-  return 'OFF';
+function normalizePunchFx3(raw: unknown): PunchCellCode {
+  return shownCellCode(typeof raw === 'string' ? raw.toUpperCase() : raw) as PunchCellCode;
 }
 
 /** A new command's starting value: its registry default (Stage 4.4e-3). */
@@ -656,14 +651,14 @@ function TableRows({
 
   useEffect(() => { setPitchSlidePopup(null); }, [page]);
 
-  const setOpcodeParamValue = (subtickIndex: number, fx: 'FL' | 'DL', rawValue: number) => {
+  const setOpcodeParamValue = (subtickIndex: number, fx: 'ECH', rawValue: number) => {
     const clamped = Number.isFinite(rawValue) ? Math.max(0, Math.min(127, Math.round(rawValue))) : 64;
     projectController.updateTableStep(table.id, subtickIndex, { reset: false, fx, fxValue: clamped }, trackIndex);
   };
 
   const setSlideValue = (subtickIndex: number, rawSemitones: number) => {
     const next = Math.max(-24, Math.min(24, Math.round(rawSemitones)));
-    projectController.updateTableStep(table.id, subtickIndex, { reset: false, fx: 'PS', fxValue: next }, trackIndex);
+    projectController.updateTableStep(table.id, subtickIndex, { reset: false, fx: 'BND', fxValue: next }, trackIndex);
   };
 
   const applyQuickSpan = (startSubtickIndex: number, spanTicks: number, semitones: number) => {
@@ -672,7 +667,7 @@ function TableRows({
     const safeSpan = Math.max(1, Math.min(64, Math.round(spanTicks)));
     const endExclusive = Math.min(totalSteps, startSubtickIndex + safeSpan);
     for (let idx = startSubtickIndex; idx < endExclusive; idx++) {
-      projectController.updateTableStep(table.id, idx, { reset: false, fx: 'PS', fxValue: clampedValue }, trackIndex);
+      projectController.updateTableStep(table.id, idx, { reset: false, fx: 'BND', fxValue: clampedValue }, trackIndex);
     }
   };
 
@@ -757,7 +752,7 @@ function TableRows({
         const slideValue = step.fxValue ?? 0;
         const formattedSlide = `${slideValue > 0 ? '+' : ''}${slideValue}`;
         const thumbPercent = ((slideValue + 24) / 48) * 100;
-        const isOpen = pitchSlidePopup === index && activeFx === 'PS';
+        const isOpen = pitchSlidePopup === index && activeFx === 'BND';
         const isLatchedRow = tableWindow.latchedTableStep === index;
         const eightGroupIndex = Math.floor(index / 8);
         const groupStyle = getEightSubtickGroupStyle(index);
@@ -801,28 +796,28 @@ function TableRows({
               <select aria-label={`Table FX1 subtick ${index + 1}`} className={`${fieldClass} flex-1 min-w-0`} value={activeFx}
                 onChange={(e) => {
                   const fx = normalizeVoiceFx(e.target.value);
-                  const defaultValue = fx === 'PS'
-                    ? (step.fx === 'PS' ? (step.fxValue ?? 0) : 0)
-                    : fx === 'FL' || fx === 'DL'
-                      ? ((step.fx === 'FL' || step.fx === 'DL') && step.fxValue !== undefined ? opcodeValue : 64)
-                      : undefined;
+                  const defaultValue = fx === 'BND'
+                    ? (step.fx === 'BND' ? (step.fxValue ?? 0) : 0)
+                    : fx === 'ECH'
+                      ? (step.fx === 'ECH' && step.fxValue !== undefined ? opcodeValue : 64)
+                      : fx === 'OFF' ? undefined : commandInfo(fx)?.defaultValue;
                   projectController.updateTableStep(table.id, index, { reset: false, fx, fxValue: defaultValue }, trackIndex);
-                  setPitchSlidePopup(fx === 'PS' ? index : null);
+                  setPitchSlidePopup(fx === 'BND' ? index : null);
                 }}>
                 <CommandOptions place="table" column={1} />
               </select>
-              {(activeFx === 'FL' || activeFx === 'DL') && (
+              {activeFx === 'ECH' && (
                 <>
-                  <button type="button" className={buttonClass} aria-label={`Decrease ${activeFx === 'FL' ? 'filter' : 'delay'} value subtick ${index + 1}`}
+                  <button type="button" className={buttonClass} aria-label={`Decrease echo value subtick ${index + 1}`}
                     onClick={() => setOpcodeParamValue(index, activeFx, opcodeValue - 8)}>-</button>
-                  <input type="number" min={0} max={127} step={1} aria-label={`${activeFx === 'FL' ? 'Filter' : 'Delay'} value subtick ${index + 1}`}
+                  <input type="number" min={0} max={127} step={1} aria-label={`Echo value subtick ${index + 1}`}
                     className={`${fieldClass} w-12 tabular-nums`} value={opcodeValue}
                     onChange={(e) => setOpcodeParamValue(index, activeFx, Number(e.target.value))} />
-                  <button type="button" className={buttonClass} aria-label={`Increase ${activeFx === 'FL' ? 'filter' : 'delay'} value subtick ${index + 1}`}
+                  <button type="button" className={buttonClass} aria-label={`Increase echo value subtick ${index + 1}`}
                     onClick={() => setOpcodeParamValue(index, activeFx, opcodeValue + 8)}>+</button>
                 </>
               )}
-              {activeFx === 'PS' && (
+              {activeFx === 'BND' && (
                 <button type="button" className="table-pitch-slide-button px-1.5 py-0.5 border-2 border-cyan-400 bg-cyan-950 text-cyan-200 text-[10px] font-bold shrink-0"
                   aria-label={`Edit pitch slide subtick ${index + 1}`} aria-expanded={isOpen}
                   onClick={() => setPitchSlidePopup((open) => (open === index ? null : index))}>

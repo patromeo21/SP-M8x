@@ -10,22 +10,19 @@ import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { freeTableKey, padTableKey, tableRowsAt } from './tablePlayhead';
 import { CommandOptions, CommandValue, commandInfo } from './commands';
+import { shownCellCode } from './commandRegistry';
 import {
   MAX_HOP_COUNT,
   freeTableLabel,
   freeTableNumber,
   projectController,
-  type PunchInSlotFxCode,
   type TableStep,
-  type VoiceSlotFxCode,
 } from '../project/projectController';
 import { DEFAULT_TABLE_LENGTH, MAX_TABLE_ROWS, instrumentTableLength } from '../project/instruments';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
 const buttonClass = 'border border-zinc-700 px-2 py-1 text-zinc-300 shrink-0';
 const ROWS_PER_PAGE = 16;
-const VOICE_FX_OPTIONS: readonly VoiceSlotFxCode[] = ['OFF', 'FL', 'DL', 'PS'];
-const PUNCH_FX3_OPTIONS: readonly PunchInSlotFxCode[] = ['OFF', 'PM', 'LF', 'BC'];
 
 const GRID: React.CSSProperties = {
   display: 'grid',
@@ -33,24 +30,6 @@ const GRID: React.CSSProperties = {
   columnGap: '6px',
   alignItems: 'center',
 };
-
-/** OFF and KIL also work in table rows (Stage 4.4e-3). */
-type TableNoteCode = 'NOFF' | 'KIL';
-const ANY_TABLE_CODES = new Set(['NOFF', 'KIL', 'DEL', 'RET', 'VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES']);
-/** Note and sound commands fit in any table FX cell (Stage 4.4e-3/4). */
-const tableNote = (raw: unknown): raw is TableNoteCode => typeof raw === 'string' && ANY_TABLE_CODES.has(raw);
-
-function voiceFx(raw: unknown): VoiceSlotFxCode | TableNoteCode {
-  return raw === 'FL' || raw === 'DL' || raw === 'PS' || tableNote(raw) ? raw : 'OFF';
-}
-
-function punchFx(raw: unknown): PunchInSlotFxCode | TableNoteCode {
-  return raw === 'PM' || raw === 'LF' || raw === 'BC' || tableNote(raw) ? raw : 'OFF';
-}
-
-function fxRange(code: VoiceSlotFxCode | PunchInSlotFxCode): { min: number; max: number; fallback: number } {
-  return code === 'PS' ? { min: -24, max: 24, fallback: 0 } : { min: 0, max: 127, fallback: 64 };
-}
 
 /** Which table the window edits: the selected pad's own table, or a free table from the pool (Stage 4.4d-2). */
 export type TableTarget = { kind: 'pad'; padId: string; padName: string } | { kind: 'free'; tableId: number };
@@ -131,8 +110,8 @@ function FxCell({ slot, index, step, edit, lit = false }: {
   lit?: boolean;
 }) {
   const flow = step[FLOW_KEY[slot]];
-  const sound = slot === 3 ? punchFx(step.fx3) : voiceFx(slot === 1 ? (step.reset ? 'OFF' : step.fx) : step.fx2);
-  const options: readonly string[] = slot === 3 ? PUNCH_FX3_OPTIONS : VOICE_FX_OPTIONS;
+  // Any built command shows in any cell (Stage 4.4e-6a reads the registry, so mod commands show too).
+  const sound = shownCellCode(slot === 3 ? step.fx3 : slot === 1 ? (step.reset ? 'OFF' : step.fx) : step.fx2);
   const value = flow ? flow.code : sound;
   const label = `Instrument table FX${slot} row ${index + 1}`;
   const flowMax = flow?.code === 'TIC' ? 254 : MAX_TABLE_ROWS;

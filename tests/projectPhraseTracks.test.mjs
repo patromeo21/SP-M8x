@@ -168,8 +168,8 @@ test('polyphonic recording appends events and Euclidean generation populates phr
     controller.updateStep(0, 1, { note: 'D-4', fx: 'FL', fxValue: 24 }, 4);
     const manuallyEdited = controller.getState().tracker.patterns[0].tracks[4].steps[1];
     assert.equal(manuallyEdited.note, 'D-4');
-    assert.equal(manuallyEdited.fx, 'FL');
-    assert.equal(manuallyEdited.fxValue, 24);
+    assert.equal(manuallyEdited.fx, 'LPF', 'an old FL edit becomes LPF (Stage 4.4e-6a)');
+    assert.equal(manuallyEdited.fxValue, -24, 'FL 24 darker is LPF -24');
     assert.equal(manuallyEdited.events, undefined);
 
     controller.applyEuclideanPattern(0, 1, [true, false, true], 2);
