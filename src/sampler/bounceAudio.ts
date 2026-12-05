@@ -6,9 +6,10 @@ export function assignBounceToPad(
   wav: Blob,
   onSample: (padId: string, buffer: AudioBuffer, name: string, audio: Blob) => void,
   getPad: (padId: string) => { buffer: AudioBuffer | null } | undefined,
+  name = `BOUNCE ${padId}`,
 ): void {
   if (!getPad(padId)) throw new Error(`Pad ${padId} is unavailable.`);
-  onSample(padId, buffer, `BOUNCE ${padId}`, wav);
+  onSample(padId, buffer, name, wav);
   if (getPad(padId)?.buffer !== buffer) {
     throw new Error(`Bounce was not assigned to ${padId}; the pad may be reserved.`);
   }

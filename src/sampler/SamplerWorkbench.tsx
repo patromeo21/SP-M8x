@@ -1,13 +1,16 @@
 import { EVEN_SLICE_COUNTS } from './sliceEdit';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AudioSampleDropzone } from '../components/AudioSampleDropzone';
 import type { RecordingStatus } from '../audio/inputRecorder';
-import type { BankId } from '../project/projectController';
+import { projectController, type BankId } from '../project/projectController';
+import { audioEngine } from '../audio/audioEngine';
+import { trackerEngine } from '../tracker/trackerEngine';
 import type { PadBankApi, PadSlot } from './usePadBank';
 import type { AudioWaveformCanvasProps } from './AudioWaveformCanvas';
 import { WaveformEditor } from './WaveformEditor';
 import { useBounceToPad } from './useBounceToPad';
-import type { BounceBars } from './bounceAudio';
+import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
+import { SKIP_BACK_BARS, skipBackRecorder } from './skipBack';
 
 const BOUNCE_BARS: readonly BounceBars[] = [1, 2, 4, 8];
 
@@ -59,6 +62,40 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   );
 
   const bounce = useBounceToPad(handleLoadSample, getPadSettings);
+
+  // Skip-back (Stage 4.5d): keep the recorder running once audio is on, fresh on tempo changes.
+  const [skipMessage, setSkipMessage] = useState('');
+  const [skipBusy, setSkipBusy] = useState(false);
+  useEffect(() => {
+    const tick = () => {
+      const context = audioEngine.getContext();
+      if (context && context.state === 'running') {
+        void skipBackRecorder.ensure(context, projectController.getState().settings.bpm).catch(() => {});
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const skipBack = async () => {
+    const context = audioEngine.getContext();
+    if (!context || context.state !== 'running') {
+      setSkipMessage('Start audio first.');
+      return;
+    }
+    setSkipBusy(true);
+    try {
+      const bpm = projectController.getState().settings.bpm;
+      const nextBar = trackerEngine.isPlaying() ? trackerEngine.nextBar(context.currentTime).time : null;
+      const buffer = await skipBackRecorder.grab(context, bpm, nextBar);
+      assignBounceToPad(pad.id, buffer, encodeBounceWav(buffer), handleLoadSample, getPadSettings, `SKIP ${pad.id}`);
+      setSkipMessage(`Last ${SKIP_BACK_BARS} bars sent to ${pad.id}.`);
+    } catch (error) {
+      setSkipMessage(error instanceof Error ? error.message : 'Skip-back failed.');
+    } finally {
+      setSkipBusy(false);
+    }
+  };
 
   const registerSnapViewAction = useCallback((action: (() => void) | null) => {
     setSnapViewAction(() => action);
@@ -165,6 +202,16 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         >
           {bounce.status.busy ? 'CANCEL BOUNCE' : `BOUNCE TO ${pad.id}`}
         </button>
+        <button
+          type="button"
+          disabled={!storageReady || skipBusy || bounce.status.busy}
+          aria-label={`Skip back: send the last ${SKIP_BACK_BARS} bars to ${pad.id}`}
+          onClick={() => void skipBack()}
+          className="chop-action px-1 text-[9px] font-bold text-amber-300 disabled:opacity-40"
+        >
+          {skipBusy ? 'SKIP…' : `SKIP ${SKIP_BACK_BARS} BARS`}
+        </button>
+        {skipMessage && <span role="status" className="text-[9px] text-zinc-400">{skipMessage}</span>}
         <div className="sampler-slicer-controls">
           <select
             id={`slice-count-${pad.id}`}
