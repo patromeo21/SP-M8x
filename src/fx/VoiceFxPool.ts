@@ -28,6 +28,12 @@ export interface VoiceFxSlot {
   filter: BiquadFilterNode;
   delay: DelayNode;
   feedbackGain: GainNode;
+  /** The delay line's own output, faded out when the slot passes to a new voice. */
+  delayOut: GainNode;
+  /** Feeds the delay line; kept so a fresh line can be swapped in. */
+  shaper: WaveShaperNode;
+  /** True once audio may have entered the delay line (DL or FL used). */
+  delayDirty: boolean;
   generationId: number;
   padId: string | null;
 }
@@ -99,7 +105,10 @@ export function applyVoiceFilter(
 export class VoiceFxPool {
   public readonly slots: VoiceFxSlot[];
 
+  private readonly context: AudioContext;
+
   constructor(context: AudioContext, destinations: [AudioNode, AudioNode]) {
+    this.context = context;
     this.slots = Array.from({ length: 32 }, () => {
       const voiceGain = context.createGain();
       const eventGain = context.createGain();
@@ -114,6 +123,7 @@ export class VoiceFxPool {
       const shaper = context.createWaveShaper();
       const delay = context.createDelay(2);
       const feedbackGain = context.createGain();
+      const delayOut = context.createGain();
 
       filter.type = 'lowpass';
       filter.frequency.value = 20000;
@@ -136,7 +146,8 @@ export class VoiceFxPool {
       modGain.connect(padGain);
       padGain.connect(panner);
       panner.connect(dryGain).connect(trackGain);
-      panner.connect(filter).connect(shaper).connect(delay).connect(wetGain).connect(trackGain);
+      panner.connect(filter).connect(shaper).connect(delay).connect(delayOut).connect(wetGain);
+      wetGain.connect(trackGain);
       trackGain.connect(deckGains[0]).connect(destinations[0]);
       trackGain.connect(deckGains[1]).connect(destinations[1]);
       delay.connect(feedbackGain).connect(delay);
@@ -154,15 +165,53 @@ export class VoiceFxPool {
         filter,
         delay,
         feedbackGain,
+        delayOut,
+        shaper,
+        delayDirty: false,
         generationId: 0,
         padId: null,
       };
     });
   }
 
+  /**
+   * A DelayNode cannot be emptied, so when a slot that has echoes in it passes to a new voice,
+   * the old line fades out over 10 ms and a fresh, silent line takes its place. Without this the
+   * new voice could play the previous pad's echoes (ghost echo bleed).
+   */
+  private freshDelayLine(slot: VoiceFxSlot, time: number): void {
+    const context = this.context;
+    const oldDelay = slot.delay;
+    const oldFeedback = slot.feedbackGain;
+    const oldOut = slot.delayOut;
+    holdAudioParam(oldOut.gain, time);
+    oldOut.gain.setTargetAtTime(0, time, 0.003);
+    holdAudioParam(oldFeedback.gain, time);
+    oldFeedback.gain.setTargetAtTime(0, time, 0.003);
+    const delay = context.createDelay(2);
+    const feedbackGain = context.createGain();
+    const delayOut = context.createGain();
+    feedbackGain.gain.value = 0;
+    slot.shaper.connect(delay).connect(delayOut).connect(slot.wetGain);
+    delay.connect(feedbackGain).connect(delay);
+    slot.delay = delay;
+    slot.feedbackGain = feedbackGain;
+    slot.delayOut = delayOut;
+    slot.delayDirty = false;
+    // Detach the old line once its fade has finished.
+    const waitMs = Math.max(0, (time - context.currentTime) * 1000) + 60;
+    setTimeout(() => {
+      try { slot.shaper.disconnect(oldDelay); } catch { /* already detached */ }
+      oldDelay.disconnect();
+      oldFeedback.disconnect();
+      oldOut.disconnect();
+    }, waitMs);
+  }
+
   public prepare(slot: VoiceFxSlot, time: number, padId: string): void {
     slot.generationId++;
     slot.padId = padId;
+    if (slot.delayDirty) this.freshDelayLine(slot, time);
     holdAudioParam(slot.voiceGain.gain, time);
     holdAudioParam(slot.eventGain.gain, time);
     holdAudioParam(slot.modGain.gain, time);
@@ -202,6 +251,7 @@ export class VoiceFxPool {
     const norm = normalizeOpcodeValue(command.value);
 
     if (safeCode === 'FL') {
+      slot.delayDirty = true;
       const cutoffHz = Math.max(
         20,
         Math.min(20000, MAX_FL_CUTOFF_HZ * Math.pow(MIN_FL_CUTOFF_HZ / MAX_FL_CUTOFF_HZ, norm)),
@@ -212,6 +262,9 @@ export class VoiceFxPool {
       holdAudioParam(slot.feedbackGain.gain, time);
       holdAudioParam(slot.dryGain.gain, time);
       holdAudioParam(slot.wetGain.gain, time);
+      holdAudioParam(slot.delay.delayTime, time);
+      // The filtered path runs through the delay line; FL must not arrive as a late echo.
+      slot.delay.delayTime.setValueAtTime(0, time);
       slot.filter.frequency.setTargetAtTime(cutoffHz, time, OPCODE_RAMP_TC);
       slot.feedbackGain.gain.setTargetAtTime(0, time, OPCODE_RAMP_TC);
       slot.dryGain.gain.setTargetAtTime(dryAmount, time, OPCODE_RAMP_TC);
@@ -220,6 +273,7 @@ export class VoiceFxPool {
     }
 
     if (safeCode === 'DL') {
+      slot.delayDirty = true;
       const delayTimeSec = Math.max(
         MIN_DELAY_SECONDS,
         Math.min(MAX_DELAY_SECONDS, MIN_DELAY_SECONDS + norm * (MAX_DELAY_SECONDS - MIN_DELAY_SECONDS)),

@@ -103,6 +103,7 @@ class AudioEngine {
   private performanceDecks: [PerformanceDeck, PerformanceDeck] | null = null;
   private macroBuses: Record<FxBus, MacroFxBus> | null = null;
   private slotOwners = new Map<VoiceFxSlot, string>();
+  private nextSlotIndex = 0;
   private trackVolumes = Array.from({ length: 8 }, () => 1);
   private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode }>();
 
@@ -604,7 +605,17 @@ class AudioEngine {
         }
       }
     }
-    let slot = this.fxPool.slots.find((item) => !this.slotOwners.has(item));
+    // Round-robin over free slots, so a slot's echo tail can finish before it is reused.
+    const slotCount = this.fxPool.slots.length;
+    let slot: VoiceFxSlot | undefined;
+    for (let offset = 0; offset < slotCount; offset++) {
+      const candidate = this.fxPool.slots[(this.nextSlotIndex + offset) % slotCount];
+      if (!this.slotOwners.has(candidate)) {
+        slot = candidate;
+        this.nextSlotIndex = (this.nextSlotIndex + offset + 1) % slotCount;
+        break;
+      }
+    }
     if (!slot) {
       if (options.scheduledTime !== undefined) {
         this.reportOverload('Voice pool full — scheduled note dropped.');
