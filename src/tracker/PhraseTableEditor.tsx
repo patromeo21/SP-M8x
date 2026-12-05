@@ -18,6 +18,9 @@ import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo } from './commands';
 import { shownCellCode } from './commandRegistry';
+import { plannedSlice } from '../sampler/sliceMapping';
+import { samplerCommands } from './samplerCommands';
+import { noteToSemitoneOffset } from './trackerBridge';
 import {
   buildMagnifierSubticks,
   closeMagnifier,
@@ -457,6 +460,17 @@ function PhraseRows({
         const fx3 = normalizePunchFx3(step.fx3);
         const microOffset = clampSubtickOffset(step.subTickOffset);
         const stackSummary = stackedPadIds.slice(0, 2).join('/');
+        // Slice readout (Stage 4.5e): which slice this step will play, the same way playback picks it.
+        const slot = padId ? slots[padId] : undefined;
+        const sliceCount = slot?.sliceMarkers && slot.sliceMarkers.length >= 2 ? slot.sliceMarkers.length - 1 : 0;
+        const realNote = typeof step.note === 'string' && /^[A-G][-#]\d$/i.test(step.note.trim());
+        const slice = active ? plannedSlice({
+          commandSlice: samplerCommands([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]).sli,
+          storedSlice: step.sliceIndex,
+          sliceNotes: Boolean(padId && projectController.getState().sampler.pads[padId]?.sliceNotes),
+          noteOffset: realNote ? noteToSemitoneOffset(step.note) : undefined,
+          sliceCount,
+        }) : undefined;
 
         return (
           <div
@@ -474,6 +488,12 @@ function PhraseRows({
                 className={`phrase-step-toggle shrink-0 ${active ? 'is-active' : ''} ${isCurrent && isDimmedByLock ? 'opacity-45' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
                 {stepNumber(index)}
               </button>
+              {slice !== undefined && (
+                <span className={`text-[8px] font-bold tabular-nums shrink-0 ${slice === null ? 'text-rose-400' : 'text-amber-300'}`}
+                  aria-label={slice === null ? `Step ${index + 1} is past the last slice: silent` : `Step ${index + 1} plays slice ${slice}`}>
+                  {slice === null ? '--' : `S${String(slice).padStart(2, '0')}`}
+                </span>
+              )}
             </div>
             <div className="phrase-microtiming-control flex items-center justify-between gap-0.5 min-w-0" aria-label={`Phrase subtick step ${index + 1}`}>
               <button type="button" className="px-1 shrink-0" aria-label={`Move step ${index + 1} earlier`} disabled={!padId}

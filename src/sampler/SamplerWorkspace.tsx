@@ -9,6 +9,7 @@ import { chopToBankReplacingSingleSource } from './chopToBank';
 import { encodePcm16Wav } from './encodeWav';
 import { PadBankManager } from './PadBankManager';
 import { ModSlotsDrawer } from './ModSlotsDrawer';
+import { SliceStrip } from './SliceStrip';
 import SamplerWorkbench from './SamplerWorkbench';
 import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
@@ -598,6 +599,15 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               </button>
             </div>
           </div>
+        )}
+        {selectedPadSlot?.buffer && selectedPadSlot.sliceMarkers && selectedPadSlot.sliceMarkers.length >= 3 && (
+          // Slice strip (Stage 4.5e): tap a slice to hear it; the sounding slice lights up.
+          <SliceStrip
+            padId={selectedPadId}
+            buffer={selectedPadSlot.buffer}
+            sliceMarkers={selectedPadSlot.sliceMarkers}
+            onAudition={(slice) => handleTriggerPad(selectedPadId, undefined, 0, undefined, slice, false)}
+          />
         )}
         {modOpen && selectedInstrument && (
           <ModSlotsDrawer

@@ -62,3 +62,16 @@ test('sampler commands: SLI, STA, LEN, LOP, PLY read and trim the hit (Stage 4.5
   assert.ok(end.end - end.start >= 1 && end.end <= 2000, 'always at least one frame, inside the hit');
   assert.equal(SLICE_NOTES_ROOT_OFFSET, -36, 'NOTES on puts the CHR root on C-1');
 });
+
+const { plannedSlice, sliceAtFrame } = await load('src/sampler/sliceMapping.ts');
+
+test('slice readout follows playback: SLI, then saved slice, then NOTES; past the end is "--" (Stage 4.5e)', () => {
+  assert.equal(plannedSlice({ commandSlice: 3, storedSlice: 1, sliceNotes: true, noteOffset: -36, sliceCount: 8 }), 3, 'SLI wins');
+  assert.equal(plannedSlice({ commandSlice: 9, sliceNotes: false, sliceCount: 8 }), null, 'SLI past the end: silent');
+  assert.equal(plannedSlice({ storedSlice: 5, sliceNotes: true, noteOffset: -36, sliceCount: 8 }), 5, 'saved slice next');
+  assert.equal(plannedSlice({ sliceNotes: true, noteOffset: -34, sliceCount: 8 }), 3, 'NOTES: D-1 is slice 3');
+  assert.equal(plannedSlice({ sliceNotes: true, noteOffset: 0, sliceCount: 8 }), null, 'NOTES: C-4 is slice 37, past 8');
+  assert.equal(plannedSlice({ sliceNotes: false, noteOffset: -36, sliceCount: 8 }), undefined, 'no slice involved');
+  assert.equal(sliceAtFrame([0, 10, 20, 30], 15), 2);
+  assert.equal(sliceAtFrame([0, 10, 20, 30], 30), null);
+});

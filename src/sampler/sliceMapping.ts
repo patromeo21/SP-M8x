@@ -37,3 +37,32 @@ export function sliceIfPresent(slice: number | null | undefined, sliceCount: num
   if (slice === null || slice === undefined || !Number.isInteger(slice)) return null;
   return slice >= 1 && slice <= sliceCount ? slice : null;
 }
+
+/**
+ * Which slice a phrase step will play (Stage 4.5e readout), following the same order as playback:
+ * an SLI command, then the step's saved slice number, then SLICE NOTES. null = silent (past the
+ * last slice); undefined = the step doesn't play a slice.
+ */
+export function plannedSlice(input: {
+  commandSlice?: number;
+  storedSlice?: number;
+  sliceNotes: boolean;
+  /** Semitones from C-4, only for a real note (e.g. 'C-1', 'D#3'). */
+  noteOffset?: number;
+  sliceCount: number;
+}): number | null | undefined {
+  if (input.commandSlice !== undefined) return sliceIfPresent(input.commandSlice, input.sliceCount);
+  if (input.storedSlice !== undefined) return input.storedSlice;
+  if (input.sliceNotes && input.noteOffset !== undefined) {
+    return sliceIfPresent(noteSliceNumber(input.noteOffset), input.sliceCount);
+  }
+  return undefined;
+}
+
+/** The slice (1-based) holding `frame`, or null outside the slices. */
+export function sliceAtFrame(markers: readonly number[], frame: number): number | null {
+  for (let index = 0; index < markers.length - 1; index++) {
+    if (frame >= markers[index] && frame < markers[index + 1]) return index + 1;
+  }
+  return null;
+}
