@@ -4,6 +4,7 @@ import { percentFromFrame, rangeFromPercent, type SampleRange } from './sampleRa
 import { intermediateMarkerFrameAtPointer, loopStartFrameFromNorm, markerRangeAtPointer } from './waveformGesture';
 import type { PadBankApi, PadSlot, PadSlotPatch } from './usePadBank';
 import type { AudioWaveformCanvasProps } from './AudioWaveformCanvas';
+import { MAX_SLICES, addSliceMarker, removeSliceMarker } from './sliceEdit';
 
 type MarkerDrag = {
   pointerId: number;
@@ -30,10 +31,12 @@ interface Props {
   sliceCount: number;
   onSnapActionChange: (action: (() => void) | null) => void;
   renderWaveform: (props: Omit<AudioWaveformCanvasProps, 'audioBuffer'>) => React.ReactNode;
+  /** A cut was added or removed by hand (Stage 4.5a): the EVEN count no longer applies. */
+  onSliceEdit?: () => void;
 }
 
 export const WaveformEditor: React.FC<Props> = ({
-  pad, onUpdatePad, onPreviewRange, sliceCount, onSnapActionChange, renderWaveform,
+  pad, onUpdatePad, onPreviewRange, sliceCount, onSnapActionChange, renderWaveform, onSliceEdit,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const drag = useRef<MarkerDrag | null>(null);
@@ -48,6 +51,9 @@ export const WaveformEditor: React.FC<Props> = ({
   const [waveformPlaying, setWaveformPlaying] = useState(false);
   const [playheadNorm, setPlayheadNorm] = useState(0);
   const [zoom, setZoom] = useState(1);
+  /** Selected cut for DEL, as an index into the boundary list (Stage 4.5a). */
+  const [selectedCut, setSelectedCut] = useState<number | null>(null);
+  const lastTouchFrame = useRef<number | null>(null);
   const [position, setPosition] = useState(0);
   const length = pad.buffer?.length ?? 0;
   const viewLength = Math.max(1, Math.ceil(length / zoom));
@@ -92,6 +98,8 @@ export const WaveformEditor: React.FC<Props> = ({
     setError(null);
     setZoom(1);
     setPosition(0);
+    setSelectedCut(null);
+    lastTouchFrame.current = null;
     return () => {
       const active = drag.current;
       if (active?.frame !== null && active?.frame !== undefined) cancelAnimationFrame(active.frame);
@@ -234,6 +242,7 @@ export const WaveformEditor: React.FC<Props> = ({
     const ratio = Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
     const frame = Math.max(range.start, Math.min(range.end - 1, viewStart + Math.round(ratio * viewLength)));
     setScrubPosition(frame);
+    lastTouchFrame.current = frame;
   };
 
   const endWaveformPointer = (pointerId: number) => {
@@ -248,6 +257,7 @@ export const WaveformEditor: React.FC<Props> = ({
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     if (kind === 'slice') {
+      setSelectedCut(markerIndex);
       const origin = sliceMarkerBoundaries[markerIndex];
       drag.current = {
         pointerId: event.pointerId, kind, range, original: range,
@@ -301,13 +311,40 @@ export const WaveformEditor: React.FC<Props> = ({
     </button>
   );
 
+  // Cuts by hand (Stage 4.5a): CHOP drops one at the playhead while it plays (lazy chop);
+  // ADD drops one at the playhead or where the waveform was last touched; DEL removes the selected one.
+  const commitCuts = (next: number[]) => {
+    const patch: SliceMarkerPatch = { sliceMarkers: next };
+    onUpdatePad(pad.id, patch);
+    onSliceEdit?.();
+  };
+  const playheadFrame = Math.round(playheadNorm * length);
+  const cutAt = (frame: number) => {
+    const next = addSliceMarker(sliceMarkerBoundaries, frame, range.start, range.end);
+    if (!next) {
+      setError(sliceMarkerBoundaries.length > MAX_SLICES ? `A pad holds up to ${MAX_SLICES} slices.` : 'No room for a cut there.');
+      return;
+    }
+    setError(null);
+    setSelectedCut(next.indexOf(Math.round(frame)));
+    commitCuts(next);
+  };
+  const deleteCut = () => {
+    if (selectedCut === null) return;
+    const next = removeSliceMarker(sliceMarkerBoundaries, selectedCut);
+    if (!next) return;
+    setSelectedCut(null);
+    commitCuts(next);
+  };
+
   const sliceMarkerHandle = (frame: number, index: number) => (
     <button
       key={`slice-marker-${index}`}
       type="button"
       aria-label={`Slice marker ${index + 1}`}
+      aria-pressed={selectedCut === index + 1}
       disabled={!pad.buffer}
-      className="slice-handle slice-handle-intermediate"
+      className={`slice-handle slice-handle-intermediate ${selectedCut === index + 1 ? 'is-selected outline outline-1 outline-amber-300' : ''}`}
       style={{ left: `${(frame - viewStart) * 100 / viewLength}%`, transform: 'translateX(-50%)', touchAction: 'none' }}
       onPointerDown={(event) => startMarkerDrag(event, 'slice', index + 1)}
       onPointerMove={moveMarker}
@@ -414,6 +451,16 @@ export const WaveformEditor: React.FC<Props> = ({
           return visible || active ? sliceMarkerHandle(frame, index) : null;
         })}
         {marker('end')}
+        <div className="absolute bottom-0.5 left-1 flex gap-1 z-[2] text-[9px] font-bold">
+          <button type="button" className="px-1 border border-cyan-700 bg-zinc-950/80 text-cyan-300 disabled:opacity-40"
+            aria-label="Chop: cut at the playhead" disabled={!waveformPlaying} onClick={() => cutAt(playheadFrame)}>CHOP</button>
+          <button type="button" className="px-1 border border-zinc-600 bg-zinc-950/80 text-zinc-200"
+            aria-label="Add a cut at the playhead or the last touched point"
+            onClick={() => cutAt(waveformPlaying ? playheadFrame : lastTouchFrame.current ?? Math.round((range.start + range.end) / 2))}>ADD</button>
+          <button type="button" className="px-1 border border-rose-800 bg-zinc-950/80 text-rose-300 disabled:opacity-40"
+            aria-label="Delete the selected cut" disabled={selectedCut === null} onClick={deleteCut}>DEL</button>
+          <span className="text-zinc-500" aria-label="Slice count">{sliceMarkerBoundaries.length > 2 ? sliceMarkerBoundaries.length - 1 : 0} SLI</span>
+        </div>
         <button type="button" className="wave-precision" onClick={() => { setPrecision(!precision); setError(null); }}>
           {precision ? 'DONE' : 'FRAMES'}
         </button>

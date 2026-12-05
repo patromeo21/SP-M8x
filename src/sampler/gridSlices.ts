@@ -1,7 +1,7 @@
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 
 export function gridSliceMarkers(startPct: number, endPct: number, length: number, count: number): number[] {
-  if (!Number.isInteger(count) || count < 2 || count > 32) throw new Error('Choose 2 to 32 slices.');
+  if (!Number.isInteger(count) || count < 2 || count > 128) throw new Error('Choose 2 to 128 slices.');
   const { start, end } = rangeFromPercent(startPct, endPct, length);
   if (end - start < count) throw new Error('Selected region has fewer frames than slices.');
   return Array.from({ length: count + 1 }, (_, index) => start + Math.floor(index * (end - start) / count));

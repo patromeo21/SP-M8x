@@ -77,7 +77,7 @@ function validPad(value: unknown): value is StoredPad {
       record.plyMode === 'fwd-loop' || record.plyMode === 'rev-loop') &&
     (record.loopStartFrame === undefined || (Number.isSafeInteger(record.loopStartFrame) && record.loopStartFrame >= 0)) &&
     (record.sliceMarkers === undefined || (Array.isArray(record.sliceMarkers) &&
-      (record.sliceMarkers.length === 0 || (record.sliceMarkers.length >= 3 && record.sliceMarkers.length <= 33)) &&
+      (record.sliceMarkers.length === 0 || (record.sliceMarkers.length >= 3 && record.sliceMarkers.length <= 129)) &&
       record.sliceMarkers.every((frame, index, markers) => Number.isSafeInteger(frame) && frame >= 0 && (index === 0 || frame > markers[index - 1])))) &&
     (record.playbackMode === undefined || record.playbackMode === 'one-shot' ||
       record.playbackMode === 'gate' || record.playbackMode === 'loop');

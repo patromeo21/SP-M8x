@@ -319,7 +319,7 @@ function migrateStep(value: unknown): TrackerStepItem {
   if (typeof step.note !== 'string') throw new Error('Invalid phrase note.');
   if (
     step.sliceIndex !== undefined &&
-    (!Number.isInteger(step.sliceIndex) || (step.sliceIndex as number) < 1 || (step.sliceIndex as number) > 32)
+    (!Number.isInteger(step.sliceIndex) || (step.sliceIndex as number) < 1 || (step.sliceIndex as number) > 128)
   ) {
     throw new Error('Invalid slice index.');
   }

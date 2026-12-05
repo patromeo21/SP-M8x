@@ -1,3 +1,4 @@
+import { EVEN_SLICE_COUNTS } from './sliceEdit';
 import React, { useCallback, useState } from 'react';
 import { AudioSampleDropzone } from '../components/AudioSampleDropzone';
 import type { RecordingStatus } from '../audio/inputRecorder';
@@ -72,6 +73,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         sliceCount={count ?? 0}
         onSnapActionChange={registerSnapViewAction}
         renderWaveform={renderWaveform}
+        onSliceEdit={() => setCount(null)}
       />
       <div className="sampler-toolbar">
         <button
@@ -188,8 +190,8 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
             }}
             className="sampler-count bg-zinc-900 border border-zinc-700 rounded text-[9px] text-zinc-200"
           >
-            <option value="">CHOP</option>
-            {Array.from({ length: 31 }, (_, index) => index + 2).map((number) => (
+            <option value="">EVEN</option>
+            {EVEN_SLICE_COUNTS.map((number) => (
               <option key={number} value={number}>
                 {number}
               </option>

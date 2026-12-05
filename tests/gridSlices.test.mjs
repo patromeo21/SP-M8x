@@ -18,5 +18,5 @@ test('grid covers selected region exactly with adjacent frame boundaries', () =>
   assert.equal(many[31].endPct, 100);
   for (let i = 1; i < many.length; i++) assert.equal(many[i - 1].endPct, many[i].startPct);
   assert.equal(gridSliceRanges(0, 100, 101, 17).length, 17);
-  assert.throws(() => gridSliceRanges(0, 100, 101, 33), /2 to 32/);
+  assert.throws(() => gridSliceRanges(0, 100, 1001, 129), /2 to 128/); // Stage 4.5a: up to 128
 });
