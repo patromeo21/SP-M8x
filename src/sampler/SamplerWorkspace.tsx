@@ -66,6 +66,15 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const selectedInstrumentId = project.sampler.padInstruments[selectedPadId] ?? 0;
   const selectedInstrument = project.sampler.instruments[selectedInstrumentId];
   const selectedPadSlot = padBank.slots[selectedPadId];
+
+  // MULTI (Stage 4.6b): sound edits go to every selected pad at once, as the same value.
+  const [multiActive, setMultiActive] = useState(false);
+  const [multiPadIds, setMultiPadIds] = useState<string[]>([]);
+  const soundTargets = multiActive && multiPadIds.length > 0 ? multiPadIds : [selectedPadId];
+  const soundTargetsKey = soundTargets.join(',');
+  // LINK (Stage 4.6a): which pad's sound each linked pad plays.
+  const padLinks: Record<string, string | null> = {};
+  for (const padId of Object.keys(project.sampler.padInstruments)) padLinks[padId] = projectController.getPadLinkOwner(padId);
   const activePadSlot = pad ?? padBank.selectedPad;
   const trackVolume = project.settings.trackVolumes?.[selectedPad?.targetTrack ?? 0] ?? 1;
   const activeAhdsr: AHDSRParams = normalizeAHDSR(
@@ -75,9 +84,9 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   // The envelope lives on the instrument; every note reads it from there (Stage 4.1c).
   const updateAhdsr = useCallback(
     (patch: Partial<AHDSRParams>) => {
-      projectController.setPadAdsr(selectedPadId, patch);
+      for (const padId of soundTargetsKey.split(',')) projectController.setPadAdsr(padId, patch);
     },
-    [selectedPadId],
+    [soundTargetsKey],
   );
 
   const resetPadAdsr = useCallback(
@@ -169,13 +178,17 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const lpfCutoff = selectedInstrument?.lowpassHz ?? LOWPASS_RANGE_HZ.max;
   const hpfCutoff = selectedInstrument?.highpassHz ?? HIGHPASS_RANGE_HZ.min;
   const setLpfCutoff = useCallback((hz: number) => {
-    projectController.setPadLowpass(selectedPadId, hz);
-    audioEngine.setPadLowpass(selectedPadId, hz);
-  }, [selectedPadId]);
+    for (const padId of soundTargetsKey.split(',')) {
+      projectController.setPadLowpass(padId, hz);
+      audioEngine.setPadLowpass(padId, hz);
+    }
+  }, [soundTargetsKey]);
   const setHpfCutoff = useCallback((hz: number) => {
-    projectController.setPadHighpass(selectedPadId, hz);
-    audioEngine.setPadHighpass(selectedPadId, hz);
-  }, [selectedPadId]);
+    for (const padId of soundTargetsKey.split(',')) {
+      projectController.setPadHighpass(padId, hz);
+      audioEngine.setPadHighpass(padId, hz);
+    }
+  }, [soundTargetsKey]);
 
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
   const selectedPadSliceNotes = Boolean(selectedPad?.sliceNotes);
@@ -439,8 +452,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 value={selectedInstrument?.resonance ?? 0}
                 onChange={(event) => {
                   const value = Number(event.target.value);
-                  projectController.setPadResonance(selectedPadId, value);
-                  audioEngine.setPadResonance(selectedPadId, value);
+                  soundTargets.forEach((padId) => projectController.setPadResonance(padId, value));
+                  soundTargets.forEach((padId) => audioEngine.setPadResonance(padId, value));
                 }}
               />
             </label>
@@ -464,8 +477,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 value={selectedInstrument?.volume ?? 1}
                 onChange={(event) => {
                   const value = Number(event.target.value);
-                  projectController.setPadVolume(selectedPadId, value);
-                  audioEngine.setPadVolume(selectedPadId, value);
+                  soundTargets.forEach((padId) => projectController.setPadVolume(padId, value));
+                  soundTargets.forEach((padId) => audioEngine.setPadVolume(padId, value));
                 }}
               />
             </label>
@@ -496,8 +509,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 max={FINE_TUNE_LIMIT_CENTS}
                 step="1"
                 value={selectedInstrument?.fineTune ?? 0}
-                onChange={(event) => projectController.setPadFineTune(selectedPadId, Number(event.target.value))}
-                onDoubleClick={() => projectController.setPadFineTune(selectedPadId, 0)}
+                onChange={(event) => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, Number(event.target.value)))}
+                onDoubleClick={() => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, 0))}
               />
             </label>
             <label className="flex items-center gap-2 min-w-0">
@@ -512,12 +525,12 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 value={selectedInstrument?.pan ?? 0}
                 onChange={(event) => {
                   const value = Number(event.target.value);
-                  projectController.setPadPan(selectedPadId, value);
-                  audioEngine.setPadPan(selectedPadId, value);
+                  soundTargets.forEach((padId) => projectController.setPadPan(padId, value));
+                  soundTargets.forEach((padId) => audioEngine.setPadPan(padId, value));
                 }}
                 onDoubleClick={() => {
-                  projectController.setPadPan(selectedPadId, 0);
-                  audioEngine.setPadPan(selectedPadId, 0);
+                  soundTargets.forEach((padId) => projectController.setPadPan(padId, 0));
+                  soundTargets.forEach((padId) => audioEngine.setPadPan(padId, 0));
                 }}
               />
             </label>
@@ -639,6 +652,11 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             // NOTES on: the CHR keys start at C-1, so the first key plays slice 1 (Stage 4.5c).
             if (on) padBank.setChromaticRootOffset(SLICE_NOTES_ROOT_OFFSET);
           }}
+          padLinks={padLinks}
+          multiActive={multiActive}
+          multiPadIds={multiPadIds}
+          setMultiActive={(on) => { setMultiActive(on); setMultiPadIds(on ? [selectedPadId] : []); }}
+          onToggleMulti={(padId) => setMultiPadIds((ids) => (ids.includes(padId) ? ids.filter((id) => id !== padId) : [...ids, padId]))}
           slicePage={slicePage}
           setSlicePage={(page) => setSlicePage(Math.max(0, Math.min(SLICE_PAGES - 1, page)))}
         />

@@ -727,3 +727,31 @@ test('phrase SLI / STA / LEN / LOP / PLY shape the hit (Stage 4.5c)', () => {
     trackerBridge.setPadSettingsProvider(null);
   }
 });
+
+test('LINK shares the sound only; UNLINK copies it back; no chains; undoable (Stage 4.6a)', () => {
+  projectController.setPadLowpass('A3', 900);
+  projectController.setPadLowpass('B3', 5000);
+  projectController.linkPad('B3', 'A3');
+  assert.equal(projectController.getPadLinkOwner('B3'), 'A3');
+  assert.equal(projectController.getPadInstrument('B3').lowpassHz, 900, 'B3 plays A3\'s sound');
+  projectController.setPadLowpass('B3', 700);
+  assert.equal(projectController.getPadInstrument('A3').lowpassHz, 700, 'an edit on either pad changes both');
+  projectController.linkPad('C3', 'B3');
+  assert.equal(projectController.getPadLinkOwner('C3'), 'A3', 'linking to a linked pad shares the same sound: no chains');
+  assert.throws(() => projectController.linkPad('A3', 'D3'), /Unlink B3, C3 first/, "A3's sound is in use");
+  assert.throws(() => projectController.linkPad('A3', 'A3'), /another pad/);
+  projectController.undo();
+  assert.equal(projectController.getPadLinkOwner('C3'), null, 'undo takes back the last link');
+  projectController.unlinkPad('B3');
+  assert.equal(projectController.getPadLinkOwner('B3'), null);
+  assert.equal(projectController.getPadInstrument('B3').lowpassHz, 700, 'unlink starts from a copy: nothing jumps');
+  projectController.setPadLowpass('B3', 2000);
+  assert.equal(projectController.getPadInstrument('A3').lowpassHz, 700, 'and is its own again');
+  projectController.linkPad('D3', 'A3');
+  projectController.setPadAdsr('A3', { attackTime: 0.3 });
+  projectController.resetPadAdsr('D3', 'sample-loaded');
+  assert.equal(projectController.getPadAdsr('A3').attackTime, 0.3, 'loading a sample on a linked pad keeps the shared sound');
+  projectController.resetPadAdsr('D3', 'pad-cleared');
+  assert.equal(projectController.getPadLinkOwner('D3'), null, 'clearing a linked pad ends the link');
+  assert.equal(projectController.getPadAdsr('A3').attackTime, 0.3, "and leaves A3's sound alone");
+});

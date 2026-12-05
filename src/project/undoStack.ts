@@ -4,12 +4,15 @@ import type { Pattern, ProjectState, TrackerTable } from './projectController';
 export interface UndoableProjectData {
   settings: { bpm: number; activePatternIndex: number };
   tracker: { patterns: Pattern[]; tables?: TrackerTable[] };
+  /** Which instrument each pad plays, so LINK / UNLINK can be undone (Stage 4.6a). */
+  sampler?: { padInstruments: Record<string, number> };
 }
 
 function serialize(state: ProjectState): string {
   const data: UndoableProjectData = {
     settings: { bpm: state.settings.bpm, activePatternIndex: state.settings.activePatternIndex },
     tracker: { patterns: state.tracker.patterns, tables: state.tracker.tables },
+    sampler: { padInstruments: state.sampler.padInstruments },
   };
   return JSON.stringify(data);
 }

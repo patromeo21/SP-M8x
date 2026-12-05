@@ -921,6 +921,47 @@ class ProjectController {
     return { ...this.liveEraseState };
   }
 
+  /**
+   * LINK (Stage 4.6a, sound only): the pad plays the target pad's sound (AHDSR, filters, mods,
+   * table); its own sample, trim and slices stay its own. Links never chain: a pad linked to a
+   * linked pad shares the same sound. A pad whose own sound other pads use can't be linked away.
+   */
+  public linkPad(padId: string, targetPadId: string): void {
+    this.assertWritable();
+    const map = this.state.sampler.padInstruments;
+    if (!(padId in map) || !(targetPadId in map)) throw new Error('Invalid pad ID.');
+    if (padId === targetPadId) throw new Error('Choose another pad to link to.');
+    const target = map[targetPadId];
+    if (map[padId] === target) return;
+    const own = padIdToInstrumentId(padId);
+    const borrowers = Object.keys(map).filter((id) => id !== padId && map[id] === own);
+    if (borrowers.length > 0) throw new Error(`Unlink ${borrowers.join(', ')} first: they use ${padId}'s sound.`);
+    map[padId] = target;
+    this.notify();
+  }
+
+  /** UNLINK (Stage 4.6a): the pad gets its own sound back, starting as a copy of the shared one. */
+  public unlinkPad(padId: string): void {
+    this.assertWritable();
+    const map = this.state.sampler.padInstruments;
+    const own = padIdToInstrumentId(padId);
+    if (own === null || !(padId in map)) throw new Error('Invalid pad ID.');
+    const shared = map[padId];
+    if (shared === own) return;
+    const copy = structuredClone(this.state.sampler.instruments[shared]);
+    this.state.sampler.instruments[own] = { ...copy, id: own, name: this.state.sampler.instruments[own].name };
+    map[padId] = own;
+    this.notify();
+  }
+
+  /** The pad whose sound this pad plays when linked (e.g. 'A1'), or null when it plays its own. */
+  public getPadLinkOwner(padId: string): string | null {
+    const id = this.state.sampler.padInstruments[padId];
+    const own = padIdToInstrumentId(padId);
+    if (!isValidInstrumentId(id) || id === own) return null;
+    return instrumentIdToPadId(id);
+  }
+
   /** The instrument a pad plays (Stage 4.1a). */
   public getPadInstrumentId(padId: string): number {
     const id = this.state.sampler.padInstruments[padId];
@@ -1093,6 +1134,16 @@ class ProjectController {
   ): { adsr: AHDSRParams; resetApplied: boolean; defaults: AdsrEnvelopeDefaults } {
     const resolution = resolveAdsrOnPadEvent(reason);
     const nextAdsr = createDefaultAHDSRParams();
+    // A linked pad (Stage 4.6a): clearing it ends the link; loading a sample keeps the shared sound.
+    if (this.getPadLinkOwner(padId) !== null && !this.readOnly) {
+      if (reason === 'sample-loaded') {
+        return { adsr: this.getPadAdsr(padId), resetApplied: false, defaults: resolution.defaults };
+      }
+      if (reason === 'pad-cleared') {
+        const own = padIdToInstrumentId(padId);
+        if (own !== null) this.state.sampler.padInstruments[padId] = own;
+      }
+    }
     const instrumentId = this.state.sampler.padInstruments[padId];
     if (isValidInstrumentId(instrumentId) && !this.readOnly) {
       this.state.sampler.instruments[instrumentId].adsr = nextAdsr;
@@ -1131,6 +1182,10 @@ class ProjectController {
         activePatternIndex: Math.max(0, Math.min(snapshot.settings.activePatternIndex, patterns.length - 1)),
       },
       tracker: { patterns, tables: snapshot.tracker.tables },
+      // LINK / UNLINK (Stage 4.6a) undo with the pad-to-instrument map; sound settings are not undone.
+      sampler: snapshot.sampler
+        ? { ...this.state.sampler, padInstruments: { ...snapshot.sampler.padInstruments } }
+        : this.state.sampler,
     };
     migrateProject(candidate);
     this.state = candidate;

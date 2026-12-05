@@ -29,6 +29,13 @@ export interface PadBankManagerProps {
   /** SLI page: 0 = slices 1-64 across banks A-D, 1 = 65-128. */
   slicePage?: number;
   setSlicePage?: (page: number) => void;
+  /** LINK (Stage 4.6a): the pad whose sound each pad plays, or null for its own. */
+  padLinks?: Record<string, string | null>;
+  /** MULTI (Stage 4.6b): pads whose sound edits move together. */
+  multiActive?: boolean;
+  multiPadIds?: string[];
+  setMultiActive?: (on: boolean) => void;
+  onToggleMulti?: (padId: string) => void;
   onClearPad?: (padId: string) => void;
   onCropPad?: (padId: string) => void;
   isEraseHeld?: boolean;
@@ -54,6 +61,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad,
   storageReady, updatePad, sliActive, setSliActive, onClearPad, onCropPad,
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
+  padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
   isEraseHeld = false, onToggleEraseHold, isTransportPlaying = false, isRecording = false,
   activePatternIndex, activeStepIndex, activeSubtickIndex,
 }) => {
@@ -62,6 +70,8 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   const [confirmPending, setConfirmPending] = useState(false);
   const [copySourcePadId, setCopySourcePadId] = useState<string | null>(null);
   const [copyTargetPadIds, setCopyTargetPadIds] = useState<string[]>([]);
+  /** LINK (Stage 4.6a): the pad waiting for the tap on the pad whose sound it should share. */
+  const [linkSourcePadId, setLinkSourcePadId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [localEraseHeld, setLocalEraseHeld] = useState(false);
   const activePadPointersRef = useRef(new Map<number, () => void>());
@@ -200,6 +210,19 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
 
   const handlePadPress = useCallback((padId: string, padIndex: number) => {
     if (deleteMode) return toggleDeleteSelection(padId);
+    if (linkSourcePadId) {
+      const source = linkSourcePadId;
+      setLinkSourcePadId(null);
+      if (source === padId) { setStatusMessage('LINK CANCELLED'); return; }
+      try {
+        projectController.linkPad(source, padId);
+        setStatusMessage(`${source} NOW SHARES ${projectController.getPadLinkOwner(source) ?? padId}'S SOUND`);
+      } catch (error) {
+        setStatusMessage(error instanceof Error ? error.message.toUpperCase() : 'LINK FAILED');
+      }
+      return;
+    }
+    if (multiActive && onToggleMulti) return onToggleMulti(padId);
     if (copySourcePadId) {
       if (copySourcePadId === padId) { setCopySourcePadId(null); setCopyTargetPadIds([]); return; }
       return toggleCopyTarget(padId);
@@ -248,7 +271,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     return triggerPad(targetPadId, undefined, semitoneOffset, undefined, resolvedSliceIndex, false);
   }, [
     activePatternIndex, activeStepIndex, activeSubtickIndex, chromaticRootOffset, copySourcePadId,
-    deleteMode, effectiveEraseHeld, effectivePlayMode, isRecording, isTransportPlaying,
+    deleteMode, effectiveEraseHeld, effectivePlayMode, isRecording, isTransportPlaying, linkSourcePadId, multiActive, onToggleMulti,
     selectedPadId, selectedSlot?.buffer, selectedSlot?.sliceMarkers, sliActive, sliceNotes, slicePage,
     toggleCopyTarget, toggleDeleteSelection, triggerPad,
   ]);
@@ -291,6 +314,38 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
             className={`compact-block-button px-2 py-0.5 font-bold ${copySourcePadId ? 'bg-cyan-900 text-cyan-200' : 'text-zinc-300'}`}>
             {copySourcePadId ? `COPY ${copySourcePadId}…` : 'COPY'}
           </button>
+          {padLinks[selectedPadId] ? (
+            <button type="button" disabled={!selectedPadId}
+              aria-label={`Unlink ${selectedPadId}: give it its own sound, starting as a copy`}
+              onClick={() => {
+                try {
+                  projectController.unlinkPad(selectedPadId);
+                  setStatusMessage(`${selectedPadId} HAS ITS OWN SOUND AGAIN`);
+                } catch (error) {
+                  setStatusMessage(error instanceof Error ? error.message.toUpperCase() : 'UNLINK FAILED');
+                }
+              }}
+              className="compact-block-button px-2 py-0.5 font-bold text-violet-300">UNLINK</button>
+          ) : (
+            <button type="button" disabled={!selectedPadId} aria-pressed={linkSourcePadId !== null}
+              aria-label={`Link ${selectedPadId}: tap the pad whose sound it should share`}
+              onClick={() => {
+                if (linkSourcePadId) { setLinkSourcePadId(null); setStatusMessage('LINK CANCELLED'); return; }
+                setLinkSourcePadId(selectedPadId);
+                setStatusMessage(`TAP THE PAD WHOSE SOUND ${selectedPadId} SHOULD SHARE`);
+              }}
+              className={`compact-block-button px-2 py-0.5 font-bold ${linkSourcePadId ? 'bg-violet-900 text-violet-200' : 'text-zinc-300'}`}>
+              {linkSourcePadId ? `LINK ${linkSourcePadId}…` : 'LINK'}
+            </button>
+          )}
+          {setMultiActive && (
+            <button type="button" aria-pressed={multiActive}
+              aria-label={multiActive ? `Multi edit on: ${multiPadIds.length} pads` : 'Multi edit: tap pads to edit their sound together'}
+              onClick={() => setMultiActive(!multiActive)}
+              className={`compact-block-button px-2 py-0.5 font-bold ${multiActive ? 'bg-emerald-900 text-emerald-200' : 'text-zinc-300'}`}>
+              {multiActive ? `MULTI ${multiPadIds.length}` : 'MULTI'}
+            </button>
+          )}
           {copySourcePadId && copyTargetPadIds.length > 0 && (
             <button type="button" onClick={() => void handleApplyMultiCopy()} className="compact-block-button bg-cyan-900 px-2 py-0.5 font-bold text-cyan-100">PASTE ({copyTargetPadIds.length})</button>
           )}
@@ -338,12 +393,15 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           const isMarkedForDelete = selectedForDelete.includes(padId);
           const isCopySource = copySourcePadId === padId;
           const isCopyTarget = copyTargetPadIds.includes(padId);
+          const isMultiPicked = multiActive && multiPadIds.includes(padId);
+          const linkOwner = padLinks[padId] ?? null;
+          const sharedBy = Object.values(padLinks).some((owner) => owner === padId);
           const hasSample = Boolean(slot?.buffer || slot?.sampleKey);
           return (
             <button key={padId} type="button"
               onPointerDown={(event) => {
                 if (effectiveEraseHeld) projectController.setLiveErasePadHold(true, padId);
-                if (!deleteMode && !copySourcePadId && !effectiveEraseHeld) {
+                if (!deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) {
                   releasePadPointer(event.pointerId);
                   event.currentTarget.setPointerCapture(event.pointerId);
                   const release = handlePadPress(padId, padIndex);
@@ -364,13 +422,14 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 releasePadHold();
               }}
               onClick={(event) => {
-                if (event.detail !== 0 && !deleteMode && !copySourcePadId && !effectiveEraseHeld) return;
+                if (event.detail !== 0 && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) return;
                 handlePadPress(padId, padIndex);
               }}
               aria-label={`Pad ${padId}`}
               className={`pad-tile rounded border p-2 text-left font-mono transition ${
                 isMarkedForDelete ? 'border-rose-500 bg-rose-950/60 text-rose-200'
                   : isCopySource || isCopyTarget ? 'border-cyan-400 bg-cyan-950/60 text-cyan-200'
+                    : isMultiPicked ? 'border-emerald-400 bg-emerald-950/50 text-emerald-100'
                     : isSelected ? 'border-amber-400 bg-zinc-800/90 text-zinc-100'
                       : hasSample ? 'border-zinc-700 bg-zinc-900/90 text-zinc-200' : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
               }`}>
@@ -379,6 +438,12 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 <span>{padLabel(padId, idx)}</span>
               </div>
               <div className="truncate text-[9px] mt-0.5">{slot?.name || `EMPTY ${padId}`}</div>
+              {(linkOwner || sharedBy) && (
+                <div className="text-[8px] font-bold text-violet-300"
+                  aria-label={linkOwner ? `${padId} shares ${linkOwner}'s sound` : `Other pads share ${padId}'s sound`}>
+                  {linkOwner ? `⛓${linkOwner}` : '⛓'}
+                </div>
+              )}
             </button>
           );
         })}
