@@ -1,10 +1,10 @@
 # SP-M8x — Project State
-Updated: 2026-12-04. This is a short status record, not the architecture plan.
+Updated: 2026-12-05. This is a short status record, not the architecture plan.
 If it conflicts with live code, the code wins; report the conflict.
 
 ## Repository and deployment
 - Repo: patromeo21/SP-M8x. Deployment: Cloudflare Pages.
-- `fix/ipad-viewport` @ 8363605 (Stages 2 and 3 complete; Stage 4 steps 4.1a, 4.1c, 4.2, 4.3a, 4.3b done; gate release and drawer layout fixes) is the current deployed build.
+- `fix/ipad-viewport` @ 421b45f (Stages 2 and 3 complete; Stage 4 coded through 4.7; end-of-Stage-4 iPad smoke test pending) is the current deployed build. Preview branch `feat/stage4-sound-commands` holds the same commits.
 - Preview branches already fast-forwarded into it (safe to delete later): `feat/stage-2-ply-lop`, `fix/stale-loop-ownership`, `fix/stage3-gain-ownership`, `fix/stage3-voice-cleanup`, `fix/stage3-master-order`, `fix/stage3-import-normalize`, `fix/crop-stores-audio`, `feat/stage4-instruments`, `feat/stage4-envelope`, `feat/stage4-filter`, `feat/stage4-mod-envelopes`, `feat/stage4-lfo`, `feat/stage4-lfo-ui`, `fix/gate-release-click`, `fix/pad-drawer-layout-v2`. `main` @ c715efce is not merged.
 - The older `fix/pad-drawer-layout` branch is superseded by v2 (delete later).
   Always verify branch and HEAD before any task.
@@ -33,10 +33,15 @@ If it conflicts with live code, the code wins; report the conflict.
   - 4.3a (ffb5360): four modulation slots per instrument with tempo-synced AHD envelopes (8 ticks per 16th step) to VOL, PITCH, LPF, HPF or PAN; LPF resonance (RES).
   - 4.3b (5a8e1ce logic, b2180ed UI): LFO slot type with TRI, SIN, RAMP UP/DN, SQU UP/DN, RANDOM; triggers FREE, RETRIG, HOLD, ONCE; rate as a cycle length in ticks; VOL LFO acts as tremolo; LFOs run for the note length, up to 60 s on loops and held gates.
 - Gate release (af8c15f) and pad drawer layout (4b1a214 content; applied on top): owner-confirmed on iPad 2026-12-04. Live Gate release follows the instrument's envelope release (the earlier short-fade test was changed on purpose); pad, track, fine and pan sliders fit inside the pad panel.
-- Remaining Stage 4: 4.4 tables (own table per instrument, TIC rate, shared tables via TBL; mod opcodes in FX1-3/tables proposed to the owner for approval first), 4.5 slicing, 4.6 link and multi-pad edit (with 4.1b: move remaining sample settings into the instrument), 4.7 legato third trigger mode.
+- Stage 4.4 (tables and commands), 4.5 (slicing), 4.6 (link and stacks), 4.7 (playing feel): coded 2026-12-04/05 with Quick Look checks; full owner smoke test on iPad pending.
+  - 4.4a-d: every instrument has its own table (TRIG starts at the note, GRID keeps old timing), TIC rate, one table pool (0-127 sound tables, 128-255 free tables), a playhead per column with TIC/HOP/THO, TBL (swap the hit's table) and TBX (free table alongside).
+  - 4.4e: one command registry for every FX cell with voice vs track scope; note commands OFF, KIL, DEL, RET; sound commands VOL, PIT, FIN, PAN, LPF, HPF, RES with the Stack rule (phrase and table values add); mod commands EA/LA (phrase or table) and ET/LT (table); mod envelopes gain SU/RE (hold while held, fade on let-go/OFF); renames DL->ECH, PS->BND, LF->LOF, FL folded into LPF (old projects rename on load); real per-hit LOF and BC (light build); seeded CHA, NTH (FX every Nth loop), RND, SED with RE-ROLL; 48-step phrases.
+  - 4.5: up to 128 slices (EVEN, lazy CHOP, ADD, DEL); SLI mode across banks A1-D16 = slices 1-64 with PG for 65-128; per-pad SLICE NOTES (C-1 = slice 1, past the last slice is silent; turning it on puts the CHR root on C-1); phrase SLI, STA, LEN, LOP, PLY; SKIP 4 BARS (bar-aligned skip-back; BOUNCE is the live resample); slice strip and S## readout.
+  - 4.6: LINK/UNLINK (sound only: pads share AHDSR, filters, mods and table, each keeps its own sample, trim, pitch, PLY, loop and slices; undoable); MULTI sound edit; per-pad stack editing; table USED BY, VIA, ⇄ and ＋.
+  - 4.7: FX-only steps act on the note ringing on the track; note-only bends (instant, or PSL glide from the step or from row 1 of the sound table); LEGATO trigger mode (phrase and live); a bare OFF releases the ringing note; GATE and LEGATO let-go recorded as OFF.
 
-## Evidence at 8363605
-- `npm run build`: passes. `npm test`: 90 tests, 73 pass, 17 fail (checked by source, test and build in the director's clone; iPad passes reported by the owner).
+## Evidence at 421b45f
+- `npm run build`: passes. `npm test`: 151 tests, 134 pass, 17 fail, the same 17 as before Stage 4.4 (source, test and build in the director's clone; iPad: Quick Looks only, smoke test pending).
 - Remaining 17 failures, all deferred, none edited to pass:
   - audioEngine.test.mjs main test: now passes the 40-node allocation count; still stops on an older stale assertion (step FX filter reset expectation). Review with the test rewrite.
   - 8 waveformCanvasRendering tests target a retired rendering API: need new tests, own task.
@@ -47,7 +52,7 @@ If it conflicts with live code, the code wins; report the conflict.
 - Hardware references: SP-404MKII, EP-133 K.O.II, Dirtywave M8 only.
 - Gain chain (M8 layering): sample -> envelope (instrument only) -> event (phrase velocity x Table V x punch-in) -> pad/instrument volume (x import normalization) -> track gain (also scales sends) -> bus FX decks -> master character stage -> master volume -> safety clamp. Each stage has one owner; stages multiply, none overwrites another.
 - Instrument model (owner-approved for Stage 4): pad controls are instrument controls. The instrument holds base values (PLY, LOP, AHDSR, filter, volume, slices); phrase FX commands and tables add per-voice offsets on top, on the master clock; live knob moves change the base and sounding voices glide. Knob-motion recording comes in Stage 6.
-- Copying a pad makes an independent copy (SP-404 behavior). Sharing one instrument across pads happens only by an explicit assign/link action, with linked pads visibly marked (Stage 4). Linked vs independent chops decided together with this.
+- Copying a pad makes an independent copy of the sample and its cut (SP-404 behavior); the copy keeps its own sound. LINK shares the sound only (owner decision 2026-12-05); COPY then LINK gives the M8-style shared instrument.
 - Slicing belongs to the instrument: slices play M8-style from one pad via phrase steps, or SP-404-style across pads via chop-to-bank (independent copies by default).
 - Import normalization: file imports only (owner decision 2026-12-03).
 - Master output is a character stage you can hear and push (owner decision), not a transparent limiter.
@@ -65,7 +70,9 @@ If it conflicts with live code, the code wins; report the conflict.
 - README: "A track has one event per step" is out of date (up to three); Stage 3 and Stage 4 behavior (normalization, master order, instruments, modulation) not yet described.
 - Delete merged preview branches.
 - Loop crossfade, ping-pong direction, oscillator-style playback: candidates only, not authorized.
-- Stage 4.6: move remaining sample settings into the instrument (4.1b).
+- 4.1b (move trim, pitch, PLY, loop and slices into the shared sound): parked for review after Stage 4; it conflicts with sound-only LINK and SP-style per-pad edits.
+- Parked for the DSP / FX stage: DEG and true sample-rate downsampling (LOF/BC are the light build); AUTO transient slicing. DJC and XRZ moved to Stage 5.
+- Known limits (Stage 4.7): on FX-only steps LOF/BC, mod and sampler commands need a note; later table rows on the same control win over an FX-only step; tied LEGATO notes keep the first note's volume.
 - Stage 5: per-instrument degrade and sends; SP-404MKII v5.50 manual read before FX work.
 - Stage 6: velocity from touch with a fixed-velocity toggle.
 - Stage 6 (discuss after Stages 4 and 5 are coded and verified): CAPTURE — move a knob while the loop plays and SP-M8x writes it as tracker data, into the phrase FX column (one value per step) or into a table (a per-hit motion). Easy knob-recording feel, result stays editable commands. Owner request 2026-12-05.
