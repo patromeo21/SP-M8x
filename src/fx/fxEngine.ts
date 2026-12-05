@@ -10,7 +10,7 @@ export type FxBus = 'A' | 'B' | 'MST';
 export type RmxBus = FxBus;
 export type RmxLength = 1 | 2 | 4;
 export type MacroFx = 'off' | 'filter' | 'lofi' | 'chorus' | 'mute';
-export type PunchInOpcode = 'PM' | 'LF' | 'BC' | 'OFF';
+export type PunchInOpcode = 'PM' | 'LOF' | 'BC' | 'OFF';
 export type LiveOnlyFxCode = 'syncDelay' | 'subsonic' | 'djfxLooper' | 'tapeStop';
 export type GestureMode = 'live-only' | 'recordable';
 
@@ -65,7 +65,8 @@ export function canRecordPunchInToStep(ctx: PunchInGestureContext): boolean {
 }
 
 export function sanitizePunchInOpcode(raw: unknown): PunchInOpcode {
-  if (raw === 'PM' || raw === 'LF' || raw === 'BC' || raw === 'OFF') return raw;
+  if (raw === 'LF') return 'LOF';
+  if (raw === 'PM' || raw === 'LOF' || raw === 'BC' || raw === 'OFF') return raw;
   return 'OFF';
 }
 

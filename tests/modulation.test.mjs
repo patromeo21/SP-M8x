@@ -116,3 +116,24 @@ test('table EA/LA rows change amounts and ET/LT rows restart, inside the one cur
   assert.ok(pan, 'a 0% LFO raised by LA makes a curve');
   assert.deepEqual(applyModRowCommands([env], []), [env], 'no mod rows changes nothing');
 });
+
+test('LOF and BC settings: darker, driven and crushed as the values rise (Stage 4.4e-6b)', async () => {
+  const code = ts.transpileModule(await readFile(new URL('../src/audio/voiceColour.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const { colourParams, getQuantizerCurve, getSaturationCurve } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  assert.deepEqual(colourParams(0, 0), { cutoffHz: 20000, drive: 1, bits: 12, crushGain: 1 }, 'both off: clean');
+  assert.deepEqual(colourParams(0, 127), { cutoffHz: 20000, drive: 1, bits: 4, crushGain: 1 / 256 }, 'BC 127 is 4 bits');
+  const lof = colourParams(127, 0);
+  assert.deepEqual([Math.round(lof.cutoffHz), lof.drive, lof.bits], [2500, 4, 8], 'LOF 127: 2.5 kHz, driven, 8 bits');
+  assert.ok(colourParams(64, 0).cutoffHz < 18000 && colourParams(64, 0).cutoffHz > 2500);
+  assert.equal(colourParams(127, 32).bits, 8, 'the rougher one wins');
+  assert.equal(colourParams(-5, 999).bits, 4, 'values clamp to 0-127');
+  const q = getQuantizerCurve();
+  assert.equal(q[0], -1);
+  assert.equal(q.at(-1), 1);
+  assert.equal(new Set(Array.from(q)).size, 4097, '12-bit staircase');
+  const s = getSaturationCurve();
+  const mid = (s.length - 1) / 2;
+  assert.ok(Math.abs(s[mid + 256] - 0.25) < 1e-6, 'clean below the knee');
+  assert.ok(s.at(-1) < 1 && s.at(-1) > 0.85, 'soft above it');
+});

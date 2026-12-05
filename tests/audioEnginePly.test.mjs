@@ -90,7 +90,8 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
       .replace("'../fx/dspMath'", `'${dspUrl}'`)
       .replace("'../types'", `'${typesUrl}'`)
       .replace("'./normalize'", `'${normalizeUrl}'`)
-      .replace("'./modulation'", `'${modulationUrl}'`);
+      .replace("'./modulation'", `'${modulationUrl}'`)
+      .replace("'./voiceColour'", `'${asModuleUrl(await compile('../src/audio/voiceColour.ts'))}'`);
     const { audioEngine } = await import(asModuleUrl(source));
     const context = await audioEngine.initialize();
     const buffer = context.createBuffer(1, 8, 8);

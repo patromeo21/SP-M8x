@@ -105,6 +105,7 @@ async function loadEngine() {
     .replace("'../types'", `'${typesUrl}'`)
     .replace("'./normalize'", `'${normalizeUrl}'`)
     .replace("'./modulation'", `'${modulationUrl}'`)
+    .replace("'./voiceColour'", `'${asModuleUrl(await compile('../src/audio/voiceColour.ts'))}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
@@ -379,6 +380,36 @@ test('a sustaining mod envelope holds on a gate and releases over RE after let-g
     audioEngine.killVoiceAt(killed, t + 0.5);
     assert.equal(audioEngine.activeVoices.get(killed).source.detune.events.filter((event) => event[0] === 'curve').length, 1,
       'KIL cuts the note without a mod release');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test('LOF and BC colour the hit instead of dipping it; only hits that use them get the block (Stage 4.4e-6b)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const t = context.currentTime;
+    const plain = audioEngine.triggerPad('A1');
+    assert.equal(audioEngine.voiceFilters.get(plain).colour, undefined, 'a plain hit costs nothing extra');
+    const id = audioEngine.triggerPad('A1', {
+      punchIn: { code: 'BC', value: 127 },
+      modulation: [{ offset: 0.1, punchIn: { code: 'LOF', value: 127 } }, { offset: 0.2, punchIn: { code: 'OFF' } }],
+    });
+    const [darken, drive, , trim, crushPre, , crushPost] = audioEngine.voiceFilters.get(id).colour;
+    const voice = audioEngine.activeVoices.get(id);
+    assert.ok(voice.slot.eventGain.gain.events.every((event) => event[0] !== 'set' || event[1] === 1), 'BC no longer dips the volume');
+    const at = (param, time) => param.events.filter((event) => Math.abs(event[2] - time) < 1e-9).at(-1)?.[1];
+    assert.equal(at(crushPre.gain, t), 1 / 256, 'BC 127 at the hit: 4-bit crunch');
+    assert.equal(at(crushPost.gain, t), 256, 'the post-gain puts the level back');
+    assert.equal(at(darken.frequency, t + 0.1), 2500, 'the LOF row darkens to 2.5 kHz');
+    assert.equal(at(drive.gain, t + 0.1), 4);
+    assert.equal(at(trim.gain, t + 0.1), 0.25);
+    assert.equal(at(crushPre.gain, t + 0.1), 1 / 256, 'the rougher of LOF and BC wins');
+    assert.equal(at(crushPre.gain, t + 0.2), 1, 'OFF clears both');
+    assert.equal(at(darken.frequency, t + 0.2), 20000);
+    audioEngine.stopAllVoices();
   } finally {
     delete globalThis.window;
   }

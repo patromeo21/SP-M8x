@@ -14,6 +14,7 @@ import {
   type AnyResolvedModulator,
   type ModRowCommand,
 } from './modulation';
+import { createVoiceColour, type VoiceColour } from './voiceColour';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
 import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
@@ -128,7 +129,7 @@ class AudioEngine {
   private slotOwners = new Map<VoiceFxSlot, string>();
   private nextSlotIndex = 0;
   private trackVolumes = Array.from({ length: 8 }, () => 1);
-  private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode }>();
+  private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode; colour?: AudioNode[] }>();
 
   /** Lazily create the one app AudioContext and request resume after user interaction. */
   public async initialize(): Promise<AudioContext> {
@@ -528,14 +529,14 @@ class AudioEngine {
 
   /**
    * Punch-in gain factor for the event stage. undefined = no change.
-   * OFF restores 1 (no punch-in); PM mutes; LOF/BC duck by their depth (real lo-fi/crush in 4.4e-6b).
+   * OFF restores 1 (no punch-in); PM mutes. LOF and BC colour the sound instead of
+   * changing its level (Stage 4.4e-6b), so they leave the gain alone.
    */
   private punchInFactor(punchIn: PunchInCommand | undefined): number | undefined {
     if (!punchIn) return undefined;
     if (punchIn.code === 'OFF') return 1;
     if (punchIn.code === 'PM') return 0;
-    const depth = clamp((punchIn.value ?? 64) / 127, 0, 1);
-    return punchIn.code === 'LOF' ? 1 - depth * 0.2 : 1 - depth * 0.35;
+    return undefined;
   }
 
   public triggerPad(
@@ -808,7 +809,31 @@ class AudioEngine {
 
     source.connect(hpfNode);
     hpfNode.connect(lpfNode);
-    lpfNode.connect(voiceGain);
+    // LOF / BC (Stage 4.4e-6b): only a hit that uses them gets the colour block.
+    const isColour = (punchIn: PunchInCommand | undefined) => punchIn?.code === 'LOF' || punchIn?.code === 'BC';
+    let colour: VoiceColour | null = null;
+    if (isColour(options.punchIn) || modulation.some((change) => isColour(change.punchIn))) {
+      colour = createVoiceColour(context, targetGainTime);
+      const state = { lof: 0, bc: 0 };
+      const applyPunch = (punchIn: PunchInCommand | undefined, time: number) => {
+        if (!punchIn) return;
+        if (punchIn.code === 'OFF') {
+          state.lof = 0;
+          state.bc = 0;
+        } else if (punchIn.code === 'LOF') state.lof = punchIn.value ?? 64;
+        else if (punchIn.code === 'BC') state.bc = punchIn.value ?? 64;
+        else return;
+        colour?.set(state.lof, state.bc, time);
+      };
+      applyPunch(options.punchIn, targetGainTime);
+      for (const change of modulation) {
+        if (Number.isFinite(change.offset) && change.offset >= 0) applyPunch(change.punchIn, targetGainTime + change.offset);
+      }
+      lpfNode.connect(colour.input);
+      colour.output.connect(voiceGain);
+    } else {
+      lpfNode.connect(voiceGain);
+    }
     // LFOs run for the note's play length, or up to the cap for loops and held gates.
     const lfoWindow = source.loop || options.gated
       ? MAX_LFO_WINDOW_SECONDS
@@ -841,7 +866,7 @@ class AudioEngine {
       playbackPosition,
     );
     if (voiceId) {
-      this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
+      this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode, ...(colour ? { colour: colour.nodes } : {}) });
       const voice = this.activeVoices.get(voiceId);
       if (voice) {
         voice.envelope = ahdsrEnvelope;
@@ -878,6 +903,7 @@ class AudioEngine {
       source.disconnect();
       hpfNode.disconnect();
       lpfNode.disconnect();
+      colour?.nodes.forEach((node) => node.disconnect());
     }
     return voiceId;
   }
@@ -1261,6 +1287,7 @@ class AudioEngine {
     if (filterPair) {
       filterPair.hpf.disconnect();
       filterPair.lpf.disconnect();
+      filterPair.colour?.forEach((node) => node.disconnect());
       this.voiceFilters.delete(voiceId);
     }
     const slot = voice.slot;
