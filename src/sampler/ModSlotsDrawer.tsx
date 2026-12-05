@@ -1,7 +1,8 @@
 /**
  * MOD drawer (Stage 4.3): the selected instrument's four modulation slots.
  * Each slot is OFF, an AHD envelope or an LFO sent to one destination, with
- * tempo-synced times in ticks (8 per 16th step) like the M8.
+ * tempo-synced times in ticks (8 per 16th step) like the M8. Envelopes have SU and RE
+ * (Stage 4.4e-5): they hold at SU while the note is held and fall over RE on let-go or OFF.
  */
 
 import React from 'react';
@@ -54,7 +55,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   const update = (index: number, patch: Partial<ModSlot>) => {
     projectController.setPadModSlot(padId, index, patch);
   };
-  const tickSlider = (index: number, slot: ModSlot, key: 'attackTicks' | 'holdTicks' | 'decayTicks', label: string) => (
+  const tickSlider = (index: number, slot: ModSlot, key: 'attackTicks' | 'holdTicks' | 'decayTicks' | 'releaseTicks', label: string) => (
     <label className="flex flex-col gap-1">
       <span>{label} {slot[key]}t</span>
       <input
@@ -113,7 +114,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
     >
       <span className="text-zinc-500">MOD {instrumentName} · times in ticks (8 per step)</span>
       {instrument.modSlots.map((slot, index) => (
-        <div key={index} className="grid grid-cols-6 gap-2 items-end">
+        <div key={index} className="grid grid-cols-8 gap-2 items-end">
           <label className="flex flex-col gap-1">
             <span>MOD{index + 1}</span>
             <select
@@ -192,6 +193,20 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
               {tickSlider(index, slot, 'attackTicks', 'ATK')}
               {tickSlider(index, slot, 'holdTicks', 'HOLD')}
               {tickSlider(index, slot, 'decayTicks', 'DEC')}
+              <label className="flex flex-col gap-1">
+                <span>SU {slot.sustain}%</span>
+                <input
+                  aria-label={`Mod ${index + 1} sustain percent`}
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={slot.sustain}
+                  disabled={slot.type === 'off'}
+                  onChange={(event) => update(index, { sustain: Number(event.target.value) })}
+                />
+              </label>
+              {tickSlider(index, slot, 'releaseTicks', 'RE')}
             </>
           )}
         </div>

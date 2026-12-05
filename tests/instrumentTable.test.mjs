@@ -503,3 +503,44 @@ test('table DEL holds a column; table RET re-hits within its row (Stage 4.4e-4)'
   const ret = buildInstrumentTableModulation({ tableTic: 8, table: { start: 'trig', length: 1, steps: [row(null, null, { fx: 'RET', fxValue: 0x02 })] } }, 0.01, 0.05);
   assert.deepEqual(ret[0].retrigger, { every: 0.02, ramp: 0, within: 0.08 }, 'RET 02 on a TIC 8 row: every 2 ticks within the 8-tick row');
 });
+
+test('mod commands: EA/LA/ET/LT are saved and table rows carry them; phrase EA adds to the slot (Stage 4.4e-5)', async () => {
+  const change = tableRowToModulation({ pitch: null, volume: null, fx: 'EA2', fxValue: -30, fx2: 'LT4', fx2Value: 8, fx3: 'EA2', fx3Value: 10 }, 0.1, 0.01);
+  assert.deepEqual(change.mod.map((m) => ({ ...m, ...(m.restartAfter !== undefined ? { restartAfter: +m.restartAfter.toFixed(4) } : {}) })), [
+    { slot: 1, kind: 'env', amount: -30 }, { slot: 3, kind: 'lfo', restartAfter: 0.08 }, { slot: 1, kind: 'env', amount: 10 },
+  ]);
+  projectController.updatePadTableStep('D4', 1, { fx: 'EA1', fxValue: -250, fx3: 'ET1', fx3Value: 300 });
+  const saved = projectController.getPadInstrumentTable('D4').steps[1];
+  assert.deepEqual([saved.fx, saved.fxValue, saved.fx3, saved.fx3Value], ['EA1', -100, 'ET1', 255], 'EA clamps to ±100, ET to 0-255');
+  projectController.setPadModSlot('A1', 0, { type: 'ahd', destination: 'pitch', amount: 20, sustain: 50, releaseTicks: 4 });
+  projectController.updateStep(0, 6, { note: 'C-4', instrumentId: 0, fx: 'EA1', fxValue: 30 }, 0);
+  const step = projectController.getState().tracker.patterns[0].tracks[0].steps[6];
+  assert.deepEqual([step.fx, step.fxValue], ['EA1', 30]);
+  assert.throws(() => projectController.setPadModSlot('A1', 0, { sustain: 101 }), /sustain/);
+});
+
+test('a phrase EA adds to its envelope slot for that hit; an LA aimed at it does nothing (Stage 4.4e-5)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const amounts = [];
+  const env = { type: 'ahd', destination: 'pitch', amount: 20, attackTicks: 0, holdTicks: 0, decayTicks: 8, sustain: 0, releaseTicks: 0,
+    lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 32 };
+  const sound = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [env], tableTic: 1, table: null };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { amounts.push(options.modulators.map((mod) => mod.amount)); return 'voice'; };
+    projectController.getPadInstrument = () => sound;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'EA1', fxValue: 30, fx2: 'LA1', fx2Value: 50 }, 1, 0, undefined, 0.125, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 0);
+    assert.deepEqual(amounts, [[0.5], [0.2]], '20% + EA 30 = 50% for that hit only');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});

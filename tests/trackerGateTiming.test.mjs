@@ -72,8 +72,11 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
     );
     // Stage 4.3: active slots become tempo-synced seconds (120 BPM: 8 ticks = one 16th = 0.125 s).
     assert.deepEqual(calls[0][3].modulators,
-      [{ destination: 'lowpass', amount: 0.5, attack: 0, hold: 0.125, decay: 0.25 }],
-      'OFF slots and zero amounts are skipped',
+      [
+        { slot: 0, destination: 'lowpass', amount: 0.5, attack: 0, hold: 0.125, decay: 0.25, sustain: 0, release: 0 },
+        { slot: 2, destination: 'pitch', amount: 0, attack: 0, hold: 0, decay: 0.25, sustain: 0, release: 0 },
+      ],
+      'OFF slots are skipped; a 0% slot stays so a table EA row can raise it (Stage 4.4e-5)',
     );
     assert.equal(calls[0][3].gated, true);
     assert.equal(calls[0][3].loop, false);

@@ -87,6 +87,10 @@ export interface ModSlot {
   attackTicks: number;
   holdTicks: number;
   decayTicks: number;
+  /** Envelope sustain level, 0-100 percent (Stage 4.4e-5). 0 = the old AHD that decays to nothing. */
+  sustain: number;
+  /** Envelope release in ticks after the note is let go or gets OFF (Stage 4.4e-5). */
+  releaseTicks: number;
   lfoShape: LfoShape;
   lfoTrigger: LfoTrigger;
   /** One LFO cycle in ticks. */
@@ -96,6 +100,7 @@ export interface ModSlot {
 export function createModSlot(): ModSlot {
   return {
     type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16,
+    sustain: 0, releaseTicks: 0,
     lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 32,
   };
 }
@@ -113,8 +118,16 @@ export function validateModSlot(raw: unknown): ModSlot {
   if (!ticks.every((value) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_MOD_TICKS)) {
     throw new Error(`Modulation times must be whole ticks from 0 to ${MAX_MOD_TICKS}.`);
   }
-  // Slots saved before 4.3b have no LFO fields; they take the defaults.
+  // Slots saved before 4.3b have no LFO fields, and before 4.4e-5 no SU/RE; they take the defaults.
   const defaults = createModSlot();
+  const sustain = slot.sustain ?? defaults.sustain;
+  if (typeof sustain !== 'number' || !Number.isFinite(sustain) || sustain < 0 || sustain > 100) {
+    throw new Error('Envelope sustain must be 0 to 100.');
+  }
+  const releaseTicks = slot.releaseTicks ?? defaults.releaseTicks;
+  if (!Number.isInteger(releaseTicks) || releaseTicks < 0 || releaseTicks > MAX_MOD_TICKS) {
+    throw new Error(`Envelope release must be whole ticks from 0 to ${MAX_MOD_TICKS}.`);
+  }
   const lfoShape = slot.lfoShape ?? defaults.lfoShape;
   if (!LFO_SHAPES.includes(lfoShape)) throw new Error('Invalid LFO shape.');
   const lfoTrigger = slot.lfoTrigger ?? defaults.lfoTrigger;
@@ -126,7 +139,7 @@ export function validateModSlot(raw: unknown): ModSlot {
   return {
     type: slot.type, destination: slot.destination as ModDestination, amount,
     attackTicks: slot.attackTicks as number, holdTicks: slot.holdTicks as number, decayTicks: slot.decayTicks as number,
-    lfoShape, lfoTrigger, lfoPeriodTicks,
+    sustain, releaseTicks, lfoShape, lfoTrigger, lfoPeriodTicks,
   };
 }
 
@@ -137,34 +150,61 @@ export function tickSeconds(bpm: number): number {
 }
 
 /**
- * Converts an instrument's active modulation slots to seconds at the current tempo.
+ * A mod command for one slot (Stage 4.4e-5): EA1-4 for envelope slots, LA1-4 for LFO slots.
+ * `amount` is in percent and adds to the slot's own amount; a command on a slot of the other
+ * type does nothing.
+ */
+export interface ModAmountCommand {
+  slot: number;
+  kind: 'env' | 'lfo';
+  amount: number;
+}
+
+/**
+ * Converts an instrument's modulation slots to seconds at the current tempo.
  * seed differs per slot so each LFO's RANDOM steps differ; the default is per note.
+ * Phrase EA/LA commands add to the slot amounts (Stage 4.4e-5). Slots at 0% stay in the list
+ * (with their slot number) so a table EA/LA row can still raise them during the note.
  */
 export function resolveModulators(
   instrument: Pick<Instrument, 'modSlots'>,
   bpm: number,
   seed: number = Math.floor(Math.random() * 0x7fffffff),
+  commands: readonly ModAmountCommand[] = [],
 ): AnyResolvedModulator[] {
-  const active = instrument.modSlots.filter((slot) => slot.type !== 'off' && slot.amount !== 0);
+  const active = instrument.modSlots
+    .map((slot, index) => ({ slot, index }))
+    .filter(({ slot }) => slot.type !== 'off');
   if (active.length === 0) return [];
   const tick = tickSeconds(bpm);
-  return active.map((slot, index): AnyResolvedModulator => (slot.type === 'lfo'
-    ? {
-      kind: 'lfo',
-      destination: slot.destination,
-      amount: slot.amount / 100,
-      shape: slot.lfoShape,
-      trigger: slot.lfoTrigger,
-      period: slot.lfoPeriodTicks * tick,
-      seed: seed + index,
-    }
-    : {
-      destination: slot.destination,
-      amount: slot.amount / 100,
-      attack: slot.attackTicks * tick,
-      hold: slot.holdTicks * tick,
-      decay: slot.decayTicks * tick,
-    }));
+  return active.map(({ slot, index }, order): AnyResolvedModulator => {
+    const kind = slot.type === 'lfo' ? 'lfo' : 'env';
+    const offset = commands
+      .filter((command) => command.slot === index && command.kind === kind)
+      .reduce((total, command) => total + command.amount, 0);
+    const amount = Math.max(-100, Math.min(100, slot.amount + offset)) / 100;
+    return slot.type === 'lfo'
+      ? {
+        kind: 'lfo',
+        slot: index,
+        destination: slot.destination,
+        amount,
+        shape: slot.lfoShape,
+        trigger: slot.lfoTrigger,
+        period: slot.lfoPeriodTicks * tick,
+        seed: seed + order,
+      }
+      : {
+        slot: index,
+        destination: slot.destination,
+        amount,
+        attack: slot.attackTicks * tick,
+        hold: slot.holdTicks * tick,
+        decay: slot.decayTicks * tick,
+        sustain: (slot.sustain ?? 0) / 100,
+        release: (slot.releaseTicks ?? 0) * tick,
+      };
+  });
 }
 
 export interface Instrument {

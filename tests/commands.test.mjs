@@ -17,9 +17,13 @@ const codes = (place, column) => commandsFor(place, column).flatMap((group) => g
 test('pickers only offer commands that work today, in the cells that can run them (Stage 4.4e-1)', () => {
   const sound = ['VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES'];
   const note = ['NOFF', 'KIL', 'DEL', 'RET'];
-  assert.deepEqual(codes('phrase', 1), ['FL', ...sound, 'PS', ...note, 'DL']);
-  assert.deepEqual(codes('phrase', 3), [...sound, ...note, 'PM', 'LF', 'BC']);
-  assert.deepEqual(codes('table', 2), ['FL', ...sound, 'PS', ...note, 'DL', 'TIC', 'HOP']);
+  const slots = [1, 2, 3, 4];
+  const modAmounts = [...slots.map((n) => `EA${n}`), ...slots.map((n) => `LA${n}`)];
+  const modRestarts = [...slots.map((n) => `ET${n}`), ...slots.map((n) => `LT${n}`)];
+  assert.deepEqual(codes('phrase', 1), ['FL', ...sound, ...modAmounts, 'PS', ...note, 'DL']);
+  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'PM', 'LF', 'BC']);
+  assert.deepEqual(codes('table', 2), ['FL', ...sound, ...modAmounts, ...modRestarts, 'PS', ...note, 'DL', 'TIC', 'HOP']);
+  assert.ok(!codes('phrase', 1).includes('ET1'), 'mod restarts are table-only (Stage 4.4e-5)');
   assert.deepEqual(codes('table', 'flow'), ['TIC', 'THO']);
   assert.deepEqual(codes('phrase', 'tblx'), ['TBL', 'TBX']);
   assert.ok(!codes('phrase', 1).includes('TIC'), 'table flow never shows in the phrase');

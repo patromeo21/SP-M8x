@@ -6,7 +6,7 @@
  */
 
 import type { PunchInCommand, VoiceModulation } from '../audio/audioEngine';
-import { MAX_LFO_WINDOW_SECONDS } from '../audio/modulation';
+import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { instrumentTableLength, type Instrument } from '../project/instruments';
 import type { PunchInSlotFxCode, TableStep, VoiceSlotFxCode } from '../project/projectController';
@@ -72,6 +72,32 @@ export function soundOffsets(cells: readonly (readonly [unknown, unknown])[]): S
   return found ? total : undefined;
 }
 
+/**
+ * Mod commands (Stage 4.4e-5): EA1-4 / LA1-4 add -100..100 % to an envelope / LFO slot's amount;
+ * ET1-4 / LT1-4 restart that envelope / LFO XX ticks after the row (table only).
+ */
+const MOD_CODE = /^(EA|LA|ET|LT)([1-4])$/;
+
+export function isModCommandCode(code: unknown): boolean {
+  return typeof code === 'string' && MOD_CODE.test(code);
+}
+
+/** The mod commands among (code, value) pairs; several for one slot in a row add up. */
+export function modCommands(cells: readonly (readonly [unknown, unknown])[], tickSeconds: number): ModRowCommand[] {
+  const commands: ModRowCommand[] = [];
+  for (const [code, raw] of cells) {
+    if (typeof code !== 'string') continue;
+    const match = MOD_CODE.exec(code);
+    if (!match) continue;
+    const slot = Number(match[2]) - 1;
+    const kind = match[1][0] === 'E' ? 'env' : 'lfo';
+    const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
+    if (match[1][1] === 'A') commands.push({ slot, kind, amount: Math.max(-100, Math.min(100, value)) });
+    else commands.push({ slot, kind, restartAfter: Math.max(0, Math.min(255, value)) * tickSeconds });
+  }
+  return commands;
+}
+
 /** A note command in an FX cell (Stage 4.4e-3): NOFF / KIL / DEL / RET with value 0-255. */
 export interface NoteCommand {
   code: 'NOFF' | 'KIL' | 'DEL' | 'RET';
@@ -128,12 +154,13 @@ export function tableRowToModulation(
   const kill = noteCommands.find((command) => command?.code === 'KIL');
   const sound = soundOffsets([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]]);
   const retrigger = noteCommands.find((command) => command?.code === 'RET');
+  const mod = modCommands([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]], tickSeconds);
   const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
   const volume =
     typeof row.volume === 'number' && Number.isFinite(row.volume)
       ? Math.max(0, Math.min(1, row.volume / 127))
       : undefined;
-  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill && !sound && !retrigger) {
+  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill && !sound && !retrigger && mod.length === 0) {
     return null;
   }
   const tickOffset = clampSubTickOffset(row.subTickOffset);
@@ -149,6 +176,7 @@ export function tableRowToModulation(
     ...(kill ? { killAfter: kill.value * tickSeconds } : {}),
     ...(sound ? { sound } : {}),
     ...(retrigger ? { retrigger: { every: (retrigger.value & 15) * tickSeconds, ramp: retrigger.value >> 4, within: 0 } } : {}),
+    ...(mod.length > 0 ? { mod } : {}),
   };
 }
 

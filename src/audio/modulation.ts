@@ -22,14 +22,29 @@ const MAX_CURVE_POINTS = 1024;
 const MIN_LFO_POINTS_PER_SECOND = 50;
 const MAX_LFO_POINTS_PER_SECOND = 1000;
 
+/**
+ * Changes a table makes to one modulator during a note (Stage 4.4e-5), in seconds since the
+ * note start: EA/LA rows set a new amount from `at` on; ET/LT rows restart it at `restarts`.
+ */
+export interface ModulatorChanges {
+  /** The instrument's mod slot (0-3), so table rows can find it. */
+  slot?: number;
+  amountChanges?: readonly { at: number; amount: number }[];
+  restarts?: readonly number[];
+}
+
 /** One AHD modulator in seconds. amount is -1..+1. */
-export interface ResolvedModulator {
+export interface ResolvedModulator extends ModulatorChanges {
   kind?: 'ahd';
   destination: ModDestination;
   amount: number;
   attack: number;
   hold: number;
   decay: number;
+  /** Level the decay falls to and holds at, 0..1 (Stage 4.4e-5; 0 = classic AHD). */
+  sustain?: number;
+  /** Seconds to fall from sustain to nothing once the note is released. */
+  release?: number;
 }
 
 /** LFO shapes (Stage 4.3b), named after the M8's: TRI, SIN, RAMP UP/DN, SQU UP/DN, RANDOM. */
@@ -44,7 +59,7 @@ export type LfoTrigger = 'free' | 'retrig' | 'hold' | 'once';
 export const LFO_TRIGGERS: readonly LfoTrigger[] = ['free', 'retrig', 'hold', 'once'];
 
 /** One LFO in seconds (Stage 4.3b). amount is -1..+1; period is one cycle in seconds. */
-export interface ResolvedLfo {
+export interface ResolvedLfo extends ModulatorChanges {
   kind: 'lfo';
   destination: ModDestination;
   amount: number;
@@ -102,18 +117,50 @@ export function lfoValue(lfo: ResolvedLfo, t: number, noteStart: number): number
   }
 }
 
-/** AHD envelope value 0..1 at time t (seconds since the note started). */
-export function ahdValue(t: number, attack: number, hold: number, decay: number): number {
+/**
+ * AHD(S) envelope value 0..1 at time t (seconds since the note started). The decay falls to
+ * `sustain` and holds there (Stage 4.4e-5); with sustain 0 it is the classic AHD.
+ */
+export function ahdValue(t: number, attack: number, hold: number, decay: number, sustain = 0): number {
   if (!(t >= 0)) return 0;
+  const level = Math.max(0, Math.min(1, Number.isFinite(sustain) ? sustain : 0));
   if (t < attack) return attack > 0 ? t / attack : 1;
   if (t < attack + hold) return 1;
   const intoDecay = t - attack - hold;
-  if (intoDecay < decay) return decay > 0 ? 1 - intoDecay / decay : 0;
-  return 0;
+  if (intoDecay < decay) return decay > 0 ? 1 - (1 - level) * (intoDecay / decay) : level;
+  return level;
 }
 
+/** How long one envelope keeps moving, counting its last ET restart. */
 export function modulatorLength(mod: ResolvedModulator): number {
-  return mod.attack + mod.hold + mod.decay;
+  const lastRestart = mod.restarts && mod.restarts.length > 0 ? Math.max(0, ...mod.restarts) : 0;
+  return lastRestart + mod.attack + mod.hold + mod.decay;
+}
+
+/** The modulator's amount at time t: the latest EA/LA change at or before t, else its own. */
+export function amountAt(mod: AnyResolvedModulator, t: number): number {
+  let amount = mod.amount;
+  let latest = -Infinity;
+  for (const change of mod.amountChanges ?? []) {
+    if (change.at <= t + 1e-9 && change.at >= latest) {
+      latest = change.at;
+      amount = change.amount;
+    }
+  }
+  return amount;
+}
+
+/** Seconds since the last ET/LT restart at or before t, or null when it never restarted. */
+function sinceRestart(mod: AnyResolvedModulator, t: number): number | null {
+  let latest: number | null = null;
+  for (const at of mod.restarts ?? []) {
+    if (at <= t + 1e-9 && (latest === null || at > latest)) latest = at;
+  }
+  return latest === null ? null : Math.max(0, t - latest);
+}
+
+function hasAmount(mod: AnyResolvedModulator): boolean {
+  return mod.amount !== 0 || (mod.amountChanges ?? []).some((change) => change.amount !== 0);
 }
 
 export function isLfo(mod: AnyResolvedModulator): mod is ResolvedLfo {
@@ -156,11 +203,17 @@ export function buildModCurves(
   const lfoWindow = clamp(timing.lfoWindow, 0, MAX_LFO_WINDOW_SECONDS);
   const curves: ModCurve[] = [];
   for (const destination of MOD_DESTINATIONS) {
-    const active = mods.filter((mod) => mod.destination === destination && mod.amount !== 0);
+    const active = mods.filter((mod) => mod.destination === destination && hasAmount(mod));
     if (active.length === 0) continue;
     const lfos = active.filter(isLfo);
     const envelopes = active.filter((mod): mod is ResolvedModulator => !isLfo(mod));
-    const longestEnvelope = envelopes.length > 0 ? Math.max(...envelopes.map(modulatorLength)) : 0;
+    // A sustaining envelope keeps reading EA rows, so the curve runs to the last amount change.
+    const lastAmountChange = Math.max(0, ...envelopes
+      .filter((mod) => (mod.sustain ?? 0) > 0)
+      .flatMap((mod) => (mod.amountChanges ?? []).map((change) => change.at + 0.005)));
+    const longestEnvelope = envelopes.length > 0
+      ? Math.min(MAX_LFO_WINDOW_SECONDS, Math.max(lastAmountChange, ...envelopes.map(modulatorLength)))
+      : 0;
     let duration = lfos.length > 0 ? Math.max(lfoWindow, longestEnvelope) : longestEnvelope;
     if (!(duration > 0)) continue;
     let pointsPerSecond = CURVE_POINTS_PER_SECOND;
@@ -182,12 +235,114 @@ export function buildModCurves(
   return curves;
 }
 
+/** One mod command from a table row (Stage 4.4e-5): EA/LA set an amount, ET/LT restart. */
+export interface ModRowCommand {
+  slot: number;
+  kind: 'env' | 'lfo';
+  /** EA/LA: percent added to the slot's amount from this row on (rows in between keep it). */
+  amount?: number;
+  /** ET/LT: restart this many seconds after the row. */
+  restartAfter?: number;
+}
+
+/**
+ * Folds table EA/LA/ET/LT rows into the note's modulators before the note starts (Stage 4.4e-5),
+ * so each destination is still one curve. A table amount adds to the phrase-adjusted amount
+ * (the Stack rule) and lasts until another row for that slot changes it.
+ */
+export function applyModRowCommands(
+  mods: readonly AnyResolvedModulator[],
+  rows: readonly { offset: number; mod?: readonly ModRowCommand[] }[],
+): AnyResolvedModulator[] {
+  const ordered = rows
+    .filter((row) => row.mod && row.mod.length > 0 && Number.isFinite(row.offset) && row.offset >= 0)
+    .sort((a, b) => a.offset - b.offset);
+  if (ordered.length === 0) return [...mods];
+  return mods.map((mod) => {
+    if (mod.slot === undefined) return mod;
+    const kind = isLfo(mod) ? 'lfo' : 'env';
+    const amountChanges: { at: number; amount: number }[] = [];
+    const restarts: number[] = [];
+    for (const row of ordered) {
+      const mine = (row.mod ?? []).filter((command) => command.slot === mod.slot && command.kind === kind);
+      const amounts = mine.filter((command) => command.amount !== undefined && Number.isFinite(command.amount));
+      if (amounts.length > 0) {
+        const offset = amounts.reduce((total, command) => total + (command.amount as number), 0) / 100;
+        amountChanges.push({ at: row.offset, amount: clamp(mod.amount + offset, -1, 1) });
+      }
+      for (const command of mine) {
+        if (command.restartAfter !== undefined && Number.isFinite(command.restartAfter)) {
+          restarts.push(row.offset + Math.max(0, command.restartAfter));
+        }
+      }
+    }
+    if (amountChanges.length === 0 && restarts.length === 0) return mod;
+    return {
+      ...mod,
+      ...(amountChanges.length > 0 ? { amountChanges } : {}),
+      ...(restarts.length > 0 ? { restarts } : {}),
+    };
+  });
+}
+
+/** Shortest mod release, so RE 0 still lands without a click. */
+export const MIN_MOD_RELEASE_SECONDS = 0.004;
+
+export interface ModReleaseCurve extends ModCurve {
+  /** Earliest the release may start: when this destination's main curve has finished. */
+  notBefore: number;
+}
+
+/**
+ * Release curves for sustaining envelopes (Stage 4.4e-5), one per destination. On let-go or OFF
+ * each envelope falls from its sustain to nothing over its RE time. The main curve can't be cut
+ * on Safari, so the release waits for it to finish (`notBefore`, seconds after the note start).
+ * Destinations with an LFO keep their long LFO curve and get no release.
+ */
+export function buildModReleaseCurves(
+  mods: readonly AnyResolvedModulator[],
+  mainCurves: readonly ModCurve[],
+  basePan = 0,
+): ModReleaseCurve[] {
+  const releases: ModReleaseCurve[] = [];
+  for (const curve of mainCurves) {
+    const active = mods.filter((mod) => mod.destination === curve.destination && hasAmount(mod));
+    if (active.some(isLfo)) continue;
+    const envelopes = active as ResolvedModulator[];
+    if (!envelopes.some((mod) => (mod.sustain ?? 0) > 0)) continue;
+    const end = curve.duration;
+    const duration = Math.max(MIN_MOD_RELEASE_SECONDS, ...envelopes.map((mod) => mod.release ?? 0));
+    const points = clamp(Math.ceil(duration * CURVE_POINTS_PER_SECOND) + 1, MIN_CURVE_POINTS, MAX_CURVE_POINTS);
+    const values = new Float32Array(points);
+    const shape = (mod: AnyResolvedModulator, t: number) => {
+      const env = mod as ResolvedModulator;
+      const level = Math.max(0, Math.min(1, env.sustain ?? 0));
+      const release = Math.max(MIN_MOD_RELEASE_SECONDS, env.release ?? 0);
+      return level * Math.max(0, 1 - t / release);
+    };
+    const amountOf = (mod: AnyResolvedModulator) => amountAt(mod, end);
+    for (let i = 0; i < points; i++) {
+      const t = (i / (points - 1)) * duration;
+      values[i] = valueAt(curve.destination, envelopes, t, basePan, 0, shape, amountOf);
+    }
+    releases.push({ destination: curve.destination, values, duration, notBefore: end });
+  }
+  return releases;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+/** Modulator shape value at t; an ET/LT restart starts it again from that moment (Stage 4.4e-5). */
 function modValue(mod: AnyResolvedModulator, t: number, noteStart: number): number {
-  return isLfo(mod) ? lfoValue(mod, t, noteStart) : ahdValue(t, mod.attack, mod.hold, mod.decay);
+  const restarted = sinceRestart(mod, t);
+  if (isLfo(mod)) {
+    if (restarted === null) return lfoValue(mod, t, noteStart);
+    const trigger = mod.trigger === 'once' ? 'once' : 'retrig';
+    return lfoValue({ ...mod, trigger }, restarted, noteStart);
+  }
+  return ahdValue(restarted ?? t, mod.attack, mod.hold, mod.decay, mod.sustain ?? 0);
 }
 
 function valueAt(
@@ -196,14 +351,16 @@ function valueAt(
   t: number,
   basePan: number,
   noteStart: number,
+  shape: (mod: AnyResolvedModulator, t: number) => number = (mod, at) => modValue(mod, at, noteStart),
+  amountOf: (mod: AnyResolvedModulator, t: number) => number = amountAt,
 ): number {
   if (destination === 'volume') {
     return mods.reduce((product, mod) => {
-      const value = modValue(mod, t, noteStart);
-      return product * volumeFactor(mod.amount, isLfo(mod) ? (value + 1) / 2 : value);
+      const value = shape(mod, t);
+      return product * volumeFactor(amountOf(mod, t), isLfo(mod) ? (value + 1) / 2 : value);
     }, 1);
   }
-  const sum = mods.reduce((total, mod) => total + mod.amount * modValue(mod, t, noteStart), 0);
+  const sum = mods.reduce((total, mod) => total + amountOf(mod, t) * shape(mod, t), 0);
   if (destination === 'pitch') return sum * PITCH_MOD_CENTS;
   if (destination === 'pan') return Math.max(-1, Math.min(1, basePan + sum));
   return sum * CUTOFF_MOD_CENTS;

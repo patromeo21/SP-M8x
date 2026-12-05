@@ -5,7 +5,15 @@
 
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
-import { MAX_LFO_WINDOW_SECONDS, buildModCurves, resonanceToQ, type AnyResolvedModulator } from './modulation';
+import {
+  MAX_LFO_WINDOW_SECONDS,
+  applyModRowCommands,
+  buildModCurves,
+  buildModReleaseCurves,
+  resonanceToQ,
+  type AnyResolvedModulator,
+  type ModRowCommand,
+} from './modulation';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
 import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
@@ -44,6 +52,8 @@ export interface ActiveVoice {
   gated: boolean;
   chokeGroup: number | null;
   envelope?: AHDSRParams;
+  /** Mod envelope releases waiting for let-go or OFF (Stage 4.4e-5). */
+  modRelease?: { param: AudioParam; values: Float32Array; duration: number; notBefore: number }[];
   playbackPosition?: {
     originalBuffer: AudioBuffer;
     direction: 1 | -1;
@@ -73,6 +83,8 @@ export interface VoiceModulation {
   };
   /** Table RET (Stage 4.4e-4): re-hit every `every` s within `within` s; ramp 1-7 quieter, 9-15 louder. */
   retrigger?: { every: number; ramp: number; within: number };
+  /** Table EA/LA/ET/LT rows (Stage 4.4e-5): folded into the mod curves before the note starts. */
+  mod?: ModRowCommand[];
 }
 
 const normalizePadKey = (padId: string | number): string => String(padId);
@@ -801,7 +813,8 @@ class AudioEngine {
     const lfoWindow = source.loop || options.gated
       ? MAX_LFO_WINDOW_SECONDS
       : Math.min(MAX_LFO_WINDOW_SECONDS, duration / Math.max(0.01, baseRate));
-    this.scheduleModulators(options.modulators, clamp(options.pan ?? 0, -1, 1), targetGainTime, lfoWindow, {
+    const modulators = options.modulators ? applyModRowCommands(options.modulators, modulation) : undefined;
+    const modRelease = this.scheduleModulators(modulators, clamp(options.pan ?? 0, -1, 1), targetGainTime, lfoWindow, {
       volume: slot.modGain.gain,
       pitch: source.detune,
       lowpass: lpfNode.detune,
@@ -830,7 +843,10 @@ class AudioEngine {
     if (voiceId) {
       this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode });
       const voice = this.activeVoices.get(voiceId);
-      if (voice) voice.envelope = ahdsrEnvelope;
+      if (voice) {
+        voice.envelope = ahdsrEnvelope;
+        if (modRelease.length > 0) voice.modRelease = modRelease;
+      }
       // Table RET rows re-hit within their row (Stage 4.4e-4); the table carries on in each re-hit.
       let lastVoice = voiceId;
       let retriggerVolume = clamp(options.volume ?? 1, 0, 1);
@@ -936,6 +952,17 @@ class AudioEngine {
       : voice.envelope
         ? clamp(voice.envelope.releaseTime, 0.001, 5)
         : clamp(fadeSeconds, 0.001, 0.05);
+    // Sustaining mod envelopes fall over their RE (Stage 4.4e-5), once their main curve is done.
+    if (useAdsrRelease && voice.modRelease) {
+      for (const release of voice.modRelease) {
+        try {
+          release.param.setValueCurveAtTime(release.values, Math.max(stopTime, release.notBefore) + 0.0005, release.duration);
+        } catch (error) {
+          console.warn('[SP-M8x AudioEngine] Skipped a mod release for this note:', error);
+        }
+      }
+      voice.modRelease = undefined;
+    }
     holdAudioParam(voice.gainNode.gain, stopTime);
     if (voice.envelope || !useAdsrRelease) {
       voice.gainNode.gain.linearRampToValueAtTime(0, stopTime + fade);
@@ -1063,18 +1090,29 @@ class AudioEngine {
     startTime: number,
     lfoWindow: number,
     params: Record<AnyResolvedModulator['destination'], AudioParam | undefined>,
-  ): void {
-    if (!modulators || modulators.length === 0) return;
+  ): NonNullable<ActiveVoice['modRelease']> {
+    const releases: NonNullable<ActiveVoice['modRelease']> = [];
+    if (!modulators || modulators.length === 0) return releases;
     const curveStart = startTime + MOD_CURVE_START_OFFSET;
-    for (const curve of buildModCurves(modulators, basePan, { noteStart: startTime, lfoWindow })) {
+    const curves = buildModCurves(modulators, basePan, { noteStart: startTime, lfoWindow });
+    const scheduled = curves.filter((curve) => {
       const param = params[curve.destination];
-      if (!param || typeof param.setValueCurveAtTime !== 'function') continue;
+      if (!param || typeof param.setValueCurveAtTime !== 'function') return false;
       try {
         param.setValueCurveAtTime(curve.values, curveStart, curve.duration);
+        return true;
       } catch (error) {
         console.warn(`[SP-M8x AudioEngine] Skipped ${curve.destination} modulation for this note:`, error);
+        return false;
       }
+    });
+    // Releases are built now and scheduled on let-go or OFF (Stage 4.4e-5).
+    for (const release of buildModReleaseCurves(modulators, scheduled, basePan)) {
+      const param = params[release.destination];
+      if (!param) continue;
+      releases.push({ param, values: release.values, duration: release.duration, notBefore: curveStart + release.notBefore });
     }
+    return releases;
   }
 
   /** Live resonance change for a pad's sounding voices; new notes take it from the instrument. */

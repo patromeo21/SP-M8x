@@ -351,3 +351,35 @@ test('table sound commands stack on the pitch column and last until changed (Sta
     delete globalThis.window;
   }
 });
+
+test('a sustaining mod envelope holds on a gate and releases over RE after let-go (Stage 4.4e-5)', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const t = context.currentTime;
+    const env = { slot: 0, destination: 'pitch', amount: 1, attack: 0, hold: 0, decay: 0.2, sustain: 0.5, release: 0.3 };
+    const id = audioEngine.triggerPad('A1', {
+      gated: true,
+      modulators: [env],
+      modulation: [{ offset: 0.1, mod: [{ slot: 0, kind: 'env', amount: -50 }] }],
+    });
+    const curves = () => audioEngine.activeVoices.get(id).source.detune.events.filter((event) => event[0] === 'curve');
+    assert.equal(curves().length, 1, 'one curve until let-go');
+    assert.equal(curves()[0][1].at(-1), 300, 'the table EA row (-50) lowers the sustain: 50% of 600 cents');
+    audioEngine.releaseGatedVoice(id, t + 0.05);
+    const [, release] = curves();
+    assert.ok(release, 'let-go schedules the release');
+    assert.ok(release[2] >= t + 0.2, 'let go before the sustain: the release waits for the decay to finish');
+    assert.equal(release[3], 0.3);
+    assert.deepEqual([release[1][0], release[1].at(-1)], [300, 0]);
+    audioEngine.releaseGatedVoice(id, t + 0.5);
+    assert.equal(curves().length, 2, 'the release is scheduled once');
+    const killed = audioEngine.triggerPad('A1', { gated: true, modulators: [env] });
+    audioEngine.killVoiceAt(killed, t + 0.5);
+    assert.equal(audioEngine.activeVoices.get(killed).source.detune.events.filter((event) => event[0] === 'curve').length, 1,
+      'KIL cuts the note without a mod release');
+  } finally {
+    delete globalThis.window;
+  }
+});

@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 const compiled = ts.transpileModule(await readFile(new URL('../src/audio/modulation.ts', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { ahdValue, volumeFactor, buildModCurves, resonanceToQ, lfoShapeValue, lfoValue, MAX_LFO_WINDOW_SECONDS } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const { ahdValue, volumeFactor, buildModCurves, resonanceToQ, lfoShapeValue, lfoValue, MAX_LFO_WINDOW_SECONDS, applyModRowCommands, buildModReleaseCurves, amountAt, MIN_MOD_RELEASE_SECONDS } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 
 test('AHD envelope shape and destination maths (Stage 4.3a)', () => {
   assert.deepEqual([0, 0.05, 0.1, 0.2, 0.3, 0.35, 0.4, 1].map((t) => Math.round(ahdValue(t, 0.1, 0.1, 0.2) * 1000) / 1000),
@@ -71,3 +71,48 @@ test('LFO shapes, triggers and curves (Stage 4.3b)', () => {
   assert.equal(mixed[0].values[0], 9000, 'and add: (1 + 0.5) x 5 octaves');
 });
 
+
+test('envelope SU holds while the note is held and RE falls on let-go (Stage 4.4e-5)', () => {
+  assert.equal(ahdValue(0.3, 0.1, 0.1, 0.2, 0.5), 0.75, 'decay falls toward the sustain level');
+  assert.equal(ahdValue(5, 0.1, 0.1, 0.2, 0.5), 0.5, 'then holds at sustain');
+  assert.equal(ahdValue(5, 0.1, 0.1, 0.2), 0, 'SU 0 is the old AHD');
+  const env = { destination: 'pitch', amount: 1, attack: 0, hold: 0, decay: 0.2, sustain: 0.5, release: 0.3 };
+  const curves = buildModCurves([env]);
+  assert.equal(curves[0].duration, 0.2, 'the main curve ends where the sustain starts');
+  assert.equal(curves[0].values.at(-1), 600, 'it ends on the sustain (half of 1200 cents)');
+  const [release] = buildModReleaseCurves([env], curves);
+  assert.equal(release.notBefore, 0.2, 'the release waits for the main curve (Safari cannot cut a curve)');
+  assert.equal(release.duration, 0.3);
+  assert.deepEqual([release.values[0], release.values.at(-1)], [600, 0], 'from sustain to nothing over RE');
+  assert.equal(buildModReleaseCurves([{ ...env, release: 0 }], curves)[0].duration, MIN_MOD_RELEASE_SECONDS, 'RE 0 still fades without a click');
+  assert.equal(buildModReleaseCurves([{ ...env, sustain: 0 }], buildModCurves([{ ...env, sustain: 0 }])).length, 0, 'no sustain, no release');
+  const lfo = { kind: 'lfo', destination: 'pitch', amount: 0.2, shape: 'sin', trigger: 'retrig', period: 0.5, seed: 1 };
+  const mixed = [env, lfo];
+  assert.equal(buildModReleaseCurves(mixed, buildModCurves(mixed, 0, { noteStart: 0, lfoWindow: 2 })).length, 0,
+    'a destination with an LFO keeps its LFO curve and gets no release');
+});
+
+test('table EA/LA rows change amounts and ET/LT rows restart, inside the one curve (Stage 4.4e-5)', () => {
+  const env = { slot: 0, destination: 'pitch', amount: 0.5, attack: 0, hold: 0.1, decay: 0 };
+  const lfo = { kind: 'lfo', slot: 1, destination: 'pan', amount: 0, shape: 'square-up', trigger: 'free', period: 1, seed: 1 };
+  const rows = [
+    { offset: 0.2, mod: [{ slot: 0, kind: 'env', amount: 25 }, { slot: 0, kind: 'env', amount: 25 }, { slot: 1, kind: 'lfo', amount: 40 }] },
+    { offset: 0.3, mod: [{ slot: 0, kind: 'env', restartAfter: 0.05 }, { slot: 1, kind: 'lfo', restartAfter: 0 }] },
+    { offset: 0.4, mod: [{ slot: 1, kind: 'env', amount: 100 }] },
+  ];
+  const [e, l] = applyModRowCommands([env, lfo], rows);
+  assert.deepEqual(e.amountChanges, [{ at: 0.2, amount: 1 }], 'two EAs in one row add (Stack) on top of the slot amount');
+  assert.deepEqual(e.restarts, [0.35], 'ET restarts XX after the row');
+  assert.deepEqual(l.amountChanges, [{ at: 0.2, amount: 0.4 }], 'LA raises a 0% LFO; an EA aimed at an LFO slot does nothing');
+  assert.equal(amountAt(e, 0.1), 0.5);
+  assert.equal(amountAt(e, 0.25), 1);
+  const pitch = buildModCurves([e]).find((curve) => curve.destination === 'pitch');
+  assert.ok(Math.abs(pitch.duration - 0.45) < 1e-9, 'the curve runs to the end of the restarted envelope');
+  const at = (t) => pitch.values[Math.round((t / pitch.duration) * (pitch.values.length - 1))];
+  assert.equal(at(0.05), 600, 'first pluck at the slot amount');
+  assert.equal(at(0.25), 0, 'the envelope has ended before the restart');
+  assert.equal(at(0.4), 1200, 'ET re-plucks it at the new EA amount');
+  const pan = buildModCurves([l], 0, { noteStart: 0, lfoWindow: 1 }).find((curve) => curve.destination === 'pan');
+  assert.ok(pan, 'a 0% LFO raised by LA makes a curve');
+  assert.deepEqual(applyModRowCommands([env], []), [env], 'no mod rows changes nothing');
+});

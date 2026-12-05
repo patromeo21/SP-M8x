@@ -21,6 +21,7 @@ import {
   noteWindowSeconds,
   tableRowToModulation,
   soundOffsets,
+  modCommands,
   toNoteCommand,
   toPunchInCommand,
   toVoiceFxCommand,
@@ -275,6 +276,14 @@ export class TrackerBridge {
       [voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)],
       [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
     ]);
+    // Mod commands (Stage 4.4e-5): the step's EA/LA add to the slot amounts for this hit.
+    const phraseMod = modCommands([
+      [voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)],
+      [voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)],
+      [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
+    ], tickSeconds).flatMap((command) => (command.amount !== undefined
+      ? [{ slot: command.slot, kind: command.kind, amount: command.amount }]
+      : []));
     const delayTicks = noteCommand('DEL')?.value ?? 0;
     const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP + delayTicks * tickSeconds;
 
@@ -374,7 +383,7 @@ export class TrackerBridge {
       lowpassHz: Math.max(80, Math.min(20000, instrument.lowpassHz * 2 ** (phraseSound?.lowpassOctaves ?? 0))),
       highpassHz: Math.max(20, Math.min(8000, instrument.highpassHz * 2 ** (phraseSound?.highpassOctaves ?? 0))),
       resonance: Math.max(0, Math.min(1, instrument.resonance + (phraseSound?.resonance ?? 0))),
-      modulators: resolveModulators(instrument, projectController.getState().settings.bpm),
+      modulators: resolveModulators(instrument, projectController.getState().settings.bpm, undefined, phraseMod),
       chokeGroup: padData?.chokeGroup ?? null,
     };
     const voiceId = audioEngine.triggerPad(padId, triggerOptions);

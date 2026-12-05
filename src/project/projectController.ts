@@ -69,8 +69,16 @@ export const SOUND_COMMAND_RANGES: Readonly<Record<SoundCommandCode, readonly [n
   VOL: [-127, 127], PIT: [-48, 48], FIN: [-100, 100], PAN: [-64, 64], LPF: [-127, 127], HPF: [-127, 127], RES: [-127, 127],
 };
 const isSoundCommand = (code: unknown): code is SoundCommandCode => typeof code === 'string' && code in SOUND_COMMAND_RANGES;
+/**
+ * Mod commands (Stage 4.4e-5), allowed in any FX cell: EA1-4 / LA1-4 add -100..100 % to an
+ * envelope / LFO slot's amount; ET1-4 / LT1-4 restart that envelope / LFO XX ticks after a table row.
+ */
+export type ModCommandCode = `${'EA' | 'LA' | 'ET' | 'LT'}${1 | 2 | 3 | 4}`;
+const isModCommand = (code: unknown): code is ModCommandCode => typeof code === 'string' && /^(EA|LA|ET|LT)[1-4]$/.test(code);
+const modCommandRange = (code: ModCommandCode): readonly [number, number] => (code[1] === 'A' ? [-100, 100] : [0, 255]);
 /** Codes any FX cell may hold besides its own column's codes. */
-const anyCellCode = (code: unknown): boolean => typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code));
+const anyCellCode = (code: unknown): boolean =>
+  typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 export type PhraseLength = 16 | 32 | 64;
 
@@ -94,9 +102,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -136,11 +144,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode;
+  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode;
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -260,6 +268,8 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
     ? [-24, 24]
     : isSoundCommand(code)
       ? SOUND_COMMAND_RANGES[code]
+      : isModCommand(code)
+      ? modCommandRange(code)
       : typeof code === 'string' && NOTE_COMMAND_CODES.has(code)
       ? [0, 255]
       : code === undefined || code === null
@@ -268,21 +278,23 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | '' | undefined {
+type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode;
+
+function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | AnyCellCode | '' | undefined {
   if (code === undefined) return undefined;
   if (typeof code !== 'string') throw new Error('Invalid FX1/FX2 opcode.');
   if (code === '' || code === '00') return '';
   if (code === 'DR') return 'OFF';
-  if (anyCellCode(code)) return code as NoteCommandCode | SoundCommandCode;
+  if (anyCellCode(code)) return code as AnyCellCode;
   if (!VOICE_SLOT_CODES.has(code)) throw new Error(`Invalid FX1/FX2 opcode: ${code}`);
   return code as VoiceSlotFxCode;
 }
 
-function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | '' | undefined {
+function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | AnyCellCode | '' | undefined {
   if (code === undefined) return undefined;
   if (typeof code !== 'string') throw new Error('Invalid FX3 punch-in opcode.');
   if (code === '' || code === '00') return '';
-  if (anyCellCode(code)) return code as NoteCommandCode | SoundCommandCode;
+  if (anyCellCode(code)) return code as AnyCellCode;
   if (!PUNCH_IN_SLOT_CODES.has(code)) throw new Error(`Invalid FX3 punch-in opcode: ${code}`);
   return code as PunchInSlotFxCode;
 }

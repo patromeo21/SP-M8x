@@ -52,22 +52,23 @@ test('instrument labels run iA1-iH16 and values are validated (Stage 4.1a)', asy
     { type: 'ahd', destination: 'pan', amount: 100, attackTicks: 0, holdTicks: 4, decayTicks: 0 },
   ] };
   assert.deepEqual(resolveModulators(withMods, 120), [
-    { destination: 'pitch', amount: -0.25, attack: 0.125, hold: 0, decay: 0.25 },
-    { destination: 'pan', amount: 1, attack: 0, hold: 0.0625, decay: 0 },
-  ]);
+    { slot: 0, destination: 'pitch', amount: -0.25, attack: 0.125, hold: 0, decay: 0.25, sustain: 0, release: 0 },
+    { slot: 2, destination: 'volume', amount: 0, attack: 0, hold: 0, decay: 0.125, sustain: 0, release: 0 },
+    { slot: 3, destination: 'pan', amount: 1, attack: 0, hold: 0.0625, decay: 0, sustain: 0, release: 0 },
+  ], 'a 0% slot stays so a table EA row can raise it (Stage 4.4e-5)');
   assert.deepEqual(resolveModulators(withMods, 60)[0].attack, 0.25, 'times follow the tempo');
   assert.deepEqual(resolveModulators(fresh, Number.NaN), [], 'no active slots needs no tempo');
   // Stage 4.3b: LFO slots. Slots saved by 4.3a (no LFO fields) get LFO defaults.
   const saved43a = validateModSlot({ type: 'ahd', destination: 'pan', amount: 10, attackTicks: 0, holdTicks: 0, decayTicks: 4 });
   assert.deepEqual([saved43a.lfoShape, saved43a.lfoTrigger, saved43a.lfoPeriodTicks], ['tri', 'retrig', 32]);
   const lfoSlot = { type: 'lfo', destination: 'lowpass', amount: -40, attackTicks: 0, holdTicks: 0, decayTicks: 16,
-    lfoShape: 'square-down', lfoTrigger: 'free', lfoPeriodTicks: 64 };
+    sustain: 0, releaseTicks: 0, lfoShape: 'square-down', lfoTrigger: 'free', lfoPeriodTicks: 64 };
   assert.deepEqual(validateModSlot(lfoSlot), lfoSlot);
   assert.throws(() => validateModSlot({ ...lfoSlot, lfoShape: 'drunk' }), /LFO shape/);
   assert.throws(() => validateModSlot({ ...lfoSlot, lfoTrigger: 'sync' }), /LFO trigger/);
   assert.throws(() => validateModSlot({ ...lfoSlot, lfoPeriodTicks: 0 }), /LFO rate/);
   assert.deepEqual(resolveModulators({ modSlots: [lfoSlot] }, 120, 7), [{
-    kind: 'lfo', destination: 'lowpass', amount: -0.4, shape: 'square-down', trigger: 'free', period: 1, seed: 7,
+    kind: 'lfo', slot: 0, destination: 'lowpass', amount: -0.4, shape: 'square-down', trigger: 'free', period: 1, seed: 7,
   }], '64 ticks at 120 BPM is a two-beat cycle (1 s)');
 });
 
@@ -118,7 +119,7 @@ test('old projects move pad volume and envelope into instruments once, with a ba
     assert.throws(() => projectController.setPadModSlot('A1', 4, { type: 'ahd' }), /slot/);
     assert.throws(() => projectController.setPadModSlot('A1', 0, { amount: 500 }), /amount/);
     assert.deepEqual(projectController.getPadInstrument('A1').modSlots[2],
-      { type: 'ahd', destination: 'lowpass', amount: 60, attackTicks: 0, holdTicks: 0, decayTicks: 32, lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 32 });
+      { type: 'ahd', destination: 'lowpass', amount: 60, attackTicks: 0, holdTicks: 0, decayTicks: 32, sustain: 0, releaseTicks: 0, lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 32 });
     assert.equal(projectController.getPadInstrument('B1').modSlots[2].type, 'off', 'slots belong to one instrument');
     const saved = JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1'));
     assert.deepEqual([saved.sampler.instruments[0].fineTune, saved.sampler.instruments[0].pan, saved.sampler.instruments[0].volume], [-25, 0.5, 0.9]);
