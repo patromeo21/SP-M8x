@@ -16,7 +16,7 @@ import { FINE_TUNE_LIMIT_CENTS, HIGHPASS_RANGE_HZ, LOWPASS_RANGE_HZ, instrumentL
 import { audioEngine } from '../audio/audioEngine';
 import { normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
-import { SLICE_PAGES, padSliceNumber, sliceIfPresent } from './sliceMapping';
+import { SLICE_NOTES_ROOT_OFFSET, SLICE_PAGES, padSliceNumber, sliceIfPresent } from './sliceMapping';
 import { PerformanceDeckControls } from '../fx/PerformanceDeckControls';
 import { FxStrip } from '../fx/FxStrip';
 import { AudioWaveformCanvas, type AudioWaveformCanvasProps } from './AudioWaveformCanvas';
@@ -624,7 +624,11 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           sliActive={effectiveSliActive || selectedPadSliEnabled}
           setSliActive={handleSetSliActive}
           sliceNotes={selectedPadSliceNotes}
-          setSliceNotes={(on) => projectController.updatePadMetadata(selectedPadId, { sliceNotes: on })}
+          setSliceNotes={(on) => {
+            projectController.updatePadMetadata(selectedPadId, { sliceNotes: on });
+            // NOTES on: the CHR keys start at C-1, so the first key plays slice 1 (Stage 4.5c).
+            if (on) padBank.setChromaticRootOffset(SLICE_NOTES_ROOT_OFFSET);
+          }}
           slicePage={slicePage}
           setSlicePage={(page) => setSlicePage(Math.max(0, Math.min(SLICE_PAGES - 1, page)))}
         />

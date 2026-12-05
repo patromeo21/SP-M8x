@@ -8,6 +8,7 @@ import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
 import { noteSliceNumber, sliceIfPresent } from '../sampler/sliceMapping';
+import { applySampleCommands, samplerCommands } from './samplerCommands';
 import {
   projectController,
   type TableStep,
@@ -301,6 +302,12 @@ export class TrackerBridge {
     ], tickSeconds).flatMap((command) => (command.amount !== undefined
       ? [{ slot: command.slot, kind: command.kind, amount: command.amount }]
       : []));
+    // Sampler commands (Stage 4.5c): SLI, STA, LEN, LOP, PLY for this hit.
+    const sampleCmd = samplerCommands([
+      [voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)],
+      [voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)],
+      [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
+    ]);
     const delayTicks = noteCommand('DEL')?.value ?? 0;
     const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP + delayTicks * tickSeconds;
 
@@ -324,7 +331,14 @@ export class TrackerBridge {
 
     // SLICE NOTES (Stage 4.5b): the note picks a slice (C-1 = 1) and plays it at its own pitch;
     // a note past the last slice plays nothing. A step's own slice number still wins.
-    const explicitSlice = step.sliceIndex ?? event?.sliceIndex;
+    // An SLI command picks the slice for this hit; past the last slice it plays nothing (Stage 4.5c).
+    const commandSlice = sampleCmd.sli;
+    if (commandSlice !== undefined) {
+      const markers = settings?.sliceMarkers;
+      const sliceCount = Array.isArray(markers) && markers.length >= 2 ? markers.length - 1 : 0;
+      if (sliceIfPresent(commandSlice, sliceCount) === null) return;
+    }
+    const explicitSlice = commandSlice ?? step.sliceIndex ?? event?.sliceIndex;
     let noteSlice: number | undefined;
     if (projectController.getState().sampler.pads[padId]?.sliceNotes && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
       const markers = settings?.sliceMarkers;
@@ -341,7 +355,7 @@ export class TrackerBridge {
       (event?.playMode !== undefined
         ? legacyMode === 'gate' ? 'gate' : 'one-shot'
         : settings?.triggerMode ?? (legacyMode === 'gate' ? 'gate' : 'one-shot'));
-    const plyMode = event?.plyMode ?? (event?.playMode === undefined ? settings?.plyMode : undefined) ??
+    const plyMode = sampleCmd.ply ?? event?.plyMode ?? (event?.playMode === undefined ? settings?.plyMode : undefined) ??
       (legacyMode === 'loop'
         ? isReversed ? 'rev-loop' : 'fwd-loop'
         : legacyMode === 'reverse' || isReversed ? 'rev' : 'fwd');
@@ -356,8 +370,12 @@ export class TrackerBridge {
     if (!range) return;
 
     const sampleRate = buffer.sampleRate || ctx.sampleRate || 44100;
-    const startFrame = Math.max(0, Math.min(buffer.length - 1, range.start));
-    const endFrame = Math.max(startFrame + 1, Math.min(buffer.length, range.end));
+    const baseStart = Math.max(0, Math.min(buffer.length - 1, range.start));
+    const baseEnd = Math.max(baseStart + 1, Math.min(buffer.length, range.end));
+    // STA / LEN / LOP move the start, length and loop point inside the hit (Stage 4.5c).
+    const trimmed = applySampleCommands(baseStart, baseEnd, sampleCmd);
+    const startFrame = trimmed.start;
+    const endFrame = trimmed.end;
 
     const padData = projectController.getState().sampler.pads[padId];
     const instrument = projectController.getPadInstrument(padId);
@@ -394,9 +412,9 @@ export class TrackerBridge {
       volume: Math.max(0, Math.min(1, velocityNorm + (phraseSound?.volume ?? 0))),
       semitoneOffset: (settings?.pitch ?? 0) + semitoneOffset + (phraseSound?.semitones ?? 0),
       plyMode,
-      loopStartFrame: sliceIndex !== undefined
+      loopStartFrame: trimmed.loopStart ?? (sliceIndex !== undefined || sampleCmd.sta !== undefined
         ? startFrame
-        : event ? event.loopStartFrame : settings?.loopStartFrame,
+        : event ? event.loopStartFrame : settings?.loopStartFrame),
       loop: plyMode.endsWith('-loop'),
       reverse: plyMode.startsWith('rev'),
       scheduledTime: when,

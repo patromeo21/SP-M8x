@@ -696,3 +696,34 @@ test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the las
     trackerBridge.setPadSettingsProvider(null);
   }
 });
+
+test('phrase SLI / STA / LEN / LOP / PLY shape the hit (Stage 4.5c)', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  const hits = [];
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { hits.push(options); return 'voice'; };
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({ sliceMarkers: [0, 25, 50, 75, 100], plyMode: 'fwd' }));
+    const play = (step) => {
+      hits.length = 0;
+      trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', ...step }, 1, 0, undefined, 0.125, false, 0);
+      return hits[0] ? { start: hits[0].sliceStart, end: hits[0].sliceEnd, ply: hits[0].plyMode, loop: hits[0].loopStartFrame } : null;
+    };
+    assert.deepEqual(play({ fx: 'SLI', fxValue: 3 }), { start: 0.5, end: 0.75, ply: 'fwd', loop: 50 }, 'SLI 3');
+    assert.equal(play({ fx: 'SLI', fxValue: 5 }), null, 'SLI past the last slice is silent');
+    assert.deepEqual(play({ fx: 'STA', fxValue: 128, fx2: 'PLY', fx2Value: 1 }), { start: 0.5, end: 1, ply: 'rev', loop: 50 }, 'STA halfway, reversed');
+    assert.deepEqual(play({ fx: 'SLI', fxValue: 1, fx2: 'LEN', fx2Value: 102, fx3: 'LOP', fx3Value: 128 }), { start: 0, end: 0.1, ply: 'fwd', loop: 5 },
+      'slice 1, 40% of it, loop point halfway');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});

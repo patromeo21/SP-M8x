@@ -83,9 +83,16 @@ const modCommandRange = (code: ModCommandCode): readonly [number, number] => (co
 export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'SED';
 const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'SED';
+/** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
+export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
+const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
+  SLI: [1, 128], STA: [0, 255], LEN: [1, 255], LOP: [0, 255], PLY: [0, 3],
+};
+const isSamplerCommand = (code: unknown): code is SamplerCommandCode => typeof code === 'string' && code in SAMPLER_COMMAND_RANGES;
 /** Codes any FX cell may hold besides its own column's codes. */
 const anyCellCode = (code: unknown): boolean =>
-  typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code) || isVariationCommand(code));
+  typeof code === 'string' &&
+  (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code) || isVariationCommand(code) || isSamplerCommand(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 /** Phrase lengths in steps; 48 (3 bars) added in Stage 4.4e-6d. */
 export type PhraseLength = 16 | 32 | 48 | 64;
@@ -112,9 +119,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -154,11 +161,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
+  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -282,6 +289,8 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
       ? SOUND_COMMAND_RANGES[code]
       : isModCommand(code)
       ? modCommandRange(code)
+      : isSamplerCommand(code)
+      ? SAMPLER_COMMAND_RANGES[code]
       : (typeof code === 'string' && NOTE_COMMAND_CODES.has(code)) || isVariationCommand(code)
       ? [0, 255]
       : code === undefined || code === null
@@ -290,7 +299,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode;
+type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode;
 
 function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | AnyCellCode | '' | undefined {
   if (code === undefined) return undefined;

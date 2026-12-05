@@ -14,6 +14,8 @@ export const PADS_PER_SLICE_PAGE = 64;
 export const SLICE_PAGES = MAX_SLICES / PADS_PER_SLICE_PAGE;
 /** Semitones from C-4 (offset 0) down to C-1, the M8's slice 1. */
 const C_MINUS_1_OFFSET = -36;
+/** Where the CHR root jumps when SLICE NOTES turns on, so the first key is slice 1. */
+export const SLICE_NOTES_ROOT_OFFSET = C_MINUS_1_OFFSET;
 
 /** Slice number (1-128) for a pad in SLI mode, or null for a pad id it can't read. */
 export function padSliceNumber(padId: string, page = 0): number | null {
