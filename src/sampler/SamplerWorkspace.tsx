@@ -3,7 +3,7 @@
  * SamplerWorkspace.tsx — Sampler view with workbench above the pad bank
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BANKS, type PadBankApi, type PadSlot } from './usePadBank';
 import { chopToBankReplacingSingleSource } from './chopToBank';
 import { encodePcm16Wav } from './encodeWav';
@@ -192,6 +192,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
 
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
   const selectedPadSliceNotes = Boolean(selectedPad?.sliceNotes);
+  // CHR root before NOTES moved it to C-1, so turning NOTES off can put it back.
+  const rootBeforeNotes = useRef<number | null>(null);
   /** SLI page (Stage 4.5b): page 1 = slices 1-64 across banks A-D, page 2 = 65-128. */
   const [slicePage, setSlicePage] = useState(0);
   const selectedPadSliceCount = getSliceCountFromMarkers(selectedPadSlot?.sliceMarkers);
@@ -650,7 +652,14 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           setSliceNotes={(on) => {
             projectController.updatePadMetadata(selectedPadId, { sliceNotes: on });
             // NOTES on: the CHR keys start at C-1, so the first key plays slice 1 (Stage 4.5c).
-            if (on) padBank.setChromaticRootOffset(SLICE_NOTES_ROOT_OFFSET);
+            if (on) {
+              if (padBank.chromaticRootOffset !== SLICE_NOTES_ROOT_OFFSET) rootBeforeNotes.current = padBank.chromaticRootOffset;
+              padBank.setChromaticRootOffset(SLICE_NOTES_ROOT_OFFSET);
+            } else if (padBank.chromaticRootOffset === SLICE_NOTES_ROOT_OFFSET) {
+              // NOTES off: back to where the root was (C-4 if unknown), unless it was moved since.
+              padBank.setChromaticRootOffset(rootBeforeNotes.current ?? 0);
+              rootBeforeNotes.current = null;
+            }
           }}
           padLinks={padLinks}
           multiActive={multiActive}

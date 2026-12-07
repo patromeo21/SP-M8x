@@ -80,6 +80,9 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   const effectivePlayMode: PadPlayMode = padPlayMode === ('CHORD' as PadPlayMode) ? 'BANK_64' : padPlayMode;
   const bankPadIds = useMemo(() => getBankPadIds(activeBank), [activeBank]);
   const selectedSlot = slots[selectedPadId];
+  // NOTES needs slices: greyed and shown off on a pad with none (smoke test 2026-12-07).
+  const selectedHasSlices = Boolean(selectedSlot?.sliceMarkers && selectedSlot.sliceMarkers.length >= 3);
+  const notesOn = sliceNotes && selectedHasSlices;
   const selectedPadPitch = clampPitchSemitones(selectedSlot?.pitch ?? 0);
 
   useEffect(() => {
@@ -356,10 +359,10 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
               className="compact-block-button px-2 py-0.5 font-bold text-cyan-300">PG {slicePage + 1}</button>
           )}
           {setSliceNotes && (
-            <button type="button" aria-pressed={sliceNotes} disabled={!selectedPadId}
-              aria-label={`Slice notes ${sliceNotes ? 'on' : 'off'} for ${selectedPadId}: notes from C-1 play slices`}
-              onClick={() => setSliceNotes(!sliceNotes)}
-              className={`compact-block-button px-2 py-0.5 font-bold disabled:opacity-40 ${sliceNotes ? 'bg-amber-900 text-amber-200' : 'text-zinc-400'}`}>NOTES</button>
+            <button type="button" aria-pressed={notesOn} disabled={!selectedPadId || !selectedHasSlices}
+              aria-label={selectedHasSlices ? `Slice notes ${notesOn ? 'on' : 'off'} for ${selectedPadId}: notes from C-1 play slices` : `Slice notes need slices: ${selectedPadId} has none`}
+              onClick={() => setSliceNotes(!notesOn)}
+              className={`compact-block-button px-2 py-0.5 font-bold disabled:opacity-40 ${notesOn ? 'bg-amber-900 text-amber-200' : 'text-zinc-400'}`}>NOTES</button>
           )}
           <div className="flex items-center gap-0.5 ml-1" aria-label="Pad semitone pitch">
             <button type="button" disabled={!storageReady || !selectedPadId} aria-label="Tune selected pad pitch down 1 semitone" onClick={() => adjustSelectedPadPitch(-1)} className="px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-300 disabled:opacity-40">-</button>

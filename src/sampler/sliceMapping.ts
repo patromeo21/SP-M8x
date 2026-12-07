@@ -53,7 +53,8 @@ export function plannedSlice(input: {
 }): number | null | undefined {
   if (input.commandSlice !== undefined) return sliceIfPresent(input.commandSlice, input.sliceCount);
   if (input.storedSlice !== undefined) return input.storedSlice;
-  if (input.sliceNotes && input.noteOffset !== undefined) {
+  // SLICE NOTES only counts on a pad that has slices.
+  if (input.sliceNotes && input.sliceCount >= 1 && input.noteOffset !== undefined) {
     return sliceIfPresent(noteSliceNumber(input.noteOffset), input.sliceCount);
   }
   return undefined;

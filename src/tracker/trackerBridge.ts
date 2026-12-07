@@ -416,9 +416,11 @@ export class TrackerBridge {
     }
     const explicitSlice = commandSlice ?? step.sliceIndex ?? event?.sliceIndex;
     let noteSlice: number | undefined;
-    if (projectController.getState().sampler.pads[padId]?.sliceNotes && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
-      const markers = settings?.sliceMarkers;
-      const sliceCount = Array.isArray(markers) && markers.length >= 2 ? markers.length - 1 : 0;
+    const noteMarkers = settings?.sliceMarkers;
+    const noteSliceCount = Array.isArray(noteMarkers) && noteMarkers.length >= 2 ? noteMarkers.length - 1 : 0;
+    // SLICE NOTES only counts on a pad that has slices; with none, notes play the whole sample as usual.
+    if (projectController.getState().sampler.pads[padId]?.sliceNotes && noteSliceCount >= 1 && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
+      const sliceCount = noteSliceCount;
       const slice = sliceIfPresent(noteSliceNumber(noteToSemitoneOffset(note)), sliceCount);
       if (slice === null) return;
       noteSlice = slice;
