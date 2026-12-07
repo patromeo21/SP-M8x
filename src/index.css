@@ -157,14 +157,17 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   font-size: 9px;
   color: #a1a1aa;
 }
-.control-block select, .compact-block-button, .bank-block {
-  border: 1px solid #3f3f46;
-  border-radius: 0;
-  min-height: 28px;
-  background: #09090b;
-  padding: 2px 6px;
-  color: #d4d4d8;
-  font: inherit;
+/* In the components layer so a button's own on/off colour utilities win (smoke test 2026-12-06). */
+@layer components {
+  .control-block select, .compact-block-button, .bank-block {
+    border: 1px solid #3f3f46;
+    border-radius: 0;
+    min-height: 28px;
+    background: #09090b;
+    padding: 2px 6px;
+    color: #d4d4d8;
+    font: inherit;
+  }
 }
 .compact-block-button[aria-expanded="true"], .bank-block[aria-pressed="true"] {
   border-color: var(--accent-phrase);
@@ -657,7 +660,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   font-weight: bold;
 }
 
-.wave-precision { left: 48px; }
+.wave-precision { right: 4px; }
 .wave-zoom {
   position: absolute;
   z-index: 3;

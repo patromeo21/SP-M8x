@@ -22,7 +22,9 @@ import {
 import { DEFAULT_TABLE_LENGTH, MAX_TABLE_ROWS, instrumentTableLength } from '../project/instruments';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
-const buttonClass = 'border border-zinc-700 px-2 py-1 text-zinc-300 shrink-0';
+// Coloured buttons use toolButton alone, so the grey default never fights their colour.
+const toolButton = 'border px-2 py-1 shrink-0';
+const buttonClass = `${toolButton} border-zinc-700 text-zinc-300`;
 const ROWS_PER_PAGE = 16;
 
 const GRID: React.CSSProperties = {
@@ -236,7 +238,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
             <option key={index} value={index}>{index + 1} · {index * ROWS_PER_PAGE + 1}-{Math.min((index + 1) * ROWS_PER_PAGE, length)}</option>
           ))}
         </select></label>
-        <button type="button" aria-pressed={follow} className={`${buttonClass} ${follow ? 'border-amber-400/80 text-amber-300' : ''}`}
+        <button type="button" aria-pressed={follow} className={`${follow ? `${toolButton} border-amber-400/80 text-amber-300` : buttonClass}`}
           onClick={() => setFollow((value) => !value)}>FOLLOW</button>
         <span role="status" aria-label="Table playheads" className={`tabular-nums text-[11px] ${playing ? 'text-zinc-100' : 'text-zinc-500'}`}>
           {playing ? '▶' : '■'}{' '}
@@ -251,7 +253,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           </span>
         )}
         {onAudition && auditionPadId && (
-          <button type="button" className={`${buttonClass} border-emerald-500/70 text-emerald-300`}
+          <button type="button" className={`${toolButton} border-emerald-500/70 text-emerald-300`}
             aria-label={`Audition ${padName} with its table`} onClick={() => onAudition(auditionPadId)}>
             AUDITION
           </button>

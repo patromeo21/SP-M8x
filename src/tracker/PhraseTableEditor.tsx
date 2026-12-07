@@ -16,6 +16,7 @@ import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
+import { defaultPatternSeed } from './variation';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
@@ -36,7 +37,9 @@ import {
 } from '../table/tableWindowState';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
-const buttonClass = 'border border-zinc-700 px-2 py-1 text-zinc-300 shrink-0';
+// Coloured buttons use toolButton alone, so the grey default never fights their colour.
+const toolButton = 'border px-2 py-1 shrink-0';
+const buttonClass = `${toolButton} border-zinc-700 text-zinc-300`;
 const notes = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 const noteName = (midi: number) => `${notes[midi % 12]}${Math.floor(midi / 12) - 1}`;
 const stepNumber = (stepIndex: number) => String(stepIndex + 1).padStart(2, '0');
@@ -158,6 +161,17 @@ export function PhraseTableEditor({
   const state = projectController.getState();
   const patternIndex = state.settings.activePatternIndex;
   const pattern = state.tracker.patterns[patternIndex];
+  // RE-ROLL is one-shot: a short amber flash plus the seed's last two hex digits show it changed.
+  const [rerollFlash, setRerollFlash] = useState(false);
+  const rerollTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (rerollTimer.current !== null) window.clearTimeout(rerollTimer.current); }, []);
+  const seedTag = ((pattern.seed ?? defaultPatternSeed(patternIndex)) & 0xff).toString(16).toUpperCase().padStart(2, '0');
+  const reroll = () => {
+    projectController.setPatternSeed(patternIndex);
+    setRerollFlash(true);
+    if (rerollTimer.current !== null) window.clearTimeout(rerollTimer.current);
+    rerollTimer.current = window.setTimeout(() => { rerollTimer.current = null; setRerollFlash(false); }, 450);
+  };
   const tables = projectController.getTables();
   const selectedFree = typeof tableView === 'number' ? tables.find((item) => item.id === tableView) : undefined;
   const freeIsGrid = selectedFree !== undefined && (selectedFree.start ?? 'grid') === 'grid';
@@ -288,10 +302,11 @@ export function PhraseTableEditor({
               onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
               {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
             </select></label>
-            <button type="button" className={buttonClass} aria-label="Re-roll this phrase's random seed (CHA, NTH, RND)"
+            <button type="button" className={rerollFlash ? `${toolButton} border-amber-400 bg-amber-900/60 text-amber-200` : buttonClass}
+              aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`}
               title={pattern.seed === undefined ? 'Seed: default' : `Seed ${pattern.seed.toString(16).toUpperCase().padStart(8, '0')}`}
-              onClick={() => projectController.setPatternSeed(patternIndex)}>RE-ROLL</button>
-            <button type="button" className={`${buttonClass} border-amber-500/70 text-amber-300`}
+              onClick={reroll}>RE-ROLL · {seedTag}</button>
+            <button type="button" className={`${toolButton} border-amber-500/70 text-amber-300`}
               aria-label={selectedClearPadIds.length > 0 ? 'Clear selected pads in phrase' : 'Clear full phrase'}
               disabled={transportBusy} onClick={handleClearPhrase}>
               {selectedClearPadIds.length > 0 ? `CLR PHR (${selectedClearPadIds.length})` : 'CLR PHR'}
@@ -334,7 +349,7 @@ export function PhraseTableEditor({
               );
             })()}
             {freeIsGrid && (<>
-            <button type="button" className={`${buttonClass} border-amber-500/70 text-amber-300`}
+            <button type="button" className={`${toolButton} border-amber-500/70 text-amber-300`}
               aria-label={selectedClearPadIds.length > 0 ? 'Clear table for selected pads' : 'Clear full table'}
               disabled={!table} onClick={handleClearTable}>
               {selectedClearPadIds.length > 0 ? `CLR TBL (${selectedClearPadIds.length})` : 'CLR TBL'}
@@ -726,7 +741,7 @@ function PhraseRows({
           <button type="submit" className={buttonClass}>APPLY</button>
         </form>}
         {Array.from({ length: pageCount }, (_, index) => <button key={index} type="button"
-          className={`${buttonClass} ${page === index ? 'border-cyan-400 text-cyan-300' : ''}`}
+          className={`${page === index ? `${toolButton} border-cyan-400 text-cyan-300` : buttonClass}`}
           aria-label={`Phrase page ${index + 1}${activeStep >= index * 16 && activeStep < (index + 1) * 16 ? ', playing' : ''}`}
           onClick={() => setPage(index)}>{stepNumber(index * 16)}-{stepNumber(index * 16 + 15)}</button>)}
         {transportBusy && <span className="text-amber-300">Stop to change instrument assignments.</span>}
