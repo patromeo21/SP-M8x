@@ -92,8 +92,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     setDeleteMode(false);
     setSelectedForDelete([]);
     setConfirmPending(false);
-    setCopySourcePadId(null);
-    setCopyTargetPadIds([]);
+    // COPY stays armed across banks so a pad can be pasted onto another bank.
   }, [activeBank]);
 
   const setEraseState = useCallback((held: boolean, targetPadId?: string | null) => {
