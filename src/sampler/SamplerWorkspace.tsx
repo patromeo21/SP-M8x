@@ -108,9 +108,10 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const handleDeletePads = useCallback<PadBankApi['deletePads']>(
     async (padIds) => {
       await padBank.deletePads(padIds);
-      resetPadsAdsr(padIds, 'pad-cleared');
+      // Deleting the sample gives a fresh pad: whole sound to defaults, link ended, hits removed (2026-12-07).
+      for (const padId of padIds) projectController.resetPadSound(padId);
     },
-    [padBank, resetPadsAdsr],
+    [padBank],
   );
 
   const handleLoadSample = useCallback<PadBankApi['loadSample']>(

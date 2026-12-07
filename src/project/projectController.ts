@@ -954,6 +954,31 @@ class ProjectController {
     this.notify();
   }
 
+  /**
+   * Deleting a pad's sample gives a fresh pad, SP-style (decision 2026-12-07): its whole sound goes back to
+   * defaults, its link ends, and its hits are removed from every pattern. Pads linked to it keep the sound
+   * as their own copy. Like deleting the sample itself, this is not undoable (no undo snapshot holds sounds).
+   */
+  public resetPadSound(padId: string): void {
+    this.assertWritable();
+    const map = this.state.sampler.padInstruments;
+    const own = padIdToInstrumentId(padId);
+    const pad = this.state.sampler.pads[padId];
+    if (own === null || !(padId in map) || !pad) throw new Error('Invalid pad ID.');
+    const instruments = this.state.sampler.instruments;
+    for (const [otherId, shared] of Object.entries(map)) {
+      const otherOwn = padIdToInstrumentId(otherId);
+      if (otherId === padId || shared !== own || otherOwn === null) continue;
+      instruments[otherOwn] = { ...structuredClone(instruments[own]), id: otherOwn, name: instruments[otherOwn].name };
+      map[otherId] = otherOwn;
+    }
+    map[padId] = own;
+    instruments[own] = createInstrument(own, { name: instruments[own].name });
+    this.state.sampler.pads[padId] = { ...pad, sliceNotes: false, sliActive: false, chokeGroup: null, isPolyphonic: true };
+    for (let index = 0; index < this.state.tracker.patterns.length; index++) this.removePadSteps(index, padId);
+    this.notify(false);
+  }
+
   /** The pad whose sound this pad plays when linked (e.g. 'A1'), or null when it plays its own. */
   public getPadLinkOwner(padId: string): string | null {
     const id = this.state.sampler.padInstruments[padId];
@@ -1500,6 +1525,16 @@ class ProjectController {
 
   public clearPadSteps(patternIndex: number, padId: string, trackIndex?: number): number {
     this.assertWritable();
+    const totalCleared = this.removePadSteps(patternIndex, padId, trackIndex);
+    if (totalCleared > 0) {
+      this.resetPadAdsr(padId, 'pad-cleared', false);
+      this.notify();
+    }
+    return totalCleared;
+  }
+
+  /** Removes a pad's hits from one pattern without saving or recording history. */
+  private removePadSteps(patternIndex: number, padId: string, trackIndex?: number): number {
     const pattern = this.state.tracker.patterns[patternIndex];
     if (!pattern) throw new Error('Invalid pattern index.');
     const targetInstrumentId = padIdToInstrumentId(padId);
@@ -1542,10 +1577,6 @@ class ProjectController {
       });
     }
 
-    if (totalCleared > 0) {
-      this.resetPadAdsr(padId, 'pad-cleared', false);
-      this.notify();
-    }
     return totalCleared;
   }
 

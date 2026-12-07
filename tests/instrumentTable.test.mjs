@@ -664,7 +664,7 @@ test('phrases can be 48 steps (3 bars) (Stage 4.4e-6d)', () => {
   projectController.setPatternLength(0, before);
 });
 
-test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the last slice is silent (Stage 4.5b)', () => {
+test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the last slice is silent (Stage 4.5b)', { skip: 'CHR and NOTES parked 2026-12-07 (CHR_AND_NOTES_PARKED)' }, () => {
   const originals = {
     getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
     getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
@@ -900,4 +900,21 @@ test('LEGATO: same pad glides the held note, a bare OFF releases it, another pad
     Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
     trackerBridge.setPadSettingsProvider(null);
   }
+});
+
+test('deleting a pad sample gives a fresh pad: sound reset, link ended, hits removed (2026-12-07)', () => {
+  projectController.setPadLowpass('A5', 800);
+  projectController.setPadModSlot('A5', 0, { amount: 50 });
+  projectController.setPadTableTic('A5', 6);
+  projectController.linkPad('B5', 'A5');
+  projectController.updateStep(0, 0, { note: 'C-4', instrumentId: projectController.getPadInstrumentId('A5') });
+  projectController.resetPadSound('A5');
+  const fresh = projectController.getPadInstrument('A5');
+  assert.equal(fresh.lowpassHz, 20000, 'filter back to open');
+  assert.equal(fresh.modSlots[0].amount, 0, 'MOD slots back to default');
+  assert.equal(fresh.tableTic, 1, 'table timing back to default');
+  assert.equal(fresh.table, null, 'sound table cleared');
+  assert.equal(projectController.getPadLinkOwner('B5'), null, 'a pad linked to it keeps the sound as its own');
+  assert.equal(projectController.getPadInstrument('B5').lowpassHz, 800);
+  assert.equal(projectController.getState().tracker.patterns[0].tracks[0].steps[0].instrumentId, null, 'its hits are gone');
 });
