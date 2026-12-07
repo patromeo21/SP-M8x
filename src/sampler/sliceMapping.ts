@@ -43,6 +43,12 @@ export function sliceIfPresent(slice: number | null | undefined, sliceCount: num
  * an SLI command, then the step's saved slice number, then SLICE NOTES. null = silent (past the
  * last slice); undefined = the step doesn't play a slice.
  */
+/**
+ * CHR keys and SLICE NOTES are parked (decision 2026-12-07) until they are reconciled:
+ * the pad grid stays in bank mode and phrase notes play the whole sample. Saved settings are kept.
+ */
+export const CHR_AND_NOTES_PARKED = true;
+
 export function plannedSlice(input: {
   commandSlice?: number;
   storedSlice?: number;
@@ -54,7 +60,7 @@ export function plannedSlice(input: {
   if (input.commandSlice !== undefined) return sliceIfPresent(input.commandSlice, input.sliceCount);
   if (input.storedSlice !== undefined) return input.storedSlice;
   // SLICE NOTES only counts on a pad that has slices.
-  if (input.sliceNotes && input.sliceCount >= 1 && input.noteOffset !== undefined) {
+  if (!CHR_AND_NOTES_PARKED && input.sliceNotes && input.sliceCount >= 1 && input.noteOffset !== undefined) {
     return sliceIfPresent(noteSliceNumber(input.noteOffset), input.sliceCount);
   }
   return undefined;

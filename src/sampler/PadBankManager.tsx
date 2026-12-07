@@ -1,4 +1,4 @@
-import { SLICE_PAGES, noteSliceNumber, padSliceNumber, sliceIfPresent } from './sliceMapping';
+import { SLICE_PAGES, noteSliceNumber, padSliceNumber, sliceIfPresent, CHR_AND_NOTES_PARKED } from './sliceMapping';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PadBankApi, type PadSlot } from './usePadBank';
 import type { BankId } from '../project/projectController';
@@ -77,7 +77,8 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   const activePadPointersRef = useRef(new Map<number, () => void>());
 
   const effectiveEraseHeld = onToggleEraseHold ? isEraseHeld : localEraseHeld;
-  const effectivePlayMode: PadPlayMode = padPlayMode === ('CHORD' as PadPlayMode) ? 'BANK_64' : padPlayMode;
+  // CHR is parked (2026-12-07): the grid always plays in bank mode.
+  const effectivePlayMode: PadPlayMode = CHR_AND_NOTES_PARKED || padPlayMode === ('CHORD' as PadPlayMode) ? 'BANK_64' : padPlayMode;
   const bankPadIds = useMemo(() => getBankPadIds(activeBank), [activeBank]);
   const selectedSlot = slots[selectedPadId];
   // NOTES needs slices: greyed and shown off on a pad with none (smoke test 2026-12-07).
@@ -358,7 +359,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
               onClick={() => setSlicePage((slicePage + 1) % SLICE_PAGES)}
               className="compact-block-button px-2 py-0.5 font-bold text-cyan-300">PG {slicePage + 1}</button>
           )}
-          {setSliceNotes && (
+          {setSliceNotes && !CHR_AND_NOTES_PARKED && (
             <button type="button" aria-pressed={notesOn} disabled={!selectedPadId || !selectedHasSlices}
               aria-label={selectedHasSlices ? `Slice notes ${notesOn ? 'on' : 'off'} for ${selectedPadId}: notes from C-1 play slices` : `Slice notes need slices: ${selectedPadId} has none`}
               onClick={() => setSliceNotes(!notesOn)}
@@ -371,7 +372,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-1">
-          {(['BANK_64', 'CHROMATIC_16'] as PadPlayMode[]).map((mode) => (
+          {!CHR_AND_NOTES_PARKED && (['BANK_64', 'CHROMATIC_16'] as PadPlayMode[]).map((mode) => (
             <button key={mode} type="button" onClick={() => { if (mode === 'CHROMATIC_16' && sliActive) setSliActive(false); setPadPlayMode(mode); }}
               className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${effectivePlayMode === mode ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-900 text-zinc-400'}`}>
               {mode === 'BANK_64' ? 'PAD' : 'CHR'}

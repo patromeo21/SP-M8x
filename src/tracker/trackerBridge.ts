@@ -7,7 +7,7 @@ import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
-import { noteSliceNumber, sliceIfPresent } from '../sampler/sliceMapping';
+import { noteSliceNumber, sliceIfPresent, CHR_AND_NOTES_PARKED } from '../sampler/sliceMapping';
 import { applySampleCommands, samplerCommands } from './samplerCommands';
 import {
   projectController,
@@ -419,7 +419,7 @@ export class TrackerBridge {
     const noteMarkers = settings?.sliceMarkers;
     const noteSliceCount = Array.isArray(noteMarkers) && noteMarkers.length >= 2 ? noteMarkers.length - 1 : 0;
     // SLICE NOTES only counts on a pad that has slices; with none, notes play the whole sample as usual.
-    if (projectController.getState().sampler.pads[padId]?.sliceNotes && noteSliceCount >= 1 && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
+    if (!CHR_AND_NOTES_PARKED && projectController.getState().sampler.pads[padId]?.sliceNotes && noteSliceCount >= 1 && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
       const sliceCount = noteSliceCount;
       const slice = sliceIfPresent(noteSliceNumber(noteToSemitoneOffset(note)), sliceCount);
       if (slice === null) return;
