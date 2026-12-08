@@ -15,7 +15,9 @@ import { useInputRecorder } from './useInputRecorder';
 import { projectController } from '../project/projectController';
 import { FINE_TUNE_LIMIT_CENTS, HIGHPASS_RANGE_HZ, LOWPASS_RANGE_HZ, instrumentLabel } from '../project/instruments';
 import { audioEngine } from '../audio/audioEngine';
-import { normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import { DEFAULT_AHDSR_PARAMS, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import { NudgeValue } from '../components/NudgeValue';
+import { RangeNudge } from '../components/RangeNudge';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
 import { SLICE_NOTES_ROOT_OFFSET, SLICE_PAGES, padSliceNumber, sliceIfPresent } from './sliceMapping';
 import { PerformanceDeckControls } from '../fx/PerformanceDeckControls';
@@ -425,7 +427,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           <div className="sample-filter-strip flex flex-wrap items-center gap-3 px-2 py-1 rounded border border-zinc-800 bg-zinc-950/80 text-[10px]">
             <span className="text-zinc-500">FILTER {instrumentLabel(selectedInstrumentId)}</span>
             <label className="flex items-center gap-2">
-              <span className="text-zinc-400">LPF {lpfCutoff >= 1000 ? `${(lpfCutoff / 1000).toFixed(1)}kHz` : `${lpfCutoff}Hz`}</span>
+              <span className="text-zinc-400 flex items-center gap-1">LPF <RangeNudge label="Sample low-pass filter cutoff" value={lpfCutoff} min={80} max={20000} step={10} defaultValue={20000} onChange={setLpfCutoff} /> {lpfCutoff >= 1000 ? `${(lpfCutoff / 1000).toFixed(1)}kHz` : `${Math.round(lpfCutoff)}Hz`}</span>
               <input
                 aria-label="Sample low-pass filter cutoff"
                 type="range"
@@ -437,7 +439,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               />
             </label>
             <label className="flex items-center gap-2">
-              <span className="text-zinc-400">HPF {hpfCutoff >= 1000 ? `${(hpfCutoff / 1000).toFixed(1)}kHz` : `${hpfCutoff}Hz`}</span>
+              <span className="text-zinc-400 flex items-center gap-1">HPF <RangeNudge label="Sample high-pass filter cutoff" value={hpfCutoff} min={20} max={8000} step={5} defaultValue={20} onChange={setHpfCutoff} /> {hpfCutoff >= 1000 ? `${(hpfCutoff / 1000).toFixed(1)}kHz` : `${Math.round(hpfCutoff)}Hz`}</span>
               <input
                 aria-label="Sample high-pass filter cutoff"
                 type="range"
@@ -449,7 +451,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               />
             </label>
             <label className="flex items-center gap-2">
-              <span className="text-zinc-400">RES {Math.round((selectedInstrument?.resonance ?? 0) * 100)}%</span>
+              <span className="text-zinc-400 flex items-center gap-1">RES <RangeNudge label="Instrument filter resonance" value={selectedInstrument?.resonance ?? 0} min={0} max={1} step={0.01} defaultValue={0}
+                onChange={(value) => { soundTargets.forEach((padId) => projectController.setPadResonance(padId, value)); soundTargets.forEach((padId) => audioEngine.setPadResonance(padId, value)); }} /> {Math.round((selectedInstrument?.resonance ?? 0) * 100)}%</span>
               <input
                 aria-label="Instrument filter resonance"
                 type="range"
@@ -474,6 +477,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             {/* Two-column grid so all four sliders stay inside the pad panel (no shared CSS changes). */}
             <label className="flex items-center gap-2 min-w-0">
               <span className="w-24 shrink-0 whitespace-nowrap">PAD {selectedPadId} · {instrumentLabel(selectedInstrumentId)}</span>
+              <RangeNudge label="Selected pad volume" value={selectedInstrument?.volume ?? 1} min={0} max={1} step={0.01} defaultValue={1}
+                onChange={(value) => { soundTargets.forEach((padId) => projectController.setPadVolume(padId, value)); soundTargets.forEach((padId) => audioEngine.setPadVolume(padId, value)); }} />
               <input
                 aria-label="Selected pad volume"
                 className="w-full min-w-0"
@@ -508,6 +513,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             </label>
             <label className="flex items-center gap-2 min-w-0">
               <span className="w-24 shrink-0 whitespace-nowrap">FINE {(selectedInstrument?.fineTune ?? 0) > 0 ? '+' : ''}{selectedInstrument?.fineTune ?? 0}c</span>
+              <NudgeValue label="Selected instrument fine tune" value={selectedInstrument?.fineTune ?? 0} min={-FINE_TUNE_LIMIT_CENTS} max={FINE_TUNE_LIMIT_CENTS} defaultValue={0}
+                onChange={(value) => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, value))} />
               <input
                 aria-label="Selected instrument fine tune in cents"
                 className="w-full min-w-0"
@@ -522,6 +529,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             </label>
             <label className="flex items-center gap-2 min-w-0">
               <span className="w-24 shrink-0 whitespace-nowrap">PAN {formatPan(selectedInstrument?.pan ?? 0)}</span>
+              <RangeNudge label="Selected instrument pan" value={selectedInstrument?.pan ?? 0} min={-1} max={1} step={0.02} defaultValue={0}
+                onChange={(value) => { soundTargets.forEach((padId) => projectController.setPadPan(padId, value)); soundTargets.forEach((padId) => audioEngine.setPadPan(padId, value)); }} />
               <input
                 aria-label="Selected instrument pan"
                 className="w-full min-w-0"
@@ -549,7 +558,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             aria-label="Pad AHDSR envelope controls"
           >
             <label className="flex flex-col gap-1">
-              <span>ATK {Math.round(activeAhdsr.attackTime * 1000)}ms</span>
+              <span className="flex items-center justify-between gap-1">ATK {Math.round(activeAhdsr.attackTime * 1000)}ms <RangeNudge label="Envelope attackTime" value={activeAhdsr.attackTime} min={0} max={2} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.attackTime} onChange={(value) => updateAhdsr({ attackTime: value })} /></span>
               <input
                 aria-label="Envelope attack time"
                 type="range"
@@ -561,7 +570,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span>HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms</span>
+              <span className="flex items-center justify-between gap-1">HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms <RangeNudge label="Envelope holdTime" value={activeAhdsr.holdTime} min={0} max={2} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.holdTime} onChange={(value) => updateAhdsr({ holdTime: value })} /></span>
               <input
                 aria-label="Envelope hold time"
                 type="range"
@@ -573,7 +582,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span>DEC {Math.round(activeAhdsr.decayTime * 1000)}ms</span>
+              <span className="flex items-center justify-between gap-1">DEC {Math.round(activeAhdsr.decayTime * 1000)}ms <RangeNudge label="Envelope decayTime" value={activeAhdsr.decayTime} min={0.005} max={3} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.decayTime} onChange={(value) => updateAhdsr({ decayTime: value })} /></span>
               <input
                 aria-label="Envelope decay time"
                 type="range"
@@ -585,7 +594,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span>SUS {Math.round(activeAhdsr.sustainLevel * 100)}%</span>
+              <span className="flex items-center justify-between gap-1">SUS {Math.round(activeAhdsr.sustainLevel * 100)}% <RangeNudge label="Envelope sustainLevel" value={activeAhdsr.sustainLevel} min={0} max={1} step={0.01} defaultValue={DEFAULT_AHDSR_PARAMS.sustainLevel} onChange={(value) => updateAhdsr({ sustainLevel: value })} /></span>
               <input
                 aria-label="Envelope sustain level"
                 type="range"
@@ -597,7 +606,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span>REL {Math.round(activeAhdsr.releaseTime * 1000)}ms</span>
+              <span className="flex items-center justify-between gap-1">REL {Math.round(activeAhdsr.releaseTime * 1000)}ms <RangeNudge label="Envelope releaseTime" value={activeAhdsr.releaseTime} min={0.005} max={3} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.releaseTime} onChange={(value) => updateAhdsr({ releaseTime: value })} /></span>
               <input
                 aria-label="Envelope release time"
                 type="range"

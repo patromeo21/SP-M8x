@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 const load = async (entry) => import(`data:text/javascript;base64,${Buffer.from((await build({
   entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node',
 })).outputFiles[0].text).toString('base64')}`);
-const { toHex, toSignedHex, hexDigits, parseHex, dragValue, clampValue, DRAG_PX_PER_STEP, hexFrom1, sliceTag } = await load('src/components/hex.ts');
+const { toHex, toSignedHex, hexDigits, parseHex, dragValue, clampValue, DRAG_PX_PER_STEP, hexFrom1, sliceTag, rangePosition, positionValue } = await load('src/components/hex.ts');
 
 test('hex display: plain and signed (2026-12-08)', () => {
   assert.equal(toHex(127), '7F');
@@ -47,4 +47,22 @@ test('counting from 00: steps, rows and slices (2026-12-08)', () => {
   assert.equal(hexFrom1(512), '1FF', 'long tables need three digits');
   assert.equal(sliceTag(1), 'S00');
   assert.equal(sliceTag(128), 'S7F');
+});
+
+test('real-unit sliders: hex position 00-7F, centred controls -40..+40', () => {
+  assert.equal(rangePosition(0, 0, 1), 0);
+  assert.equal(rangePosition(1, 0, 1), 127, 'full = 7F');
+  assert.equal(rangePosition(0.5, 0, 1), 64);
+  assert.equal(positionValue(64, 0, 1, 0.01), 0.5, 'snaps to the slider step');
+  assert.equal(rangePosition(-1, -1, 1), -64, 'pan hard left');
+  assert.equal(rangePosition(0, -1, 1), 0, 'pan centre = 00');
+  assert.equal(positionValue(32, -1, 1, 0.02), 0.5);
+  assert.equal(positionValue(127, 80, 20000, 10), 20000, 'top of the LPF');
+  assert.equal(positionValue(0, 0.005, 3, 0.005), 0.005, 'never below the slider minimum');
+  for (const [min, max, step] of [[0, 1, 0.01], [80, 20000, 10], [0.005, 3, 0.005], [0, 2, 0.005]]) {
+    for (let p = 0; p <= 127; p++) {
+      assert.equal(rangePosition(positionValue(p, min, max, step), min, max), p, `${min}-${max}: position ${p} round-trips`);
+    }
+  }
+  for (let p = -64; p <= 64; p++) assert.equal(rangePosition(positionValue(p, -1, 1, 0.02), -1, 1), p, `pan ${p}`);
 });

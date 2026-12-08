@@ -62,3 +62,28 @@ export function hexFrom1(oneBased: number, digits = 2): string {
 export function sliceTag(slice: number): string {
   return `S${hexFrom1(slice)}`;
 }
+
+/** Steps a real-unit slider is split into for hex display: 00-7F (2026-12-07 decision). */
+export const POSITION_STEPS = 127;
+
+/**
+ * Slider value -> hex position. Unsigned ranges map to 00-7F; signed ranges (min = -max, e.g. pan)
+ * map to -40..+40 around 00 (M8 style, centre = 00).
+ */
+export function rangePosition(value: number, min: number, max: number): number {
+  if (max <= min) return 0;
+  if (min === -max) return Math.round((value / max) * (POSITION_STEPS + 1) / 2);
+  return Math.round(((value - min) / (max - min)) * POSITION_STEPS);
+}
+
+/** Hex position -> slider value, snapped to the slider's own step. */
+export function positionValue(position: number, min: number, max: number, step: number): number {
+  const raw = min === -max
+    ? (position / ((POSITION_STEPS + 1) / 2)) * max
+    : min + (position / POSITION_STEPS) * (max - min);
+  const clamp = (v: number) => Math.max(min, Math.min(max, Number(v.toFixed(6))));
+  // Snap to the slider's step when that keeps the same position, so values stay tidy; otherwise
+  // keep the in-between value, so every nudge moves (a coarse slider never gets stuck).
+  const snapped = step > 0 ? clamp(Math.round((raw - min) / step) * step + min) : clamp(raw);
+  return rangePosition(snapped, min, max) === position ? snapped : clamp(raw);
+}

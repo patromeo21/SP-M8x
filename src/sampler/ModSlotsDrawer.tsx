@@ -6,6 +6,7 @@
  */
 
 import React from 'react';
+import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
 import {
   DEFAULT_TABLE_LENGTH,
@@ -13,6 +14,7 @@ import {
   MAX_TABLE_ROWS,
   MIN_LFO_PERIOD_TICKS,
   TABLE_TIC_RANGE,
+  createModSlot,
   instrumentTableLength,
   type Instrument,
   type ModSlot,
@@ -50,13 +52,17 @@ interface ModSlotsDrawerProps {
   instrumentName: string;
 }
 
+const DEFAULT_SLOT = createModSlot();
+
 export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrument, instrumentName }) => {
   const update = (index: number, patch: Partial<ModSlot>) => {
     projectController.setPadModSlot(padId, index, patch);
   };
   const tickSlider = (index: number, slot: ModSlot, key: 'attackTicks' | 'holdTicks' | 'decayTicks' | 'releaseTicks', label: string) => (
     <label className="flex flex-col gap-1">
-      <span>{label} {slot[key]}t</span>
+      <span className="flex items-center justify-between gap-1">{label} {slot[key]}t
+        <NudgeValue label={`Mod ${index + 1} ${label.toLowerCase()}`} value={slot[key]} min={0} max={MAX_MOD_TICKS}
+          defaultValue={DEFAULT_SLOT[key]} disabled={slot.type === 'off'} onChange={(value) => update(index, { [key]: value })} /></span>
       <input
         aria-label={`Mod ${index + 1} ${label.toLowerCase()} ticks`}
         type="range"
@@ -77,7 +83,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   const tableSettings = (
     <div className="grid grid-cols-5 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
       <label className="flex flex-col gap-1">
-        <span>TIC {instrument.tableTic} · {rowMilliseconds}ms/row</span>
+        <span className="flex items-center justify-between gap-1">TIC {rowMilliseconds}ms/row
+          <NudgeValue label="Table tick rate" value={instrument.tableTic} min={TABLE_TIC_RANGE.min} max={TABLE_TIC_RANGE.max}
+            defaultValue={TABLE_TIC_RANGE.min} onChange={(value) => projectController.setPadTableTic(padId, value)} /></span>
         <input
           aria-label="Table tick rate"
           type="range"
@@ -129,7 +137,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
             </select>
           </label>
           <label className="flex flex-col gap-1">
-            <span>AMT {slot.amount > 0 ? '+' : ''}{slot.amount}%</span>
+            <span className="flex items-center justify-between gap-1">AMT {slot.amount > 0 ? '+' : ''}{slot.amount}%
+              <NudgeValue label={`Mod ${index + 1} amount`} value={slot.amount} min={-100} max={100} defaultValue={0}
+                disabled={slot.type === 'off'} onChange={(value) => update(index, { amount: value })} /></span>
             <input
               aria-label={`Mod ${index + 1} amount`}
               type="range"
@@ -164,7 +174,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span>RATE {slot.lfoPeriodTicks}t</span>
+                <span className="flex items-center justify-between gap-1">RATE {slot.lfoPeriodTicks}t
+                  <NudgeValue label={`Mod ${index + 1} LFO cycle`} value={slot.lfoPeriodTicks} min={MIN_LFO_PERIOD_TICKS} max={MAX_MOD_TICKS}
+                    defaultValue={DEFAULT_SLOT.lfoPeriodTicks} onChange={(value) => update(index, { lfoPeriodTicks: value })} /></span>
                 <input
                   aria-label={`Mod ${index + 1} LFO cycle length in ticks`}
                   type="range"
@@ -182,7 +194,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
               {tickSlider(index, slot, 'holdTicks', 'HOLD')}
               {tickSlider(index, slot, 'decayTicks', 'DEC')}
               <label className="flex flex-col gap-1">
-                <span>SU {slot.sustain}%</span>
+                <span className="flex items-center justify-between gap-1">SU {slot.sustain}%
+                  <NudgeValue label={`Mod ${index + 1} sustain`} value={slot.sustain} min={0} max={100} defaultValue={DEFAULT_SLOT.sustain}
+                    disabled={slot.type === 'off'} onChange={(value) => update(index, { sustain: value })} /></span>
                 <input
                   aria-label={`Mod ${index + 1} sustain percent`}
                   type="range"
