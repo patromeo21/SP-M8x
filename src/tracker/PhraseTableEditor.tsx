@@ -576,8 +576,17 @@ function PhraseRows({
                     onClick={() => { projectController.removeStepEvent(patternIndex, index, trackIndex, eventIndex); if (stackEvents.length <= 2) setOpenStack(null); }}
                     className="px-1 text-rose-300">✕</button>
                 </div>
+                <div className="phrase-microtiming-control flex items-center justify-between gap-0.5 min-w-0" aria-label={`Subtick of ${evPadId} on step ${index + 1}`}>
+                  <button type="button" className="px-1 shrink-0" aria-label={`Move ${evPadId} on step ${index + 1} earlier`}
+                    onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) - 1 })}>−</button>
+                  <button type="button" className="phrase-micro-zero px-1 tabular-nums min-w-0 truncate" aria-label={`Reset ${evPadId} on step ${index + 1} subtick to zero`}
+                    onClick={() => update({ subTickOffset: 0 })}>
+                    {(() => { const o = clampSubtickOffset(ev.subTickOffset); return o === 0 ? '0' : o > 0 ? `+${o}` : String(o); })()}
+                  </button>
+                  <button type="button" className="px-1 shrink-0" aria-label={`Move ${evPadId} on step ${index + 1} later`}
+                    onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) + 1 })}>+</button>
+                </div>
                 <span className="text-zinc-500">{eventIndex === 0 ? '+STEP FX' : ''}</span>
-                <span />
                 <select aria-label={`Note of ${evPadId} on step ${index + 1}`} className={fieldClass} value={ev.note}
                   onChange={(e) => update({ note: e.target.value })}>
                   {Array.from({ length: 72 }, (_, i) => noteName(i + 24)).map((note) => <option key={note} value={note}>{note}</option>)}

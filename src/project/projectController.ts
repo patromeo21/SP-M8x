@@ -1768,7 +1768,7 @@ class ProjectController {
     stepIndex: number,
     trackIndex: number,
     eventIndex: number,
-    patch: Partial<Pick<StepEvent, 'note' | 'velocity' | 'fx' | 'fxValue' | 'fx2' | 'fx2Value' | 'fx3' | 'fx3Value'>>,
+    patch: Partial<Pick<StepEvent, 'note' | 'velocity' | 'subTickOffset' | 'fx' | 'fxValue' | 'fx2' | 'fx2Value' | 'fx3' | 'fx3Value'>>,
   ): void {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
@@ -1792,6 +1792,7 @@ class ProjectController {
       ...base,
       note: checked.note,
       velocity: merged.velocity,
+      subTickOffset: Math.max(-8, Math.min(8, Math.round(merged.subTickOffset))),
       ...(c1 ? { fx: c1.code, ...(c1.value === undefined ? {} : { fxValue: c1.value }) } : {}),
       ...(c2 ? { fx2: c2.code, ...(c2.value === undefined ? {} : { fx2Value: c2.value }) } : {}),
       ...(c3 ? { fx3: c3.code, ...(c3.value === undefined ? {} : { fx3Value: c3.value }) } : {}),
@@ -1799,7 +1800,8 @@ class ProjectController {
     validateStepEvent(next);
     const events = [...step.events];
     events[eventIndex] = next;
-    track.steps[stepIndex] = { ...step, events };
+    // The primary hit's offset is also the step's own SUB value, so keep the two in step.
+    track.steps[stepIndex] = { ...step, events, ...(eventIndex === 0 ? { subTickOffset: next.subTickOffset } : {}) };
     this.notify();
   }
 
@@ -1817,7 +1819,7 @@ class ProjectController {
     const first = events[0];
     track.steps[stepIndex] = {
       ...step,
-      ...(first ? { note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity } : {}),
+      ...(first ? { note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity, subTickOffset: first.subTickOffset } : {}),
       events: events.length > 1 ? events : undefined,
     };
     this.notify();

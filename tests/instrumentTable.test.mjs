@@ -945,6 +945,18 @@ test('stacking rules: typed and live hits stack in any order, the first stays pr
   projectController.addStepEvent(0, s2, track, hit(5));
   assert.deepEqual(stepAt(s2).events.map((e) => e.padId), [3, 4, 5], 'the primary survives a full stack');
 
+  // Each hit has its own offset; the primary's offset is also the step's SUB.
+  projectController.updateStepEvent(0, s2, track, 1, { subTickOffset: 3 });
+  assert.deepEqual(stepAt(s2).events.map((e) => e.subTickOffset), [0, 3, 0], 'only the second hit moves');
+  assert.equal(stepAt(s2).subTickOffset, 0, 'the step SUB follows the primary only');
+  projectController.updateStepEvent(0, s2, track, 0, { subTickOffset: -12 });
+  assert.equal(stepAt(s2).events[0].subTickOffset, -8, 'clamped to -8');
+  assert.equal(stepAt(s2).subTickOffset, -8, 'the step SUB shows the primary offset');
+  projectController.updateStep(0, s2, { subTickOffset: 2 }, track);
+  assert.equal(stepAt(s2).events[0].subTickOffset, 2, 'the step SUB nudges the primary');
+  projectController.removeStepEvent(0, s2, track, 0);
+  assert.equal(stepAt(s2).subTickOffset, 3, 'the next hit becomes primary with its own offset');
+
   // Clearing the note still clears the step.
   projectController.updateStep(0, s2, { note: '---' }, track);
   assert.equal(stepAt(s2).events, undefined);
