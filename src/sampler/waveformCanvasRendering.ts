@@ -184,6 +184,7 @@ function renderHighResSamples(
   viewStartNorm: number,
   viewEndNorm: number,
   waveformColor: string,
+  pixelRatio = 1,
 ): void {
   const totalSamples = audioBuffer.length;
   const startSample = Math.max(0, Math.min(totalSamples - 1, Math.floor(viewStartNorm * totalSamples)));
@@ -223,9 +224,14 @@ function renderHighResSamples(
     return;
   }
 
-  for (let px = 0; px < width; px++) {
-    const s0 = startSample + Math.floor((px / width) * visibleSamples);
-    const s1 = Math.max(s0 + 1, startSample + Math.floor(((px + 1) / width) * visibleSamples));
+  // 2-8 samples per pixel: one filled outline at the screen's real pixel density, not a stroke per
+  // point, which looked blocky on Retina screens between about 2x and 4x zoom (2026-12-07).
+  const columns = Math.max(1, Math.round(width * Math.max(1, pixelRatio)));
+  const tops = new Float32Array(columns);
+  const bottoms = new Float32Array(columns);
+  for (let column = 0; column < columns; column++) {
+    const s0 = startSample + Math.floor((column / columns) * visibleSamples);
+    const s1 = Math.max(s0 + 1, startSample + Math.floor(((column + 1) / columns) * visibleSamples));
     let minVal = 1;
     let maxVal = -1;
     for (let s = s0; s < s1 && s < totalSamples; s++) {
@@ -233,13 +239,20 @@ function renderHighResSamples(
       if (v < minVal) minVal = v;
       if (v > maxVal) maxVal = v;
     }
-    const yTop = midY - maxVal * (midY * 0.9);
-    const yBot = midY - minVal * (midY * 0.9);
-    ctx.beginPath();
-    ctx.moveTo(px + 0.5, yTop);
-    ctx.lineTo(px + 0.5, Math.max(yTop + 1, yBot));
-    ctx.stroke();
+    if (maxVal < minVal) { minVal = 0; maxVal = 0; }
+    tops[column] = midY - maxVal * (midY * 0.9);
+    bottoms[column] = Math.max(tops[column] + 1 / Math.max(1, pixelRatio), midY - minVal * (midY * 0.9));
   }
+  ctx.fillStyle = waveformColor;
+  ctx.beginPath();
+  ctx.moveTo(0, tops[0]);
+  for (let column = 0; column < columns; column++) ctx.lineTo((column + 0.5) * width / columns, tops[column]);
+  ctx.lineTo(width, tops[columns - 1]);
+  ctx.lineTo(width, bottoms[columns - 1]);
+  for (let column = columns - 1; column >= 0; column--) ctx.lineTo((column + 0.5) * width / columns, bottoms[column]);
+  ctx.lineTo(0, bottoms[0]);
+  ctx.closePath();
+  ctx.fill();
 }
 
 export function drawWaveformCanvas(
@@ -304,7 +317,7 @@ export function drawWaveformCanvas(
     const visibleSamples = audioBuffer.length * visibleRatio;
 
     if (visibleSamples <= width * 8) {
-      renderHighResSamples(ctx, audioBuffer, width, height, safeStart, safeEnd, waveformColor);
+      renderHighResSamples(ctx, audioBuffer, width, height, safeStart, safeEnd, waveformColor, dpr);
     } else {
       const cache = opts.peaksCache;
       let levels = cache?.get(audioBuffer);
@@ -352,7 +365,7 @@ export function drawWaveformCanvas(
           ctx.stroke();
         }
       } else {
-        renderHighResSamples(ctx, audioBuffer, width, height, safeStart, safeEnd, waveformColor);
+        renderHighResSamples(ctx, audioBuffer, width, height, safeStart, safeEnd, waveformColor, dpr);
       }
     }
   }
