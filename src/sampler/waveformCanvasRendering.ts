@@ -36,6 +36,23 @@ export interface DrawWaveformCanvasOptions extends DrawWaveformOverlayOptions {
 }
 
 const MIPMAP_STRIDES = [16, 64, 512, 4096] as const;
+/**
+ * Below the finest summary's stride per pixel, draw straight from the audio. Without this, 8-16 samples per
+ * pixel fell back to the coarsest summary (about 50 blocks per sample) and looked like flat blocky bands
+ * (2026-12-08).
+ */
+export const DIRECT_DRAW_MAX_SAMPLES_PER_PX = MIPMAP_STRIDES[0];
+
+/** Which summary draws a view, or null to draw straight from the audio. Never the coarse fallback by mistake. */
+export function waveformLevelIndex(totalSamples: number, visibleSamples: number, widthPx: number): number | null {
+  const perPixel = visibleSamples / Math.max(1, widthPx);
+  if (perPixel <= DIRECT_DRAW_MAX_SAMPLES_PER_PX) return null;
+  let chosen = 0;
+  for (let index = 0; index < MIPMAP_STRIDES.length; index++) {
+    if (MIPMAP_STRIDES[index] <= perPixel) chosen = index;
+  }
+  return chosen;
+}
 
 export function buildBufferMipmaps(audioBuffer: AudioBuffer): WaveformMipmapLevel[] {
   const length = audioBuffer.length;
@@ -316,7 +333,8 @@ export function drawWaveformCanvas(
     const visibleRatio = safeEnd - safeStart;
     const visibleSamples = audioBuffer.length * visibleRatio;
 
-    if (visibleSamples <= width * 8) {
+    const levelIndex = waveformLevelIndex(audioBuffer.length, visibleSamples, width);
+    if (levelIndex === null) {
       renderHighResSamples(ctx, audioBuffer, width, height, safeStart, safeEnd, waveformColor, dpr);
     } else {
       const cache = opts.peaksCache;
@@ -328,13 +346,7 @@ export function drawWaveformCanvas(
         }
       }
 
-      const selectedLevel =
-        levels.find((item) => {
-          const binCount = item.mins.length;
-          if (binCount <= 0) return false;
-          const samplesPerBin = audioBuffer.length / binCount;
-          return samplesPerBin <= visibleSamples / width;
-        }) ?? levels[levels.length - 1];
+      const selectedLevel = levels.at(levelIndex) ?? levels.at(0);
 
       if (selectedLevel && selectedLevel.mins.length > 0) {
         const binCount = selectedLevel.mins.length;

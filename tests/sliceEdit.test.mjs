@@ -103,3 +103,21 @@ test('close-zoom drawing: columns, then a smooth line, dots only when spaced out
   assert.equal(closeZoomDrawMode(400, 800), 'line', 'samples 2 px apart: still a line, dots would merge');
   assert.equal(closeZoomDrawMode(100, 800), 'line-dots', 'samples 8 px apart: dots help place a marker');
 });
+
+const { waveformLevelIndex, DIRECT_DRAW_MAX_SAMPLES_PER_PX } = await load('src/sampler/waveformCanvasRendering.ts');
+
+test('every zoom level draws from the audio or a summary no coarser than the view needs (2026-12-08)', () => {
+  const total = 212000; // about 4.8 s at 44.1 kHz, like the owner's test sample
+  const width = 800;
+  const strides = [16, 64, 512, 4096];
+  for (let zoom = 1; zoom <= 400; zoom *= 1.05) {
+    const visible = total / zoom;
+    const perPixel = visible / width;
+    const index = waveformLevelIndex(total, visible, width);
+    if (perPixel <= DIRECT_DRAW_MAX_SAMPLES_PER_PX) {
+      assert.equal(index, null, `zoom ${zoom.toFixed(1)}x: drawn straight from the audio`);
+    } else {
+      assert.ok(index !== null && strides[index] <= perPixel, `zoom ${zoom.toFixed(1)}x: summary of ${strides[index]} samples per block fits ${perPixel.toFixed(1)} per pixel`);
+    }
+  }
+});
