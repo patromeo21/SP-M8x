@@ -503,7 +503,6 @@ export function usePadBank(): PadBankApi {
         tickSeconds(bpm),
         noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
           current.pitch + semitoneOffset, isLoop || sustained),
-        undefined,
         Math.random, // live hits roll table RND freshly each time (Stage 4.4e-6c)
       );
       const voiceId = audioEngine.triggerPad(padId, {

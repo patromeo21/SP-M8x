@@ -36,7 +36,7 @@ import {
   validateModSlot,
   validatePan,
   validateResonance,
-  validateTableStart,
+  migrateTableStart,
   validateTableLength,
   FREE_TABLE_BASE as POOL_FREE_TABLE_BASE,
   MAX_FREE_TABLES as POOL_MAX_FREE_TABLES,
@@ -618,12 +618,11 @@ function normalizeTablePages(state: ProjectState): boolean {
       throw new Error('Invalid table track index.');
     }
     if (table.length !== undefined) validateTableLength(table.length);
-    // Tables saved before Stage 4.4 stay locked to the song position.
-    if (table.start === undefined) {
-      table.start = 'grid';
+    // GRID was removed 2026-12-08: old GRID tables, and tables saved before Stage 4.4, load as TRIG.
+    const start = migrateTableStart((table as { start?: unknown }).start);
+    if (table.start !== start) {
+      table.start = start;
       changed = true;
-    } else {
-      validateTableStart(table.start);
     }
     // Old FX names (Stage 4.4e-6a) take their new names.
     table.steps.forEach((step, index) => {
@@ -1074,16 +1073,6 @@ class ProjectController {
     this.assertWritable();
     validateTableTic(tic);
     this.getPadInstrument(padId).tableTic = tic;
-    this.notify();
-  }
-
-  /** Sets when the instrument table starts; creates an empty table if there is none. */
-  public setPadTableStart(padId: string, start: TableStart): void {
-    this.assertWritable();
-    validateTableStart(start);
-    const instrument = this.getPadInstrument(padId);
-    if (!instrument.table) instrument.table = { start, steps: [], length: DEFAULT_TABLE_LENGTH };
-    else instrument.table.start = start;
     this.notify();
   }
 
@@ -1950,7 +1939,6 @@ class ProjectController {
     this.assertWritable();
     validateTableLength(length);
     const table = this.getFreeTable(tableId);
-    if (table.start !== 'trig') throw new Error('GRID tables always play all their rows.');
     table.length = length;
     this.notify();
   }
@@ -1963,7 +1951,7 @@ class ProjectController {
       throw new Error(`Table row must be 0 to ${table.steps.length - 1}.`);
     }
     table.steps[stepIndex] = { pitch: null, volume: null, ...sanitizeTableStepChanges(step) };
-    if (table.start === 'trig') extendTableToRow(table, stepIndex);
+    extendTableToRow(table, stepIndex);
     this.notify();
   }
 
@@ -2000,7 +1988,7 @@ class ProjectController {
     if (!step) return;
     const sanitizedChanges = sanitizeTableStepChanges(changes);
     Object.assign(step, sanitizedChanges);
-    if (table?.start === 'trig') extendTableToRow(table, stepIndex);
+    if (table) extendTableToRow(table, stepIndex);
     this.notify();
   }
 

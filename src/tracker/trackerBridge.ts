@@ -199,14 +199,13 @@ function resolveTblTable(ref: number | null | undefined): { table: InstrumentTab
   const free = projectController.getTables().find((item) => freeTableNumber(item.id) === ref);
   if (!free) return undefined;
   return {
-    table: { start: free.start ?? 'grid', steps: free.steps, ...(free.length === undefined ? {} : { length: free.length }) },
+    table: { start: 'trig', steps: free.steps, ...(free.length === undefined ? {} : { length: free.length }) },
     key: freeTableKey(free.id),
   };
 }
 
 function buildTableModulation(
   tableId: number | null | undefined,
-  stepIndex: number,
   stepDuration: number,
   tableTic = 1,
   windowSeconds = 0,
@@ -217,29 +216,13 @@ function buildTableModulation(
   if (!Array.isArray(tables)) return undefined;
   const table = tables.find((item) => item.id === tableId);
   if (!table || !Array.isArray(table.steps) || table.steps.length === 0) return undefined;
-  // A free TRIG table runs from the note at the sound's TIC, like the sound's own table (Stage 4.4d-2).
-  if (table.start === 'trig') {
-    return buildInstrumentTableModulation(
-      { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
-      stepDuration / SUBTICKS_PER_STEP,
-      windowSeconds,
-      undefined,
-      random,
-    );
-  }
-
-  const baseTick = getNormalizedTableStepIndex(stepIndex);
-  const subTickSec = Math.max(0.001, stepDuration / SUBTICKS_PER_STEP);
-  const modulation: VoiceModulation[] = [];
-
-  for (let sub = 0; sub < SUBTICKS_PER_STEP; sub++) {
-    const rawIdx = (baseTick + sub) % table.steps.length;
-    const row: TableStep | undefined = table.steps[rawIdx];
-    const change = tableRowToModulation(row, sub * subTickSec, subTickSec, random);
-    if (change) modulation.push(change);
-  }
-
-  return modulation.length > 0 ? modulation : undefined;
+  // A free table runs from the note at the sound's TIC, like the sound's own table (Stage 4.4d-2).
+  return buildInstrumentTableModulation(
+    { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
+    stepDuration / SUBTICKS_PER_STEP,
+    windowSeconds,
+    random,
+  );
 }
 
 export class TrackerBridge {
@@ -500,12 +483,11 @@ export class TrackerBridge {
     const tbxId = primary ? step.tableId : undefined;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
-    const trackTable = buildTableModulation(tbxId, stepIndex, safeDuration, instrument.tableTic, window, random);
+    const trackTable = buildTableModulation(tbxId, safeDuration, instrument.tableTic, window, random);
     const instrumentTable = buildInstrumentTableModulation(
       ownTable,
       safeDuration / SUBTICKS_PER_STEP,
       window,
-      stepIndex * SUBTICKS_PER_STEP,
       random,
     );
     const modulation = mergeVoiceModulation(instrumentTable, trackTable);

@@ -14,6 +14,7 @@ const bundle = await build({
       "export * as playhead from './src/tracker/tablePlayhead.ts';",
       "export * as variation from './src/tracker/variation.ts';",
       "export * as tableUsage from './src/tracker/tableUsage.ts';",
+      "export { validateInstrumentTable } from './src/project/instruments.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -24,6 +25,7 @@ const {
   audioEngine, projectController, trackerBridge,
   buildInstrumentTableModulation, mergeVoiceModulation, noteWindowSeconds, tableRowToModulation, toVoiceFxCommand,
   MAX_TABLE_CHANGES_PER_NOTE, playhead, freeTableNumber, freeTableLabel, MAX_FREE_TABLES, variation, tableUsage,
+  validateInstrumentTable,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const row = (pitch = null, volume = null, extra = {}) => ({ pitch, volume, ...extra });
@@ -40,17 +42,13 @@ test('a TRIG table starts at row 0 on the note and advances every TIC ticks (Sta
   assert.deepEqual(fastest.map((c) => Math.round(c.offset * 1000)), [0, 10, 20, 30], 'TIC 1 is one row per tick');
 });
 
-test('a GRID table stays locked to the song position (Stage 4.4b)', () => {
-  const instrument = { tableTic: 2, table: { start: 'grid', steps: [row(12), row(), row(-5)] } };
-  // The note starts on tick 8: row index 4 (empty) is mid-play, row 5 (-5) starts 2 ticks in.
-  const locked = buildInstrumentTableModulation(instrument, 0.01, 0.1, 8);
-  assert.deepEqual(locked.map((c) => [Math.round(c.offset * 1000), c.semitoneOffset]), [[20, -5], [40, 12], [80, -5]]);
-  const first = buildInstrumentTableModulation(instrument, 0.01, 0.1, 12);
-  assert.deepEqual([first[0].offset, first[0].semitoneOffset], [0, 12], 'a note starting on a row boundary plays that row at once');
-  const live = buildInstrumentTableModulation(instrument, 0.01, 0.05);
-  assert.deepEqual([live[0].offset, live[0].semitoneOffset], [0, 12], 'a note with no song position starts at row 0');
-  const trig = buildInstrumentTableModulation({ ...instrument, table: { ...instrument.table, start: 'trig' } }, 0.01, 0.1, 8);
-  assert.deepEqual([trig[0].offset, trig[0].semitoneOffset], [0, 12], 'TRIG ignores the song position');
+test('GRID is gone: a table saved as GRID loads as TRIG and starts at row 0 on every note (2026-12-08)', () => {
+  const loaded = validateInstrumentTable({ start: 'grid', steps: [row(12), row(), row(-5)] });
+  assert.equal(loaded.start, 'trig', 'old GRID tables convert on load');
+  assert.equal(validateInstrumentTable({ steps: [row(1)] }).start, 'trig', 'tables saved before Stage 4.4 (no start) load as TRIG too');
+  assert.throws(() => validateInstrumentTable({ start: 'free', steps: [] }), /TRIG/);
+  const changes = buildInstrumentTableModulation({ tableTic: 2, table: loaded }, 0.01, 0.1);
+  assert.deepEqual([changes[0].offset, changes[0].semitoneOffset], [0, 12], 'row 0 plays at the note, whatever the song position');
 });
 
 test('table rows convert like track table rows, and edge cases stay quiet (Stage 4.4b)', () => {
@@ -104,10 +102,10 @@ test('phrase notes run the instrument table from the note start (Stage 4.4b)', (
       'a TRIG table starts at row 0 whatever step the note is on');
     assert.ok(changes.at(-1).offset < 1, 'rows stop at the end of the 1 s sample');
 
-    instrument.table = { start: 'grid', steps: instrument.table.steps };
-    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
-    assert.deepEqual(triggered[1].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[2, -5], [4, 12], [8, -5]],
-      'a GRID table keeps its place on the song grid (note on tick 8)');
+    // GRID was removed 2026-12-08: a note later in the phrase still starts the table at row 0.
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 5, 0, undefined, 0.125, false, 1);
+    assert.deepEqual(triggered[1].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 12], [4, -5], [6, 12]],
+      'a note on step 6 also starts at row 0');
 
     instrument.table = null;
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
@@ -133,9 +131,9 @@ test('LEN hides rows without deleting them and old tables keep playing every row
 });
 
 test('the controller keeps LEN, extends it when a later row is edited and survives a reload (Stage 4.4c)', async () => {
-  projectController.setPadTableStart('A1', 'trig');
-  assert.equal(projectController.getPadInstrumentTable('A1').length, 16, 'a new table is 16 rows');
+  assert.equal(projectController.getPadInstrumentTable('A1'), null, 'no table until a row is edited');
   projectController.updatePadTableStep('A1', 3, { pitch: 5 });
+  assert.equal(projectController.getPadInstrumentTable('A1').length, 16, 'a new table is 16 rows');
   projectController.updatePadTableStep('A1', 20, { pitch: -2 });
   assert.equal(projectController.getPadInstrumentTable('A1').length, 32, 'editing row 20 extends LEN to the next 16');
   projectController.setPadTableLength('A1', 8);
@@ -180,7 +178,6 @@ test('two pads on one step each run their own table (Stage 4.4c)', () => {
 });
 
 test('table rows can be pasted, cleared, inserted and deleted (Stage 4.4c-2)', () => {
-  projectController.setPadTableStart('C3', 'trig');
   projectController.updatePadTableStep('C3', 0, { pitch: 5 });
   projectController.updatePadTableStep('C3', 1, { pitch: 7, volume: 90 });
   projectController.setPadTableRow('C3', 3, { pitch: 7, volume: 90, fx: 'ECH', fxValue: 40 });
@@ -215,14 +212,11 @@ test('TIC changes the row rate and THO jumps the playhead in TRIG tables (Stage 
   assert.deepEqual(at(buildInstrumentTableModulation(skip, 0.01, 0.045)), [[0, 1], [10, 3], [20, 4], [30, 1], [40, 3]], 'THO 3 skips row 2');
   const wrap = { tableTic: 1, table: { start: 'trig', length: 2, steps: [row(1, null, { flow: { code: 'THO', value: 99 } }), row(2)] } };
   assert.deepEqual(at(buildInstrumentTableModulation(wrap, 0.01, 0.03)), [[0, 1], [10, 1], [20, 1]], 'a jump past the end wraps inside LEN (row 99 of a 2-row table is row 1)');
-  const grid = { tableTic: 1, table: { start: 'grid', steps: [row(1, null, { flow: { code: 'THO', value: 1 } }), row(2)] } };
-  assert.deepEqual(at(buildInstrumentTableModulation(grid, 0.01, 0.025, 0)), [[0, 1], [10, 2], [20, 1]], 'GRID tables ignore flow commands');
   const loop = { tableTic: 1, table: { start: 'trig', steps: [row(1, null, { flow: { code: 'THO', value: 1 } })] } };
   assert.ok(buildInstrumentTableModulation(loop, 0.0001, 60).length <= MAX_TABLE_CHANGES_PER_NOTE, 'a one-row THO loop stays capped');
 });
 
 test('table flow commands are validated (Stage 4.4d)', () => {
-  projectController.setPadTableStart('D2', 'trig');
   projectController.updatePadTableStep('D2', 0, { flow: { code: 'TIC', value: 254 } });
   projectController.updatePadTableStep('D2', 1, { flow: { code: 'THO', value: 512 } });
   assert.deepEqual(projectController.getPadInstrumentTable('D2').steps[1].flow, { code: 'THO', value: 512 });
@@ -310,7 +304,6 @@ test('each FX column has its own playhead: HOP and TIC move one column only (Sta
 });
 
 test('column flow commands are validated (Stage 4.4d-3)', () => {
-  projectController.setPadTableStart('D3', 'trig');
   projectController.updatePadTableStep('D3', 0, { fx2Flow: { code: 'HOP', value: 512, count: 15 } });
   assert.deepEqual(projectController.getPadInstrumentTable('D3').steps[0].fx2Flow, { code: 'HOP', value: 512, count: 15 });
   for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 255 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 1 }]) {
@@ -329,8 +322,8 @@ test('the table window can read where each column is playing (Stage 4.4d-3b)', (
   const after = playhead.tableRowsAt('pad:T1', 11);
   assert.equal(after.playing, false, 'stopped after the note');
   assert.deepEqual(after.rows, [1, 1, 1, 1], 'a stopped view stays where the playheads ended');
-  playhead.recordTableRun('pad:T2', { start: 'grid', steps: [row(1)] }, 1, 0, 0.01, 1);
-  assert.equal(playhead.tableRowsAt('pad:T2', 0.5), null, 'GRID tables show no playhead');
+  playhead.recordTableRun('pad:T2', { start: 'trig', steps: [] }, 1, 0, 0.01, 1);
+  assert.equal(playhead.tableRowsAt('pad:T2', 0.5), null, 'an empty table shows no playhead');
 });
 
 test('TBL swaps the table for that hit only; TBX runs alongside; both act on the first event only (Stage 4.4d-4)', () => {
@@ -458,7 +451,6 @@ test('table OFF/KIL rows end the note; PS keeps negative slides; note values are
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'NOFF', fxValue: 3, fx3: 'KIL', fx3Value: 6 }, 0.1, 0.01);
   assert.deepEqual([change.offset, change.noteOffAfter, change.killAfter].map((n) => +n.toFixed(4)), [0.1, 0.03, 0.06]);
   assert.equal(toVoiceFxCommand('PS', -12).value, -12, 'negative slides survive');
-  projectController.setPadTableStart('D4', 'trig');
   projectController.updatePadTableStep('D4', 0, { fx: 'PS', fxValue: -12, fx2: 'KIL', fx2Value: 200 });
   const row = projectController.getPadInstrumentTable('D4').steps[0];
   assert.deepEqual([row.fxValue, row.fx2, row.fx2Value], [-12, 'KIL', 200]);
@@ -646,7 +638,7 @@ test('table RND wobbles the cell to its left on each visit; no rolls, no wobble 
   const table = { tableTic: 1, table: { start: 'trig', length: 1, steps } };
   let n = 0;
   const random = () => [0, 1, 0.5][n++ % 3];
-  const rolled = buildInstrumentTableModulation(table, 0.01, 0.03, undefined, random).filter((c) => c.sound).map((c) => c.sound.semitones);
+  const rolled = buildInstrumentTableModulation(table, 0.01, 0.03, random).filter((c) => c.sound).map((c) => c.sound.semitones);
   assert.deepEqual(rolled, [-12, 12, 0], 'each visit rolls again');
   const still = buildInstrumentTableModulation(table, 0.01, 0.03).filter((c) => c.sound).map((c) => c.sound.semitones);
   assert.deepEqual(still, [0, 0, 0]);

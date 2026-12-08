@@ -146,19 +146,19 @@ test('instrument tables: defaults, validation and old saves (Stage 4.4a)', async
   validateTableTic(254);
   for (const bad of [0, 255, 1.5, '2', Number.NaN]) assert.throws(() => validateTableTic(bad), /tick rate/);
   validateTableStart('trig');
-  validateTableStart('grid');
-  assert.throws(() => validateTableStart('free'), /TRIG or GRID/);
+  assert.throws(() => validateTableStart('grid'), /TRIG/, 'GRID was removed 2026-12-08');
+  assert.throws(() => validateTableStart('free'), /TRIG/);
   const table = validateInstrumentTable({ start: 'trig', steps: [{ pitch: 3, volume: null }] });
   assert.deepEqual(table, { start: 'trig', steps: [{ pitch: 3, volume: null }] });
   assert.throws(() => validateInstrumentTable({ start: 'trig', steps: Array.from({ length: MAX_TABLE_ROWS + 1 }, () => ({})) }), /at most/);
   assert.throws(() => validateInstrumentTable({ start: 'trig', steps: [null] }), /at most/);
-  assert.throws(() => validateInstrumentTable({ start: 'later', steps: [] }), /TRIG or GRID/);
+  assert.throws(() => validateInstrumentTable({ start: 'later', steps: [] }), /TRIG/);
   const stored = sanitizeInstrument({ ...fresh, tableTic: 4, table: { start: 'grid', steps: [{ pitch: 1, volume: 9 }] } }, 5);
-  assert.deepEqual([stored.tableTic, stored.table.start, stored.table.steps.length], [4, 'grid', 1]);
+  assert.deepEqual([stored.tableTic, stored.table.start, stored.table.steps.length], [4, 'trig', 1], 'a saved GRID table loads as TRIG');
   assert.throws(() => sanitizeInstrument({ ...fresh, tableTic: 0 }, 5), /tick rate/);
 });
 
-test('instruments own tables; old tables stay grid-locked (Stage 4.4a)', async () => {
+test('instruments own tables; old GRID tables load as TRIG (Stage 4.4a, GRID removed 2026-12-08)', async () => {
   const store = new Map();
   globalThis.window = {};
   globalThis.localStorage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
@@ -181,11 +181,6 @@ test('instruments own tables; old tables stay grid-locked (Stage 4.4a)', async (
     assert.throws(() => projectController.updatePadTableStep('A1', 0, { fx: 'ZZ' }), /opcode/);
     projectController.setPadTableTic('A1', 6);
     assert.throws(() => projectController.setPadTableTic('A1', 0), /tick rate/);
-    projectController.setPadTableStart('A1', 'grid');
-    projectController.setPadTableStart('B1', 'grid');
-    assert.equal(projectController.getPadInstrumentTable('A1').start, 'grid');
-    assert.deepEqual(projectController.getPadInstrumentTable('B1'), { start: 'grid', steps: [], length: 16 }, 'setting the start creates an empty 16-row table');
-    assert.throws(() => projectController.setPadTableStart('A1', 'free'), /TRIG or GRID/);
 
     const { projectController: reloaded } = await import(asModuleUrl(`${source}\n// reload 4.4a`));
     assert.deepEqual(reloaded.getPadInstrumentTable('A1'), projectController.getPadInstrumentTable('A1'), 'tables survive a reload');
@@ -195,12 +190,14 @@ test('instruments own tables; old tables stay grid-locked (Stage 4.4a)', async (
     const saved = JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1'));
     for (const tracked of saved.tracker.tables) delete tracked.start;
     for (const instrument of saved.sampler.instruments) { delete instrument.table; delete instrument.tableTic; }
+    saved.sampler.instruments[1].table = { start: 'grid', steps: [{ pitch: 4, volume: null }] };
     store.set('SP_M8X_PROJECT_STATE_V1', JSON.stringify(saved));
     const { projectController: old } = await import(asModuleUrl(`${source}\n// old save 4.4a`));
     const oldTable = old.getTables().find((tracked) => tracked.id === created);
-    assert.equal(oldTable.start, 'grid', 'tables saved before 4.4 keep playing locked to the song position');
+    assert.equal(oldTable.start, 'trig', 'free tables saved before 4.4 load as TRIG (GRID removed 2026-12-08)');
     assert.equal(oldTable.steps[0].pitch, 7, 'and keep their rows');
     assert.deepEqual([old.getPadInstrument('A1').tableTic, old.getPadInstrumentTable('A1')], [1, null], 'old instruments get no table and 1 tick per row');
+    assert.deepEqual(old.getPadInstrumentTable('A2'), { start: 'trig', steps: [{ pitch: 4, volume: null }] }, 'a pad table saved as GRID loads as TRIG with its rows');
   } finally {
     delete globalThis.window;
     delete globalThis.localStorage;

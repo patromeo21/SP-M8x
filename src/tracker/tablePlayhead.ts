@@ -34,7 +34,7 @@ export function recordTableRun(
   windowSeconds: number,
   via?: string,
 ): void {
-  if (!table || table.start === 'grid' || table.steps.length === 0) return;
+  if (!table || table.steps.length === 0) return;
   if (!Number.isFinite(start) || !(tickSeconds > 0) || !(windowSeconds > 0)) return;
   const visits = buildTrigTableTimeline(table.steps, instrumentTableLength(table), tic, tickSeconds, windowSeconds);
   if (visits.length === 0) return;

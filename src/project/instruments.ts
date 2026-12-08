@@ -49,11 +49,21 @@ export const freeTableLabel = (tableId: number): string => `T${freeTableNumber(t
 export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
 
 /**
- * When a table's first row plays. TRIG starts at row 0 on every note (M8 style).
- * GRID stays locked to the song position, as tables did before Stage 4.4.
+ * When a table's first row plays: TRIG, row 0 on every note (M8 style). GRID (locked to the
+ * song position, for tables saved before Stage 4.4) was removed 2026-12-08; old GRID tables
+ * load as TRIG (see migrateTableStart).
  */
-export type TableStart = 'trig' | 'grid';
-export const TABLE_STARTS: readonly TableStart[] = ['trig', 'grid'];
+export type TableStart = 'trig';
+export const TABLE_STARTS: readonly TableStart[] = ['trig'];
+
+/**
+ * Loading: tables saved as GRID, or before Stage 4.4 with no start, become TRIG (owner decision
+ * 2026-12-08). Anything else is not a table start.
+ */
+export function migrateTableStart(start: unknown): TableStart {
+  if (start === undefined || start === 'grid' || start === 'trig') return 'trig';
+  throw new Error('Table start must be TRIG.');
+}
 
 /**
  * An instrument's own table (Stage 4.4a). Rows beyond steps.length are empty.
@@ -267,14 +277,14 @@ export function validateTableTic(tic: unknown): asserts tic is number {
 }
 
 export function validateTableStart(start: unknown): asserts start is TableStart {
-  if (!TABLE_STARTS.includes(start as TableStart)) throw new Error('Table start must be TRIG or GRID.');
+  if (!TABLE_STARTS.includes(start as TableStart)) throw new Error('Table start must be TRIG.');
 }
 
 /** Checks an instrument table's shape. Row contents are checked when a row is edited. */
 export function validateInstrumentTable(raw: unknown): InstrumentTable {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid instrument table.');
-  const table = raw as Partial<InstrumentTable>;
-  validateTableStart(table.start);
+  const table = raw as Partial<InstrumentTable> & { start?: unknown };
+  const start = migrateTableStart(table.start);
   const steps = table.steps;
   if (
     !Array.isArray(steps) ||
@@ -285,7 +295,7 @@ export function validateInstrumentTable(raw: unknown): InstrumentTable {
   }
   if (table.length !== undefined) validateTableLength(table.length);
   return {
-    start: table.start,
+    start,
     // Old FX names (Stage 4.4e-6a) take their new names.
     steps: steps.map((step) => renameFxCells({ ...step })),
     ...(table.length === undefined ? {} : { length: table.length }),

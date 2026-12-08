@@ -16,7 +16,6 @@ import {
   instrumentTableLength,
   type Instrument,
   type ModSlot,
-  type TableStart,
 } from '../project/instruments';
 import { LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS, type LfoShape, type LfoTrigger, type ModDestination } from '../audio/modulation';
 
@@ -76,18 +75,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   const bpm = projectController.getState().settings.bpm;
   const rowMilliseconds = Math.round((60 / bpm / 4 / 8) * instrument.tableTic * 1000);
   const tableSettings = (
-    <div className="grid grid-cols-6 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
-      <label className="flex flex-col gap-1">
-        <span>TABLE START</span>
-        <select
-          aria-label="Table start"
-          value={table?.start ?? 'trig'}
-          onChange={(event) => projectController.setPadTableStart(padId, event.target.value as TableStart)}
-        >
-          <option value="trig">TRIG</option>
-          <option value="grid">GRID</option>
-        </select>
-      </label>
+    <div className="grid grid-cols-5 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
       <label className="flex flex-col gap-1">
         <span>TIC {instrument.tableTic} · {rowMilliseconds}ms/row</span>
         <input

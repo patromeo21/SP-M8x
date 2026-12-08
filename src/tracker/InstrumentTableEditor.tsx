@@ -46,11 +46,9 @@ interface InstrumentTableEditorProps {
 
 interface TableAccess {
   title: string;
-  start: 'trig' | 'grid';
   tic: number;
   steps: readonly TableStep[];
   length: number;
-  lengthEditable: boolean;
   edit: (index: number, changes: Partial<TableStep>) => void;
   setRow: (index: number, step: TableStep) => void;
   insertRow: (index: number) => void;
@@ -65,11 +63,9 @@ function tableAccess(target: TableTarget, auditionPadId: string | undefined): Ta
     const table = instrument.table;
     return {
       title: `${padId} · ${target.padName}`,
-      start: table?.start ?? 'trig',
       tic: instrument.tableTic,
       steps: table?.steps ?? [],
       length: table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH,
-      lengthEditable: true,
       edit: (index, changes) => projectController.updatePadTableStep(padId, index, changes),
       setRow: (index, step) => projectController.setPadTableRow(padId, index, step),
       insertRow: (index) => projectController.insertPadTableRow(padId, index),
@@ -79,15 +75,12 @@ function tableAccess(target: TableTarget, auditionPadId: string | undefined): Ta
   }
   const table = projectController.getTables().find((item) => item.id === target.tableId);
   if (!table) return null;
-  const start = table.start ?? 'grid';
   const tic = auditionPadId ? projectController.getPadInstrument(auditionPadId).tableTic : 1;
   return {
     title: `${freeTableLabel(table.id)} · FREE`,
-    start,
     tic,
     steps: table.steps,
-    length: start === 'trig' ? instrumentTableLength(table) : table.steps.length,
-    lengthEditable: start === 'trig',
+    length: instrumentTableLength(table),
     edit: (index, changes) => projectController.updateTableStep(table.id, index, changes),
     setRow: (index, step) => projectController.setTableRow(table.id, index, step),
     insertRow: (index) => projectController.insertTableRow(table.id, index),
@@ -224,14 +217,12 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
     <div className="instrument-table-editor flex-1 min-h-0 flex flex-col gap-2" aria-label={`Table for ${padName}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span role="status" className="text-cyan-300">
-          {access.title} · {access.start.toUpperCase()} · TIC {access.tic}
+          {access.title} · TIC {access.tic}
           {target.kind === 'free' ? ` · TABLE ${freeTableNumber(target.tableId)}` : ''}
         </span>
-        {access.lengthEditable && (
-          <span className="text-zinc-400" aria-label="Table length">
-            {length} ROWS · grows as you edit · shorten with HOP
-          </span>
-        )}
+        <span className="text-zinc-400" aria-label="Table length">
+          {length} ROWS · grows as you edit · shorten with HOP
+        </span>
         <label className="control-block">PAGE <select aria-label="Instrument table page" className={fieldClass} value={currentPage}
           onChange={(event) => { setFollow(false); setPage(Number(event.target.value)); setSelectedRow(null); }}>
           {Array.from({ length: pageCount }, (_, index) => (

@@ -198,19 +198,14 @@ export function noteWindowSeconds(lengthSeconds: number, semitones: number, sust
 }
 
 /**
- * The instrument table's changes for one note (Stage 4.4b).
- *
- * TRIG tables start at row 0 on the note. GRID tables stay locked to the song
- * position: gridStartTick is the note's tick on the grid (step x 8), and a note with
- * no song position (a live hit) starts at row 0 either way. Rows advance every
- * instrument.tableTic ticks and wrap at the end of the table. tickSeconds is the
- * length of one tick.
+ * The instrument table's changes for one note (Stage 4.4b). Tables start at row 0 on the
+ * note (TRIG, M8 style; GRID was removed 2026-12-08). Rows advance every instrument.tableTic
+ * ticks and wrap at the end of the table. tickSeconds is the length of one tick.
  */
 export function buildInstrumentTableModulation(
   instrument: Pick<Instrument, 'table' | 'tableTic'>,
   tickSeconds: number,
   windowSeconds: number,
-  gridStartTick?: number,
   random?: () => number,
 ): VoiceModulation[] | undefined {
   const table = instrument.table;
@@ -218,28 +213,8 @@ export function buildInstrumentTableModulation(
   if (!(tickSeconds > 0) || !(windowSeconds > 0)) return undefined;
   const length = instrumentTableLength(table);
   const tic = Math.max(1, Math.floor(instrument.tableTic));
-  const locked = table.start === 'grid' && gridStartTick !== undefined && Number.isFinite(gridStartTick);
-  const changes: VoiceModulation[] = [];
-  if (!locked) {
-    const trig = buildTrigTableChanges(table.steps, length, tic, tickSeconds, windowSeconds, undefined, random);
-    return trig.length > 0 ? trig : undefined;
-  }
-  // GRID: locked to the song position; flow commands do not apply.
-  const startTick = Math.max(0, Math.floor(gridStartTick as number));
-  const firstRow = Math.floor(startTick / tic);
-  for (let count = 0; count < MAX_TABLE_CHANGES_PER_NOTE * 4; count++) {
-    // Row firstRow + count starts count ticks-of-rows after the note (the first may be part-way through).
-    const rowIndex = firstRow + count;
-    const rowTick = Math.max(0, rowIndex * tic - startTick);
-    const rowSeconds = rowTick * tickSeconds;
-    if (rowSeconds >= windowSeconds) break;
-    const change = tableRowToModulation(table.steps[rowIndex % length], rowSeconds, tickSeconds, random);
-    if (change) {
-      changes.push(change);
-      if (changes.length >= MAX_TABLE_CHANGES_PER_NOTE) break;
-    }
-  }
-  return changes.length > 0 ? changes : undefined;
+  const trig = buildTrigTableChanges(table.steps, length, tic, tickSeconds, windowSeconds, undefined, random);
+  return trig.length > 0 ? trig : undefined;
 }
 
 
