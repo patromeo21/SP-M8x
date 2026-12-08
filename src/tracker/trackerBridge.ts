@@ -3,6 +3,7 @@
  * trackerBridge.ts — Connects Tracker Playhead Steps to Sampler Audio Triggers
  */
 
+import { toHex } from '../components/hex';
 import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
@@ -561,7 +562,7 @@ export class TrackerBridge {
       // Show the table playheads in the table window (Stage 4.4d-3b); display only.
       // PLAYING VIA (Stage 4.6d) names the pad and step driving each table.
       const tick = tickSeconds;
-      const via = `${padId} · STEP ${String(stepIndex + 1).padStart(2, '0')}`;
+      const via = `${padId} · STEP ${toHex(stepIndex)}`;
       if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window, `${via} · TBL`);
       else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, when, tick, window, via);
       const freeTable = tbxId === null || tbxId === undefined

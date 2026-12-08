@@ -20,6 +20,8 @@ export interface NudgeValueProps {
   /** Digits to show; defaults to what max needs (at least 2 unless the range fits in 1). */
   digits?: number;
   disabled?: boolean;
+  /** Added to the value for display and typing only, e.g. -1 so slice 1 shows as 00. */
+  displayOffset?: number;
 }
 
 const HOLD_DELAY_MS = 380;
@@ -27,10 +29,12 @@ const HOLD_REPEAT_MS = 70;
 const LONG_PRESS_MS = 500;
 const DOUBLE_TAP_MS = 300;
 
-export function NudgeValue({ value, min, max, defaultValue, label, onChange, signed, digits, disabled }: NudgeValueProps) {
+export function NudgeValue({ value, min, max, defaultValue, label, onChange, signed, digits, disabled, displayOffset = 0 }: NudgeValueProps) {
   const isSigned = signed ?? min < 0;
-  const width = digits ?? Math.max(max <= 15 && min >= 0 ? 1 : 2, hexDigits(Math.max(Math.abs(min), Math.abs(max))));
-  const shown = isSigned ? toSignedHex(value, width) : toHex(value, width);
+  const shownMin = min + displayOffset;
+  const shownMax = max + displayOffset;
+  const width = digits ?? Math.max(shownMax <= 15 && shownMin >= 0 ? 1 : 2, hexDigits(Math.max(Math.abs(shownMin), Math.abs(shownMax))));
+  const shown = isSigned ? toSignedHex(value + displayOffset, width) : toHex(value + displayOffset, width);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
   const latest = useRef(value);
@@ -68,7 +72,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, sig
 
   const commitDraft = () => {
     const parsed = parseHex(draft);
-    if (parsed !== null) set(parsed);
+    if (parsed !== null) set(parsed - displayOffset);
     setTyping(false);
   };
 

@@ -784,9 +784,9 @@ test('table identity: USED BY lists pads and steps; PLAYING VIA names the driver
       { tbl: 0 }, { tbl: 16 }, { tableId: 2 }, { tbl: 129 }, {}, ...Array(11).fill({}),
     ] }] }] },
   };
-  assert.deepEqual(soundTableUsers(state, 'B1'), { pads: ['A1', 'B1'], steps: ['P1 T1 S01 TBL', 'P1 T1 S02 TBL'] },
+  assert.deepEqual(soundTableUsers(state, 'B1'), { pads: ['A1', 'B1'], steps: ['P1 T1 S00 TBL', 'P1 T1 S01 TBL'] },
     'A1 owns it, B1 is linked; TBL 0 (A1) and TBL 16 (B1, which plays A1) both count');
-  assert.deepEqual(freeTableUsers(state, 2), { pads: [], steps: ['P1 T1 S03 TBX', 'P1 T1 S04 TBL'] }, 'T129 = free table 2');
+  assert.deepEqual(freeTableUsers(state, 2), { pads: [], steps: ['P1 T1 S02 TBX', 'P1 T1 S03 TBL'] }, 'T129 = free table 2');
   assert.equal(playhead.soundTableKey('B1', 'A1'), playhead.padTableKey('A1'));
   const steps = [row(0, null), row(1, null)];
   playhead.recordTableRun('free:99', { start: 'trig', steps }, 1, 10, 0.01, 1, 'A1 · STEP 05 · TBX');

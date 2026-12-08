@@ -52,3 +52,13 @@ export function dragValue(start: number, dy: number, min: number, max: number): 
   const steps = Math.trunc(-dy / DRAG_PX_PER_STEP);
   return clampValue(start + steps * stepSize, min, max);
 }
+
+/** A 1-based number (step, row, slice) shown M8-style from 00: 1 -> "00", 16 -> "0F". */
+export function hexFrom1(oneBased: number, digits = 2): string {
+  return toHex(oneBased - 1, digits);
+}
+
+/** Slice readout: slice 1 -> "S00" (2026-12-08). */
+export function sliceTag(slice: number): string {
+  return `S${hexFrom1(slice)}`;
+}

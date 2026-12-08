@@ -6,6 +6,8 @@
  * their data. Only the visible page of 16 rows is drawn.
  */
 
+import { NudgeValue } from '../components/NudgeValue';
+import { toHex } from '../components/hex';
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { freeTableKey, soundTableKey, tableRowsAt } from './tablePlayhead';
@@ -132,19 +134,14 @@ function FxCell({ slot, index, step, edit, lit = false }: {
       </select>
       {flow ? (
         <>
-          <input type="number" aria-label={`${label} ${flow.code === 'TIC' ? 'ticks per row' : 'hop to row'}`}
-            className={`${fieldClass} w-12 tabular-nums`} min={1} max={flowMax} value={flow.value}
-            onChange={(event) => {
-              const raw = Math.round(Number(event.target.value));
-              edit(index, { [FLOW_KEY[slot]]: { ...flow, value: Number.isFinite(raw) ? Math.max(1, Math.min(flowMax, raw)) : 1 } } as Partial<TableStep>);
-            }} />
+          {/* Hex nudge (2026-12-08): HOP rows count from 00 like the M8; the saved row stays 1-based. */}
+          <NudgeValue label={`${label} ${flow.code === 'TIC' ? 'ticks per row' : 'hop to row'}`}
+            value={flow.value} min={1} max={flowMax} defaultValue={1} displayOffset={flow.code === 'HOP' ? -1 : 0}
+            onChange={(value) => edit(index, { [FLOW_KEY[slot]]: { ...flow, value } } as Partial<TableStep>)} />
           {flow.code === 'HOP' && (
-            <input type="number" aria-label={`${label} hop count (0 = always)`} title="times per note, 0 = always"
-              className={`${fieldClass} w-10 tabular-nums`} min={0} max={MAX_HOP_COUNT} value={flow.count ?? 0}
-              onChange={(event) => {
-                const raw = Math.round(Number(event.target.value));
-                edit(index, { [FLOW_KEY[slot]]: { ...flow, count: Number.isFinite(raw) ? Math.max(0, Math.min(MAX_HOP_COUNT, raw)) : 0 } } as Partial<TableStep>);
-              }} />
+            <NudgeValue label={`${label} hop count (00 = always)`}
+              value={flow.count ?? 0} min={0} max={MAX_HOP_COUNT} defaultValue={0}
+              onChange={(count) => edit(index, { [FLOW_KEY[slot]]: { ...flow, count } } as Partial<TableStep>)} />
           )}
         </>
       ) : sound !== 'OFF' && (
@@ -226,7 +223,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
         <label className="control-block">PAGE <select aria-label="Instrument table page" className={fieldClass} value={currentPage}
           onChange={(event) => { setFollow(false); setPage(Number(event.target.value)); setSelectedRow(null); }}>
           {Array.from({ length: pageCount }, (_, index) => (
-            <option key={index} value={index}>{index + 1} · {index * ROWS_PER_PAGE + 1}-{Math.min((index + 1) * ROWS_PER_PAGE, length)}</option>
+            <option key={index} value={index}>{index + 1} · {toHex(index * ROWS_PER_PAGE)}-{toHex(Math.min((index + 1) * ROWS_PER_PAGE, length) - 1)}</option>
           ))}
         </select></label>
         <button type="button" aria-pressed={follow} className={`${follow ? `${toolButton} border-amber-400/80 text-amber-300` : buttonClass}`}
@@ -261,7 +258,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
       </div>
 
       <div className="flex flex-wrap items-center gap-1 text-[10px]" aria-label="Table row tools">
-        <span className="text-zinc-400 mr-1">{selectedRow === null ? 'TAP A ROW NUMBER FOR ROW TOOLS' : `ROW ${String(selectedRow + 1).padStart(3, '0')}`}</span>
+        <span className="text-zinc-400 mr-1">{selectedRow === null ? 'TAP A ROW NUMBER FOR ROW TOOLS' : `ROW ${toHex(selectedRow)}`}</span>
         <button type="button" className={buttonClass} disabled={selectedRow === null}
           onClick={() => { if (selectedRow !== null) setClipboard({ ...rowAt(selectedRow) }); }}>COPY</button>
         <button type="button" className={buttonClass} disabled={selectedRow === null || clipboard === null}
@@ -283,7 +280,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           const step = rowAt(index);
           const silent = index >= length;
           const selected = selectedRow === index;
-          const label = String(index + 1).padStart(3, '0');
+          const label = toHex(index);
           return (
             <div key={index} data-row={index + 1} data-silent={silent ? 'true' : undefined}
               className={`table-row table-sequencer-grid ${silent ? 'opacity-40' : ''} ${index === length - 1 ? 'border-b-2 border-b-cyan-500/70' : ''} ${selected ? 'ring-1 ring-cyan-400/70 bg-cyan-950/20' : ''}`}
@@ -315,15 +312,16 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
                   }}>
                   <CommandOptions place="table" column="flow" />
                 </select>
-                {step.flow && (
-                  <input type="number" aria-label={`Instrument table flow value row ${index + 1}`} className={`${fieldClass} w-14 tabular-nums`}
-                    min={1} max={step.flow.code === 'TIC' ? 254 : MAX_TABLE_ROWS} value={step.flow.value}
-                    onChange={(event) => {
-                      const max = step.flow?.code === 'TIC' ? 254 : MAX_TABLE_ROWS;
-                      const raw = Math.round(Number(event.target.value));
-                      if (step.flow) edit(index, { flow: { code: step.flow.code, value: Number.isFinite(raw) ? Math.max(1, Math.min(max, raw)) : 1 } });
-                    }} />
-                )}
+                {step.flow && (() => {
+                  const flow = step.flow;
+                  // THO rows count from 00 like the M8; TIC shows 01-FE.
+                  return (
+                    <NudgeValue label={`Instrument table flow row ${index + 1}`}
+                      value={flow.value} min={1} max={flow.code === 'TIC' ? 254 : MAX_TABLE_ROWS}
+                      defaultValue={flow.code === 'TIC' ? access.tic : 1} displayOffset={flow.code === 'THO' ? -1 : 0}
+                      onChange={(value) => edit(index, { flow: { code: flow.code, value } })} />
+                  );
+                })()}
               </div>
             </div>
           );

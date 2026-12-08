@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { sliceTag, toHex } from '../components/hex';
 import {
   projectController,
   type Pattern,
@@ -31,7 +32,7 @@ const toolButton = 'border px-2 py-1 shrink-0';
 const buttonClass = `${toolButton} border-zinc-700 text-zinc-300`;
 const notes = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 const noteName = (midi: number) => `${notes[midi % 12]}${Math.floor(midi / 12) - 1}`;
-const stepNumber = (stepIndex: number) => String(stepIndex + 1).padStart(2, '0');
+const stepNumber = (stepIndex: number) => toHex(stepIndex);
 const QUICK_SPANS = [2, 4, 8, 16, 32, 64] as const;
 
 const PHRASE_GRID_TEMPLATE: React.CSSProperties = {
@@ -411,7 +412,7 @@ function PhraseRows({
               {slice !== undefined && (
                 <span className={`text-[8px] font-bold tabular-nums shrink-0 ${slice === null ? 'text-rose-400' : 'text-amber-300'}`}
                   aria-label={slice === null ? `Step ${index + 1} is past the last slice: silent` : `Step ${index + 1} plays slice ${slice}`}>
-                  {slice === null ? '--' : `S${String(slice).padStart(2, '0')}`}
+                  {slice === null ? '--' : sliceTag(slice)}
                 </span>
               )}
             </div>

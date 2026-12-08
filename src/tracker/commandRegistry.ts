@@ -34,6 +34,8 @@ export interface CommandInfo {
   place: CommandPlace;
   columns: readonly CommandColumn[];
   available: boolean;
+  /** The value counts from 1 but shows M8-style from 00 (2026-12-08: SLI 00 = the first slice). */
+  showsFrom0?: boolean;
 }
 
 const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Variation', 'Chops', 'Flow'];
@@ -73,7 +75,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'RND', name: 'Random', group: 'Variation', help: 'Wobbles the value of the command to its left by up to ±XX.', min: 0, max: 255, defaultValue: 16, scope: 'voice', mode: 'absolute', place: 'both', columns: [2, 3], available: true },
   { code: 'SED', name: 'Seed', group: 'Variation', help: 'Sets this track\'s random seed, so its rolls repeat the same way.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   // Sampler commands (Stage 4.5c): phrase steps only, they set how the hit starts.
-  { code: 'SLI', name: 'Slice', group: 'Chops', help: 'Plays slice XX of the pad for this hit (silent past the last slice).', min: 1, max: 128, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
+  { code: 'SLI', showsFrom0: true, name: 'Slice', group: 'Chops', help: 'Plays slice XX of the pad for this hit (00 = the first slice; silent past the last slice).', min: 1, max: 128, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'STA', name: 'Start', group: 'Chops', help: 'Moves the start point: 00 = the hit\'s start, FF = near its end.', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'LEN', name: 'Length', group: 'Chops', help: 'How much of the hit plays from the start point: FF = all.', min: 1, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'LOP', name: 'Loop point', group: 'Chops', help: 'Moves the loop point inside what plays (for loop PLY modes).', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },

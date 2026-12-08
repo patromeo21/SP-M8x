@@ -1,4 +1,5 @@
 import { SLICE_PAGES, noteSliceNumber, padSliceNumber, sliceIfPresent, CHR_AND_NOTES_PARKED } from './sliceMapping';
+import { sliceTag } from '../components/hex';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PadBankApi, type PadSlot } from './usePadBank';
 import type { BankId } from '../project/projectController';
@@ -286,11 +287,11 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       const offset = chromaticRootOffset + idx;
       if (!sliceNotes || labelSliceCount < 1) return formatSemitoneLabel(offset);
       const slice = sliceIfPresent(noteSliceNumber(offset), labelSliceCount);
-      return slice === null ? '--' : `S${String(slice).padStart(2, '0')}`;
+      return slice === null ? '--' : sliceTag(slice);
     }
     if (!sliActive || labelSliceCount < 1) return '';
     const slice = sliceIfPresent(padSliceNumber(padId, slicePage), labelSliceCount);
-    return slice === null ? '' : `S${String(slice).padStart(2, '0')}`;
+    return slice === null ? '' : sliceTag(slice);
   };
 
   return (

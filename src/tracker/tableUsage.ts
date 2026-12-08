@@ -7,6 +7,7 @@
  * Display only.
  */
 
+import { toHex } from '../components/hex';
 import { FREE_TABLE_BASE, freeTableNumber } from '../project/instruments';
 import type { ProjectState } from '../project/projectController';
 import { instrumentIdToPadId } from '../sampler/padIds';
@@ -26,7 +27,7 @@ function stepRefs(state: UsageState, matches: (step: { tbl?: number | null; tabl
     pattern.tracks.forEach((track, trackIndex) => {
       track.steps.slice(0, pattern.length).forEach((step, stepIndex) => {
         const how = matches(step);
-        if (how) refs.push(`P${patternIndex + 1} T${trackIndex + 1} S${String(stepIndex + 1).padStart(2, '0')} ${how}`);
+        if (how) refs.push(`P${patternIndex + 1} T${trackIndex + 1} S${toHex(stepIndex)} ${how}`);
       });
     });
   });

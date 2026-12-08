@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toHex } from '../components/hex';
 import { audioEngine } from '../audio/audioEngine';
 import { percentFromFrame, rangeFromPercent, type SampleRange } from './sampleRange';
 import { intermediateMarkerFrameAtPointer, loopStartFrameFromNorm, markerRangeAtPointer } from './waveformGesture';
@@ -477,7 +478,7 @@ export const WaveformEditor: React.FC<Props> = ({
           if (index % labelStride !== 0 || frame < viewStart || frame >= viewEnd) return null;
           return <span key={`slice-number-${index}`} aria-hidden="true"
             className="absolute top-3 px-0.5 text-[8px] leading-none font-bold text-zinc-300 bg-zinc-950/70 pointer-events-none z-[1]"
-            style={{ left: `calc(${(frame - viewStart) * 100 / viewLength}% + 3px)` }}>{index + 1}</span>;
+            style={{ left: `calc(${(frame - viewStart) * 100 / viewLength}% + 3px)` }}>{toHex(index)}</span>;
         })}
         {marker('end')}
         <div className="absolute bottom-0.5 left-1 flex gap-1 z-[2] text-[9px] font-bold">

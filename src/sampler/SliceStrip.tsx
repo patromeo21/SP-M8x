@@ -7,6 +7,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { hexFrom1 } from '../components/hex';
 import { audioEngine } from '../audio/audioEngine';
 import { sliceAtFrame } from './sliceMapping';
 
@@ -61,7 +62,7 @@ export const SliceStrip: React.FC<SliceStripProps> = ({ padId, buffer, sliceMark
             onPointerLeave={() => { release.current?.(); release.current = undefined; }}
             className={`shrink-0 min-w-[24px] px-0.5 text-[9px] font-bold tabular-nums border ${lit === slice ? 'border-amber-300 bg-amber-500/30 text-amber-100' : 'border-zinc-700 bg-zinc-900 text-zinc-400'}`}
           >
-            {String(slice).padStart(2, '0')}
+            {hexFrom1(slice)}
           </button>
         );
       })}

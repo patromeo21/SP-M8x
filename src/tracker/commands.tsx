@@ -95,6 +95,6 @@ export function CommandValue({ code, value, label, onChange }: {
   }
   return (
     <NudgeValue label={label} value={current} min={info.min} max={info.max} defaultValue={info.defaultValue}
-      signed={info.min < 0} onChange={onChange} />
+      signed={info.min < 0} displayOffset={info.showsFrom0 ? -1 : 0} onChange={onChange} />
   );
 }
