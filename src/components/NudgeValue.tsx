@@ -3,7 +3,8 @@ import { clampValue, dragValue, DRAG_START_PX, hexDigits, parseHex, toHex, toSig
 
 /**
  * Hex value box with nudge editing (2026-12-08):
- * - − / + step by 1, hold to repeat;
+ * - − / + step by 1, hold to repeat (hidden by default, 2026-12-08; kept for future navigation
+ *   buttons — the keyboard arrows use the same step);
  * - drag up or down on the number for big moves, like a knob;
  * - double-tap the number to reset to its default;
  * - long-press the number to type a hex value.
@@ -22,6 +23,8 @@ export interface NudgeValueProps {
   disabled?: boolean;
   /** Added to the value for display and typing only, e.g. -1 so slice 1 shows as 00. */
   displayOffset?: number;
+  /** Show the − / + buttons. Off by default: drag on the number instead (owner decision 2026-12-08). */
+  showSteps?: boolean;
 }
 
 const HOLD_DELAY_MS = 380;
@@ -29,7 +32,7 @@ const HOLD_REPEAT_MS = 70;
 const LONG_PRESS_MS = 500;
 const DOUBLE_TAP_MS = 300;
 
-export function NudgeValue({ value, min, max, defaultValue, label, onChange, signed, digits, disabled, displayOffset = 0 }: NudgeValueProps) {
+export function NudgeValue({ value, min, max, defaultValue, label, onChange, signed, digits, disabled, displayOffset = 0, showSteps = false }: NudgeValueProps) {
   const isSigned = signed ?? min < 0;
   const shownMin = min + displayOffset;
   const shownMax = max + displayOffset;
@@ -89,7 +92,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, sig
   return (
     <span className="nudge-value inline-flex items-center shrink-0 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
       data-disabled={disabled ? 'true' : undefined}>
-      {stepButton(-1)}
+      {showSteps && stepButton(-1)}
       {typing ? (
         <input autoFocus type="text" inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
           aria-label={`${label} type hex`} className="w-10 bg-zinc-900 text-center uppercase"
@@ -140,7 +143,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, sig
           {shown}
         </span>
       )}
-      {stepButton(1)}
+      {showSteps && stepButton(1)}
     </span>
   );
 }
