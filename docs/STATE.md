@@ -1,11 +1,11 @@
 # SP-M8x — Project State
-Updated: 2026-12-05. This is a short status record, not the architecture plan.
+Updated: 2026-12-07. This is a short status record, not the architecture plan.
 If it conflicts with live code, the code wins; report the conflict.
 
 ## Repository and deployment
 - Repo: patromeo21/SP-M8x. Deployment: Cloudflare Pages.
-- `fix/ipad-viewport` @ 421b45f (Stages 2 and 3 complete; Stage 4 coded through 4.7; end-of-Stage-4 iPad smoke test pending) is the current deployed build. Preview branch `feat/stage4-sound-commands` holds the same commits.
-- Preview branches already fast-forwarded into it (safe to delete later): `feat/stage-2-ply-lop`, `fix/stale-loop-ownership`, `fix/stage3-gain-ownership`, `fix/stage3-voice-cleanup`, `fix/stage3-master-order`, `fix/stage3-import-normalize`, `fix/crop-stores-audio`, `feat/stage4-instruments`, `feat/stage4-envelope`, `feat/stage4-filter`, `feat/stage4-mod-envelopes`, `feat/stage4-lfo`, `feat/stage4-lfo-ui`, `fix/gate-release-click`, `fix/pad-drawer-layout-v2`. `main` @ c715efce is not merged.
+- `fix/ipad-viewport` @ c1af870 (Stages 2 and 3 complete; Stage 4 coded through 4.7; end-of-Stage-4 iPad smoke test done 2026-12-06; fix round under way) is the current deployed build. Preview branch `fix/smoke-batch1` holds the same commits.
+- Preview branches already fast-forwarded into it (safe to delete later): `feat/stage-2-ply-lop`, `fix/stale-loop-ownership`, `fix/stage3-gain-ownership`, `fix/stage3-voice-cleanup`, `fix/stage3-master-order`, `fix/stage3-import-normalize`, `fix/crop-stores-audio`, `feat/stage4-instruments`, `feat/stage4-envelope`, `feat/stage4-filter`, `feat/stage4-mod-envelopes`, `feat/stage4-lfo`, `feat/stage4-lfo-ui`, `fix/gate-release-click`, `fix/pad-drawer-layout-v2`, `feat/stage4-sound-commands`. `main` @ c715efce is not merged.
 - The older `fix/pad-drawer-layout` branch is superseded by v2 (delete later).
   Always verify branch and HEAD before any task.
 
@@ -33,15 +33,16 @@ If it conflicts with live code, the code wins; report the conflict.
   - 4.3a (ffb5360): four modulation slots per instrument with tempo-synced AHD envelopes (8 ticks per 16th step) to VOL, PITCH, LPF, HPF or PAN; LPF resonance (RES).
   - 4.3b (5a8e1ce logic, b2180ed UI): LFO slot type with TRI, SIN, RAMP UP/DN, SQU UP/DN, RANDOM; triggers FREE, RETRIG, HOLD, ONCE; rate as a cycle length in ticks; VOL LFO acts as tremolo; LFOs run for the note length, up to 60 s on loops and held gates.
 - Gate release (af8c15f) and pad drawer layout (4b1a214 content; applied on top): owner-confirmed on iPad 2026-12-04. Live Gate release follows the instrument's envelope release (the earlier short-fade test was changed on purpose); pad, track, fine and pan sliders fit inside the pad panel.
-- Stage 4.4 (tables and commands), 4.5 (slicing), 4.6 (link and stacks), 4.7 (playing feel): coded 2026-12-04/05 with Quick Look checks; full owner smoke test on iPad pending.
+- Stage 4.4 (tables and commands), 4.5 (slicing), 4.6 (link and stacks), 4.7 (playing feel): coded 2026-12-04/05 with Quick Look checks. Owner iPad smoke test 2026-12-06: 30 checks run, 27 passed. Fails/partials: RET only ratchets within one step; dense slice markers block zoom and scroll; first and last slice markers off. Skipped: old project, SLICE NOTES, LEGATO live. Deferred to a Quick Look: 23, 24, 25, 32, 34-38. Critical checks passed: recording with let-go OFF, 1-minute load, reload.
   - 4.4a-d: every instrument has its own table (TRIG starts at the note, GRID keeps old timing), TIC rate, one table pool (0-127 sound tables, 128-255 free tables), a playhead per column with TIC/HOP/THO, TBL (swap the hit's table) and TBX (free table alongside).
   - 4.4e: one command registry for every FX cell with voice vs track scope; note commands OFF, KIL, DEL, RET; sound commands VOL, PIT, FIN, PAN, LPF, HPF, RES with the Stack rule (phrase and table values add); mod commands EA/LA (phrase or table) and ET/LT (table); mod envelopes gain SU/RE (hold while held, fade on let-go/OFF); renames DL->ECH, PS->BND, LF->LOF, FL folded into LPF (old projects rename on load); real per-hit LOF and BC (light build); seeded CHA, NTH (FX every Nth loop), RND, SED with RE-ROLL; 48-step phrases.
   - 4.5: up to 128 slices (EVEN, lazy CHOP, ADD, DEL); SLI mode across banks A1-D16 = slices 1-64 with PG for 65-128; per-pad SLICE NOTES (C-1 = slice 1, past the last slice is silent; turning it on puts the CHR root on C-1); phrase SLI, STA, LEN, LOP, PLY; SKIP 4 BARS (bar-aligned skip-back; BOUNCE is the live resample); slice strip and S## readout.
   - 4.6: LINK/UNLINK (sound only: pads share AHDSR, filters, mods and table, each keeps its own sample, trim, pitch, PLY, loop and slices; undoable); MULTI sound edit; per-pad stack editing; table USED BY, VIA, ⇄ and ＋.
   - 4.7: FX-only steps act on the note ringing on the track; note-only bends (instant, or PSL glide from the step or from row 1 of the sound table); LEGATO trigger mode (phrase and live); a bare OFF releases the ringing note; GATE and LEGATO let-go recorded as OFF.
+- Fix round after the smoke test (2026-12-07), each owner-checked on iPad: 95f50f5 on/off buttons light up, FRAMES clear of slice DEL, RE-ROLL flash and seed tag; 8bc612e COPY across banks; f4c362c NOTES off restores the CHR root and NOTES needs slices (dormant while parked); 31572fa CHR and NOTES hidden; c1af870 deleting a sample gives a fresh pad.
 
-## Evidence at 421b45f
-- `npm run build`: passes. `npm test`: 151 tests, 134 pass, 17 fail, the same 17 as before Stage 4.4 (source, test and build in the director's clone; iPad: Quick Looks only, smoke test pending).
+## Evidence at c1af870
+- `npm run build`: passes. `npm test`: 152 tests, 134 pass, 17 fail, 1 skipped (the SLICE NOTES phrase test, while NOTES is parked); the 17 are the same as before Stage 4.4 (source, test and build in the director's clone; iPad: owner smoke test and fix-round Quick Looks).
 - Remaining 17 failures, all deferred, none edited to pass:
   - audioEngine.test.mjs main test: now passes the 40-node allocation count; still stops on an older stale assertion (step FX filter reset expectation). Review with the test rewrite.
   - 8 waveformCanvasRendering tests target a retired rendering API: need new tests, own task.
@@ -59,6 +60,9 @@ If it conflicts with live code, the code wins; report the conflict.
 - Interim rule (until Stage 4/6.6): new Phrase events capture trigger mode, PLY and LOP; ordinary events follow the pad's current START/END; sliced events keep slice boundaries. Legacy Phrase LOOP events keep looping the pad's current range.
 - Slice play-through extends the played and recorded end to the buffer end (kept as is).
 - Oversized reverse intro-loop buffers (>32 MiB) are recomposed on each trigger. Documented limitation.
+- Values (owner decision 2026-12-07): M8-style hex display and editing, display only: 0-127 settings show as 00-7F; steps and table rows count from 00 (HOP 00 = first row); minus values as signed hex (-0C) for now; the SOUND/pad panel shows hex plus a small real unit. BPM, bars, frames, note names, pad names and mode words stay as they are.
+- CHR keys and SLICE NOTES are parked behind one switch (CHR_AND_NOTES_PARKED, owner decision 2026-12-07): the grid plays in bank mode and phrase notes play the whole sample. Saved settings are kept.
+- Deleting a pad's sample gives a fresh pad (owner decision 2026-12-07): its whole sound goes to defaults, its link ends (pads linked to it keep the sound as their own copy), and its hits are removed from every pattern. Not undoable, like the sample delete itself.
 
 ## Parked, each its own bounded task
 - Stage 5: the bus-level filter returns with the FX decks (the pad HP/LP is per-instrument since 4.2).
@@ -77,6 +81,12 @@ If it conflicts with live code, the code wins; report the conflict.
 - Stage 6: velocity from touch with a fixed-velocity toggle.
 - Stage 6 (discuss after Stages 4 and 5 are coded and verified): CAPTURE — move a knob while the loop plays and SP-M8x writes it as tracker data, into the phrase FX column (one value per step) or into a table (a per-hit motion). Easy knob-recording feel, result stays editable commands. Owner request 2026-12-05.
 - Proposed dedicated stage after Stage 5: time-stretch (BPM/BAR/vinyl modes).
+- Fix round, still to do (before hex and Stage 5): first and last slice markers; dense markers blocking zoom; blocky waveform above 9.8x zoom and after some crops; + and swap chips (the table view does not share the phrase's focused step); TRIG/GRID and TIC in the table view; a warning when HOP sits on a GRID table.
+- Then hex display and nudge editing (see Values), before Stage 5.
+- Stage 5: stretch 0-127 settings (ECH, PM, LOF, BC, VOL, LPF, HPF, RES) to full 00-FF, with a one-time conversion on load, alongside the FX range checks.
+- Stage 6: a recorded GATE/LEGATO OFF releases about 2 steps early; check recorded FX on stacked chords.
+- To discuss: RET ratchets longer than one step; how LEGATO should work; CHR root with slice notes (C-1 vs C-4); the 4.1b review (now due).
+- Stage 7 (discussion, not locked): M8-native SONG -> CHAIN -> PHRASE with patterns folding into song rows vs keeping patterns; a song list in the project with shared loops and per-song BPM, song bounces stored there rather than on pads; an M8-style screen menu (SNG CHN PHR SND TBL). Display notes: track roles with suggested tracks per bank, stack display (A1+2, warning colour when roles mix), an M dot for pads with active MOD, a now-playing line per track.
 - 128-instrument workflow notes and enhancement list are in the owner's notes (not forced 44.1 kHz; RAM is decoded float32; avoid Ogg on Safari; SharedArrayBuffer needs COOP/COEP; measure estimates; WAVSYN/FMSYN/MACROSYN need their own stage; AudioWorklet JS before WASM; verify scheduler and .sp8 export Base64). Decide with the instrument-pool workflow.
 
 ## Working rules for any agent
