@@ -164,6 +164,18 @@ export function startDemandGatedRender(
   };
 }
 
+/** Gap between sample dots before they are drawn; closer than this they merge into a blocky band. */
+export const SAMPLE_DOT_MIN_PX = 6;
+
+/**
+ * How close-zoom audio is drawn: min/max columns while each pixel holds more than two samples (as before),
+ * then a smooth line through the samples, with sample dots only once they sit SAMPLE_DOT_MIN_PX apart.
+ */
+export function closeZoomDrawMode(visibleSamples: number, widthPx: number): 'columns' | 'line' | 'line-dots' {
+  if (visibleSamples > widthPx * 2) return 'columns';
+  return widthPx / Math.max(1, visibleSamples) >= SAMPLE_DOT_MIN_PX ? 'line-dots' : 'line';
+}
+
 function renderHighResSamples(
   ctx: CanvasRenderingContext2D,
   audioBuffer: AudioBuffer,
@@ -183,7 +195,8 @@ function renderHighResSamples(
   ctx.strokeStyle = waveformColor;
   ctx.lineWidth = 1.5;
 
-  if (visibleSamples <= width * 2) {
+  const mode = closeZoomDrawMode(visibleSamples, width);
+  if (mode !== 'columns') {
     ctx.beginPath();
     for (let px = 0; px < width; px++) {
       const exactIdx = startSample + (px / Math.max(1, width - 1)) * Math.max(0, visibleSamples - 1);
@@ -196,10 +209,10 @@ function renderHighResSamples(
       else ctx.lineTo(px, y);
     }
     ctx.stroke();
+    if (mode !== 'line-dots') return;
 
     ctx.fillStyle = waveformColor;
-    const stepStride = Math.max(1, Math.floor(visibleSamples / Math.max(1, width)));
-    for (let s = startSample; s < endSample; s += stepStride) {
+    for (let s = startSample; s < endSample; s++) {
       const normX = (s - startSample) / visibleSamples;
       const x = normX * width;
       const y = midY - (channelData[s] ?? 0) * (midY * 0.9);

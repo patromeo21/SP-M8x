@@ -4,7 +4,7 @@ import { percentFromFrame, rangeFromPercent, type SampleRange } from './sampleRa
 import { intermediateMarkerFrameAtPointer, loopStartFrameFromNorm, markerRangeAtPointer } from './waveformGesture';
 import type { PadBankApi, PadSlot, PadSlotPatch } from './usePadBank';
 import type { AudioWaveformCanvasProps } from './AudioWaveformCanvas';
-import { MAX_SLICES, addSliceMarker, removeSliceMarker } from './sliceEdit';
+import { CUT_GRAB_MIN_PX, MAX_SLICES, addSliceMarker, narrowestSlicePx, removeSliceMarker, sliceLabelStride } from './sliceEdit';
 
 type MarkerDrag = {
   pointerId: number;
@@ -81,6 +81,25 @@ export const WaveformEditor: React.FC<Props> = ({
     if (sliceCount === 0 && pad.sliceMarkers.length >= 2) return [...pad.sliceMarkers];
     return [range.start, ...sliceMarkerFrames, range.end];
   }, [sliceCount, range.start, range.end, pad.sliceMarkers, sliceMarkerFrames, sliceMarkerPreview]);
+  // On-screen width, so cut lines and slice numbers can adapt to how dense they look.
+  const [viewWidthPx, setViewWidthPx] = useState(0);
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const measure = () => setViewWidthPx(element.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const narrowestPx = narrowestSlicePx(sliceMarkerBoundaries, viewStart, viewLength, viewWidthPx);
+  // Dense cuts are plain lines, so pinch and scroll reach the waveform; zoom in to grab them.
+  const cutsGrabbable = narrowestPx >= CUT_GRAB_MIN_PX;
+  const labelStride = sliceLabelStride(narrowestPx);
+  useEffect(() => {
+    if (!cutsGrabbable) setSelectedCut(null);
+  }, [cutsGrabbable]);
   const sliceMarkerNorms = useMemo(() => length ? sliceMarkerFrames.map((frame) => frame / length) : [],
     [sliceMarkerFrames, length]);
   const loopStartNorm = useMemo(() => {
@@ -448,7 +467,17 @@ export const WaveformEditor: React.FC<Props> = ({
         {sliceMarkerFrames.map((frame, index) => {
           const visible = frame >= viewStart && frame <= viewEnd;
           const active = drag.current?.kind === 'slice' && drag.current.markerIndex === index + 1;
-          return visible || active ? sliceMarkerHandle(frame, index) : null;
+          if (!visible && !active) return null;
+          if (cutsGrabbable || active) return sliceMarkerHandle(frame, index);
+          return <div key={`slice-line-${index}`} aria-hidden="true"
+            className="absolute top-0 bottom-0 w-px bg-white/70 pointer-events-none z-[1]"
+            style={{ left: `${(frame - viewStart) * 100 / viewLength}%` }} />;
+        })}
+        {sliceMarkerBoundaries.length > 2 && sliceMarkerBoundaries.slice(0, -1).map((frame, index) => {
+          if (index % labelStride !== 0 || frame < viewStart || frame >= viewEnd) return null;
+          return <span key={`slice-number-${index}`} aria-hidden="true"
+            className="absolute top-3 px-0.5 text-[8px] leading-none font-bold text-zinc-300 bg-zinc-950/70 pointer-events-none z-[1]"
+            style={{ left: `calc(${(frame - viewStart) * 100 / viewLength}% + 3px)` }}>{index + 1}</span>;
         })}
         {marker('end')}
         <div className="absolute bottom-0.5 left-1 flex gap-1 z-[2] text-[9px] font-bold">
@@ -460,6 +489,7 @@ export const WaveformEditor: React.FC<Props> = ({
           <button type="button" className="px-1 border border-rose-800 bg-zinc-950/80 text-rose-300 disabled:opacity-40"
             aria-label="Delete the selected cut" disabled={selectedCut === null} onClick={deleteCut}>DEL</button>
           <span className="text-zinc-500" aria-label="Slice count">{sliceMarkerBoundaries.length > 2 ? sliceMarkerBoundaries.length - 1 : 0} SLI</span>
+          {!cutsGrabbable && sliceMarkerBoundaries.length > 2 && <span className="text-amber-400" aria-label="Cuts are locked until you zoom in">ZOOM TO EDIT CUTS</span>}
         </div>
         <button type="button" className="wave-precision" onClick={() => { setPrecision(!precision); setError(null); }}>
           {precision ? 'DONE' : 'FRAMES'}

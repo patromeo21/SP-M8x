@@ -50,3 +50,28 @@ export function nearestSliceMarker(markers: readonly number[], frame: number): n
   }
   return best;
 }
+
+/** Cut lines closer than this on screen can't be grabbed, so pinch and scroll reach the waveform. */
+export const CUT_GRAB_MIN_PX = 24;
+/** Slice numbers closer than this on screen are thinned out so they never overlap. */
+export const SLICE_LABEL_MIN_PX = 18;
+
+/** The narrowest slice on screen, in pixels, among slices that are at least partly in view. */
+export function narrowestSlicePx(boundaries: readonly number[], viewStart: number, viewLength: number, widthPx: number): number {
+  if (boundaries.length < 3 || viewLength <= 0 || widthPx <= 0) return Infinity;
+  const viewEnd = viewStart + viewLength;
+  let narrowest = Infinity;
+  for (let index = 0; index < boundaries.length - 1; index++) {
+    if (boundaries[index + 1] < viewStart || boundaries[index] > viewEnd) continue;
+    narrowest = Math.min(narrowest, (boundaries[index + 1] - boundaries[index]) * widthPx / viewLength);
+  }
+  return narrowest;
+}
+
+/** Show every Nth slice number (1, 2, 4, 8 …) so numbers sit at least SLICE_LABEL_MIN_PX apart. */
+export function sliceLabelStride(narrowestPx: number): number {
+  if (!Number.isFinite(narrowestPx)) return 1;
+  let stride = 1;
+  while (narrowestPx * stride < SLICE_LABEL_MIN_PX && stride < MAX_SLICES) stride *= 2;
+  return stride;
+}

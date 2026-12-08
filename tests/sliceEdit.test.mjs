@@ -79,3 +79,27 @@ test('slice readout follows playback: SLI, then saved slice, then NOTES; past th
   assert.equal(sliceAtFrame([0, 10, 20, 30], 15), 2);
   assert.equal(sliceAtFrame([0, 10, 20, 30], 30), null);
 });
+
+const { narrowestSlicePx, sliceLabelStride, CUT_GRAB_MIN_PX } = await load('src/sampler/sliceEdit.ts');
+const { closeZoomDrawMode } = await load('src/sampler/waveformCanvasRendering.ts');
+
+test('dense cuts lock and slice numbers thin out by on-screen spacing (2026-12-07)', () => {
+  const even = (count, length) => Array.from({ length: count + 1 }, (_, index) => Math.round(index * length / count));
+  const wide = narrowestSlicePx(even(16, 16000), 0, 16000, 800);
+  assert.equal(wide, 50, '16 slices on 800 px: 50 px each');
+  assert.ok(wide >= CUT_GRAB_MIN_PX, 'cuts can be grabbed');
+  assert.equal(sliceLabelStride(wide), 1, 'every slice numbered');
+  const dense = narrowestSlicePx(even(128, 128000), 0, 128000, 800);
+  assert.ok(dense < CUT_GRAB_MIN_PX, '128 slices on 800 px: cuts locked so pinch and scroll work');
+  assert.equal(sliceLabelStride(dense), 4, 'numbers every 4th slice at 6.25 px');
+  const zoomed = narrowestSlicePx(even(128, 128000), 0, 16000, 800);
+  assert.ok(zoomed >= CUT_GRAB_MIN_PX, 'zoomed 8x: cuts can be grabbed again');
+  assert.equal(narrowestSlicePx([], 0, 100, 800), Infinity, 'no slices: nothing to lock');
+});
+
+test('close-zoom drawing: columns, then a smooth line, dots only when spaced out (2026-12-07)', () => {
+  assert.equal(closeZoomDrawMode(5000, 800), 'columns', 'many samples per pixel: waveform columns');
+  assert.equal(closeZoomDrawMode(1500, 800), 'line', 'about 2 samples per pixel: smooth line, no blocky dot band');
+  assert.equal(closeZoomDrawMode(400, 800), 'line', 'samples 2 px apart: still a line, dots would merge');
+  assert.equal(closeZoomDrawMode(100, 800), 'line-dots', 'samples 8 px apart: dots help place a marker');
+});
