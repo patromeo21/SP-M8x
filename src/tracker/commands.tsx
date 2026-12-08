@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { NudgeValue } from '../components/NudgeValue';
 import { commandInfo, commandNeedsNote, commandsFor, type CommandColumn } from './commandRegistry';
 
 export * from './commandRegistry';
@@ -78,22 +79,22 @@ export function CommandValue({ code, value, label, onChange }: {
   const info = commandInfo(code);
   if (!info) return null;
   const current = value ?? info.defaultValue;
-  const clamp = (raw: number, min: number, max: number) => (Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.round(raw))) : min);
+  // Hex nudge boxes (2026-12-08): display only; the saved value is the same number as before.
   if (info.valueKind === 'xy') {
     const x = (current >> 4) & 15;
     const y = current & 15;
+    const fallback = info.defaultValue;
     return (
       <span className="flex items-center gap-0.5 shrink-0">
-        <input type="number" aria-label={`${label} X`} title="X" className="w-9 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
-          min={0} max={15} value={x} onChange={(event) => onChange(clamp(Number(event.target.value), 0, 15) * 16 + y)} />
-        <input type="number" aria-label={`${label} Y`} title="Y" className="w-9 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
-          min={0} max={15} value={y} onChange={(event) => onChange(x * 16 + clamp(Number(event.target.value), 0, 15))} />
+        <NudgeValue label={`${label} X`} value={x} min={0} max={15} digits={1} defaultValue={(fallback >> 4) & 15}
+          onChange={(next) => onChange(next * 16 + y)} />
+        <NudgeValue label={`${label} Y`} value={y} min={0} max={15} digits={1} defaultValue={fallback & 15}
+          onChange={(next) => onChange(x * 16 + next)} />
       </span>
     );
   }
   return (
-    <input type="number" aria-label={`${label} value`} className="w-12 shrink-0 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
-      min={info.min} max={info.max} value={current}
-      onChange={(event) => onChange(clamp(Number(event.target.value), info.min, info.max))} />
+    <NudgeValue label={label} value={current} min={info.min} max={info.max} defaultValue={info.defaultValue}
+      signed={info.min < 0} onChange={onChange} />
   );
 }

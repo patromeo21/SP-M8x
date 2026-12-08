@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+
+const load = async (entry) => import(`data:text/javascript;base64,${Buffer.from((await build({
+  entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node',
+})).outputFiles[0].text).toString('base64')}`);
+const { toHex, toSignedHex, hexDigits, parseHex, dragValue, clampValue, DRAG_PX_PER_STEP } = await load('src/components/hex.ts');
+
+test('hex display: plain and signed (2026-12-08)', () => {
+  assert.equal(toHex(127), '7F');
+  assert.equal(toHex(5), '05');
+  assert.equal(toHex(255), 'FF');
+  assert.equal(toHex(300, 3), '12C');
+  assert.equal(toHex(9, 1), '9');
+  assert.equal(toSignedHex(-12), '−0C', 'down an octave');
+  assert.equal(toSignedHex(12), '+0C');
+  assert.equal(toSignedHex(0), '00', 'zero has no sign');
+  assert.equal(hexDigits(15), 1);
+  assert.equal(hexDigits(255), 2);
+  assert.equal(hexDigits(512), 3);
+});
+
+test('typed hex: accepted forms, typos change nothing', () => {
+  assert.equal(parseHex('7f'), 127);
+  assert.equal(parseHex(' +0C '), 12);
+  assert.equal(parseHex('-0c'), -12);
+  assert.equal(parseHex('−0C'), -12);
+  assert.equal(parseHex('zz'), null);
+  assert.equal(parseHex(''), null);
+  assert.equal(parseHex('1.5'), null);
+});
+
+test('drag nudge: up raises, down lowers, stays in range', () => {
+  assert.equal(dragValue(64, -DRAG_PX_PER_STEP * 3, 0, 15), 15, 'small range clamps at its max');
+  assert.equal(dragValue(4, -DRAG_PX_PER_STEP * 3, 0, 15), 7, 'one step per few pixels');
+  assert.equal(dragValue(4, DRAG_PX_PER_STEP * 10, 0, 15), 0);
+  assert.equal(dragValue(100, -DRAG_PX_PER_STEP * 10, 0, 255), 120, 'wide ranges move two at a time');
+  assert.equal(dragValue(0, -2, -127, 127), 0, 'under one step of travel changes nothing');
+  assert.equal(clampValue(200, -127, 127), 127);
+});

@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from 'react';
+import { clampValue, dragValue, DRAG_START_PX, hexDigits, parseHex, toHex, toSignedHex } from './hex';
+
+/**
+ * Hex value box with nudge editing (2026-12-08):
+ * - − / + step by 1, hold to repeat;
+ * - drag up or down on the number for big moves, like a knob;
+ * - double-tap the number to reset to its default;
+ * - long-press the number to type a hex value.
+ */
+export interface NudgeValueProps {
+  value: number;
+  min: number;
+  max: number;
+  defaultValue: number;
+  label: string;
+  onChange: (value: number) => void;
+  /** Show a sign (+0C / −0C). Defaults to true when min is below zero. */
+  signed?: boolean;
+  /** Digits to show; defaults to what max needs (at least 2 unless the range fits in 1). */
+  digits?: number;
+  disabled?: boolean;
+}
+
+const HOLD_DELAY_MS = 380;
+const HOLD_REPEAT_MS = 70;
+const LONG_PRESS_MS = 500;
+const DOUBLE_TAP_MS = 300;
+
+export function NudgeValue({ value, min, max, defaultValue, label, onChange, signed, digits, disabled }: NudgeValueProps) {
+  const isSigned = signed ?? min < 0;
+  const width = digits ?? Math.max(max <= 15 && min >= 0 ? 1 : 2, hexDigits(Math.max(Math.abs(min), Math.abs(max))));
+  const shown = isSigned ? toSignedHex(value, width) : toHex(value, width);
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState('');
+  const latest = useRef(value);
+  latest.current = value;
+  const repeat = useRef<{ delay: number | null; interval: number | null }>({ delay: null, interval: null });
+  const gesture = useRef<{ id: number; y: number; start: number; dragging: boolean; longPress: number | null } | null>(null);
+  const lastTap = useRef(0);
+
+  const set = (next: number) => {
+    const clamped = clampValue(next, min, max);
+    if (clamped !== latest.current) {
+      latest.current = clamped;
+      onChange(clamped);
+    }
+  };
+
+  const stopRepeat = () => {
+    if (repeat.current.delay !== null) window.clearTimeout(repeat.current.delay);
+    if (repeat.current.interval !== null) window.clearInterval(repeat.current.interval);
+    repeat.current = { delay: null, interval: null };
+  };
+  const startRepeat = (direction: 1 | -1) => {
+    stopRepeat();
+    set(latest.current + direction);
+    repeat.current.delay = window.setTimeout(() => {
+      repeat.current.interval = window.setInterval(() => set(latest.current + direction), HOLD_REPEAT_MS);
+    }, HOLD_DELAY_MS);
+  };
+  const clearLongPress = () => {
+    const g = gesture.current;
+    if (g?.longPress != null) window.clearTimeout(g.longPress);
+    if (g) g.longPress = null;
+  };
+  useEffect(() => () => { stopRepeat(); clearLongPress(); }, []);
+
+  const commitDraft = () => {
+    const parsed = parseHex(draft);
+    if (parsed !== null) set(parsed);
+    setTyping(false);
+  };
+
+  const stepButton = (direction: 1 | -1) => (
+    <button type="button" className="px-1 shrink-0 select-none" disabled={disabled}
+      aria-label={`${label} ${direction > 0 ? 'up' : 'down'}`}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); startRepeat(direction); }}
+      onPointerUp={stopRepeat} onPointerLeave={stopRepeat} onPointerCancel={stopRepeat}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set(latest.current + direction); } }}>
+      {direction > 0 ? '+' : '−'}
+    </button>
+  );
+
+  return (
+    <span className="nudge-value inline-flex items-center shrink-0 bg-zinc-950 border border-zinc-700 text-zinc-100 tabular-nums"
+      data-disabled={disabled ? 'true' : undefined}>
+      {stepButton(-1)}
+      {typing ? (
+        <input autoFocus type="text" inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+          aria-label={`${label} type hex`} className="w-10 bg-zinc-900 text-center uppercase"
+          value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commitDraft}
+          onKeyDown={(e) => { if (e.key === 'Enter') commitDraft(); if (e.key === 'Escape') setTyping(false); }} />
+      ) : (
+        <span role="spinbutton" tabIndex={disabled ? -1 : 0} aria-label={`${label} value`}
+          aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={shown}
+          className="px-1 min-w-[2.2em] text-center cursor-ns-resize select-none"
+          style={{ touchAction: 'none' }}
+          onKeyDown={(e) => {
+            if (disabled) return;
+            if (e.key === 'ArrowUp') { e.preventDefault(); set(latest.current + 1); }
+            if (e.key === 'ArrowDown') { e.preventDefault(); set(latest.current - 1); }
+            if (e.key === 'Enter') { setDraft(shown); setTyping(true); }
+          }}
+          onPointerDown={(e) => {
+            if (disabled) return;
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            const longPress = window.setTimeout(() => {
+              if (gesture.current && !gesture.current.dragging) {
+                gesture.current = null;
+                setDraft(shown);
+                setTyping(true);
+              }
+            }, LONG_PRESS_MS);
+            gesture.current = { id: e.pointerId, y: e.clientY, start: latest.current, dragging: false, longPress };
+          }}
+          onPointerMove={(e) => {
+            const g = gesture.current;
+            if (!g || g.id !== e.pointerId) return;
+            const dy = e.clientY - g.y;
+            if (!g.dragging && Math.abs(dy) >= DRAG_START_PX) { g.dragging = true; clearLongPress(); }
+            if (g.dragging) set(dragValue(g.start, dy, min, max));
+          }}
+          onPointerUp={(e) => {
+            const g = gesture.current;
+            if (!g || g.id !== e.pointerId) return;
+            clearLongPress();
+            gesture.current = null;
+            if (g.dragging) return;
+            const now = e.timeStamp;
+            if (now - lastTap.current < DOUBLE_TAP_MS) { lastTap.current = 0; set(defaultValue); }
+            else lastTap.current = now;
+          }}
+          onPointerCancel={() => { clearLongPress(); gesture.current = null; }}>
+          {shown}
+        </span>
+      )}
+      {stepButton(1)}
+    </span>
+  );
+}
