@@ -7,7 +7,7 @@
  */
 
 import { NudgeValue } from '../components/NudgeValue';
-import { toHex } from '../components/hex';
+import { toHex, toSignedHex } from '../components/hex';
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { freeTableKey, soundTableKey, tableRowsAt } from './tablePlayhead';
@@ -293,13 +293,13 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
               <select aria-label={`Instrument table pitch row ${index + 1}`} className={`${fieldClass} ${heads[0] === index ? 'outline outline-2 outline-amber-400' : ''}`} value={step.pitch ?? ''}
                 onChange={(event) => edit(index, { pitch: event.target.value === '' ? null : Number(event.target.value) })}>
                 <option value="">HOLD</option>
-                {Array.from({ length: 49 }, (_, i) => i - 24).map((value) => <option key={value} value={value}>{value > 0 ? `+${value}` : value}</option>)}
+                {Array.from({ length: 49 }, (_, i) => i - 24).map((value) => <option key={value} value={value}>{toSignedHex(value)}</option>)}
               </select>
               <label className={`flex items-center gap-1 min-w-0 ${heads[0] === index ? 'outline outline-2 outline-amber-400 rounded' : ''}`}>
                 <input aria-label={`Instrument table volume row ${index + 1}`} type="range" min="0" max="127" step="1" className="w-full min-w-0"
                   value={step.volume ?? 127} onChange={(event) => edit(index, { volume: Number(event.target.value) })} />
                 <button type="button" className="tabular-nums shrink-0" aria-label={`Set instrument table volume row ${index + 1} to hold`}
-                  onClick={() => edit(index, { volume: null })}>{step.volume ?? 'H'}</button>
+                  onClick={() => edit(index, { volume: null })}>{step.volume === null || step.volume === undefined ? 'H' : toHex(step.volume)}</button>
               </label>
               <FxCell slot={1} index={index} step={step} edit={edit} lit={heads[1] === index} />
               <FxCell slot={2} index={index} step={step} edit={edit} lit={heads[2] === index} />

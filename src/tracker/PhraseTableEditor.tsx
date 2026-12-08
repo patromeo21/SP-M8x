@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { sliceTag, toHex } from '../components/hex';
+import { sliceTag, toHex, toSignedHex } from '../components/hex';
 import {
   projectController,
   type Pattern,
@@ -421,7 +421,7 @@ function PhraseRows({
                 onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, microOffset - 1); }}>−</button>
               <button type="button" className="phrase-micro-zero px-1 tabular-nums min-w-0 truncate" aria-label={`Reset step ${index + 1} subtick to zero`} disabled={!padId}
                 onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, 0); }}>
-                {microOffset === 0 ? '0' : microOffset > 0 ? `+${microOffset}` : String(microOffset)}
+                {toSignedHex(microOffset, 1)}
               </button>
               <button type="button" className="px-1 shrink-0" aria-label={`Move step ${index + 1} later`} disabled={!padId}
                 onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, microOffset + 1); }}>+</button>
@@ -515,7 +515,7 @@ function PhraseRows({
               <input aria-label={`Phrase volume step ${index + 1}`} type="range" min="0" max="127" className="w-full min-w-0"
                 value={step.velocity ?? 127} disabled={!padId}
                 onChange={(e) => projectController.updateStep(patternIndex, index, { velocity: Number(e.target.value) }, trackIndex)} />
-              <span className="tabular-nums shrink-0">{step.velocity ?? 127}</span>
+              <span className="tabular-nums shrink-0">{toHex(step.velocity ?? 127)}</span>
             </label>
             <div className="flex items-center gap-0.5 min-w-0">
               <select aria-label={`Phrase FX1 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
@@ -589,7 +589,7 @@ function PhraseRows({
                     onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) - 1 })}>−</button>
                   <button type="button" className="phrase-micro-zero px-1 tabular-nums min-w-0 truncate" aria-label={`Reset ${evPadId} on step ${index + 1} subtick to zero`}
                     onClick={() => update({ subTickOffset: 0 })}>
-                    {(() => { const o = clampSubtickOffset(ev.subTickOffset); return o === 0 ? '0' : o > 0 ? `+${o}` : String(o); })()}
+                    {toSignedHex(clampSubtickOffset(ev.subTickOffset), 1)}
                   </button>
                   <button type="button" className="px-1 shrink-0" aria-label={`Move ${evPadId} on step ${index + 1} later`}
                     onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) + 1 })}>+</button>
@@ -604,7 +604,7 @@ function PhraseRows({
                 <label className="flex items-center gap-1 min-w-0">
                   <input aria-label={`Volume of ${evPadId} on step ${index + 1}`} type="range" min="0" max="127" className="w-full min-w-0"
                     value={ev.velocity} onChange={(e) => update({ velocity: Number(e.target.value) })} />
-                  <span className="tabular-nums shrink-0">{ev.velocity}</span>
+                  <span className="tabular-nums shrink-0">{toHex(ev.velocity)}</span>
                 </label>
                 {cells.map((cell) => (
                   <div key={cell.column} className="flex items-center gap-0.5 min-w-0">
