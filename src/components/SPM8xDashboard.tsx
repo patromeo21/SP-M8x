@@ -67,7 +67,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [confirmedCtrl, setConfirmedCtrl] = useState<[number, number, number]>(() => audioEngine.getConfirmedCtrl());
   const [tubeWarmthStaged, setTubeWarmthStaged] = useState(() => audioEngine.getTubeWarmth());
   const [tubeWarmthConfirmed, setTubeWarmthConfirmed] = useState(() => audioEngine.getTubeWarmth());
-  const [contextLock, setContextLock] = useState(false);
   const padBank = usePadBank();
   const selectedPadContext: EditorProps['linkedPad'] = padBank.selectedPad ? {
     padId: padBank.selectedPadId,
@@ -76,17 +75,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     sliActive: projectController.getState().sampler.pads[padBank.selectedPadId]?.sliActive,
     sliceMarkers: padBank.selectedPad.sliceMarkers,
   } : undefined;
-  const [lockedPadContext, setLockedPadContext] = useState<EditorProps['linkedPad']>();
-  const linkedPad = contextLock ? lockedPadContext : selectedPadContext;
-  const toggleContextLock = useCallback(() => {
-    if (contextLock) {
-      setLockedPadContext(undefined);
-      setContextLock(false);
-    } else {
-      setLockedPadContext(selectedPadContext);
-      setContextLock(true);
-    }
-  }, [contextLock, selectedPadContext]);
+  const linkedPad = selectedPadContext;
   const recorder = useInputRecorder(padBank.loadSample);
   const engineStatus = useEngineStatus();
   const [audioError, setAudioError] = useState(false);
@@ -612,17 +601,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'phrase' ? (
           <div className="phrase-workspace">
-            <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} activeSubtick={subtick} groovePreset={groovePreset}
+            <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} groovePreset={groovePreset}
               transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
-              queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
-              contextLock={contextLock} onToggleContextLock={toggleContextLock} />
+              queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} />
             <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
           </div>
         ) : currentTab === 'table' ? (
-          <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} activeSubtick={subtick} groovePreset={groovePreset}
+          <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} groovePreset={groovePreset}
             transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
-            queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
-            contextLock={contextLock} onToggleContextLock={toggleContextLock} onAuditionPad={auditionPad} />
+            queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} onAuditionPad={auditionPad} />
         ) : currentTab === 'sampler' ? (
           <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />
         ) : (

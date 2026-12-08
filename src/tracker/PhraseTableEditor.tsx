@@ -24,18 +24,6 @@ import { plannedSlice } from '../sampler/sliceMapping';
 import { stackEventForPad } from '../sampler/stackEvent';
 import { samplerCommands } from './samplerCommands';
 import { noteToSemitoneOffset } from './trackerBridge';
-import {
-  buildMagnifierSubticks,
-  closeMagnifier,
-  computeFocusedEightTickWindow,
-  createInitialTableWindowState,
-  latchTableRowToMicroOffset,
-  openSubtickMagnifier,
-  setTablePage,
-  snapTableWindowToTick,
-  syncPlayheadToTableWindow,
-  type TableWindowState,
-} from '../table/tableWindowState';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
 // Coloured buttons use toolButton alone, so the grey default never fights their colour.
@@ -65,7 +53,6 @@ const TABLE_GRID_TEMPLATE: React.CSSProperties = {
 export interface EditorProps {
   slots: Record<string, PadSlot>;
   activeStep: number;
-  activeSubtick: number;
   groovePreset: GroovePreset;
   transportPlaying: boolean;
   transportPaused: boolean;
@@ -74,10 +61,6 @@ export interface EditorProps {
   queuedPatternIndex: number | null;
   onSelectPattern: (index: number) => void;
   linkedPad?: { padId: string; name: string; playMode: string; sliActive?: boolean; sliceMarkers?: number[] };
-  contextLock?: boolean;
-  onToggleContextLock?: () => void;
-  tableWindow?: TableWindowState;
-  onTableWindowChange?: (next: TableWindowState) => void;
   /** Plays a pad with its instrument table, without recording (Stage 4.4c-2). */
   onAuditionPad?: (padId: string) => void;
 }
@@ -103,16 +86,6 @@ function clampSubtickOffset(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
   return Math.max(-8, Math.min(8, Math.round(raw)));
 }
-
-const SUBTICK_GROUP_PALETTE = [
-  { badge: 'text-cyan-300 border-cyan-500/70', band: 'bg-cyan-950/20 border-l-2 border-l-cyan-400' },
-  { badge: 'text-amber-300 border-amber-500/70', band: 'bg-amber-950/20 border-l-2 border-l-amber-400' },
-  { badge: 'text-emerald-300 border-emerald-500/70', band: 'bg-emerald-950/20 border-l-2 border-l-emerald-400' },
-  { badge: 'text-fuchsia-300 border-fuchsia-500/70', band: 'bg-fuchsia-950/20 border-l-2 border-l-fuchsia-400' },
-] as const;
-
-const getEightSubtickGroupStyle = (subtickIndex: number) =>
-  SUBTICK_GROUP_PALETTE[Math.floor(subtickIndex / 8) % SUBTICK_GROUP_PALETTE.length];
 
 function getStackedPadIds(step: TrackerStepItem): string[] {
   const ordered: string[] = [];
@@ -142,9 +115,9 @@ function listSoundTables(): { number: number; label: string }[] {
 }
 
 export function PhraseTableEditor({
-  slots, activeStep, activeSubtick, groovePreset, transportPlaying, transportPaused,
+  slots, activeStep, groovePreset, transportPlaying, transportPaused,
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
-  contextLock = false, onToggleContextLock, tableWindow: externalTableWindow, onTableWindowChange, onAuditionPad,
+  onAuditionPad,
 }: EditorProps) {
   // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
   const [tableView, setTableView] = useState<'sound' | number>('sound');
@@ -154,8 +127,6 @@ export function PhraseTableEditor({
   const [clearStatus, setClearStatus] = useState('');
   const [focusedPhraseStepIndex, setFocusedPhraseStepIndex] = useState<number | null>(null);
   const [focusedPadId, setFocusedPadId] = useState<string | null>(null);
-  const [internalTableWindow, setInternalTableWindow] = useState<TableWindowState>(() => createInitialTableWindowState(0));
-  const sectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => projectController.subscribe(() => setTrackIndex(projectController.getSelectedTrackIndex())), []);
 
@@ -175,52 +146,15 @@ export function PhraseTableEditor({
   };
   const tables = projectController.getTables();
   const selectedFree = typeof tableView === 'number' ? tables.find((item) => item.id === tableView) : undefined;
-  const freeIsGrid = selectedFree !== undefined && (selectedFree.start ?? 'grid') === 'grid';
-  // The old track-table window still edits tables saved as GRID; it no longer picks tables itself.
-  const table = freeIsGrid ? selectedFree : undefined;
   void tableId;
   const delayedSteps = useMemo(() => getGrooveDelayedSteps(groovePreset), [groovePreset]);
   const populatedPads = useMemo(() => Object.values(slots).filter((slot) => Boolean(slot.sampleKey || slot.buffer)), [slots]);
-
-  const tableWindow = externalTableWindow ?? internalTableWindow;
-  const updateTableWindow = (updater: (prev: TableWindowState) => TableWindowState) => {
-    if (onTableWindowChange) onTableWindowChange(updater(tableWindow));
-    else setInternalTableWindow((prev) => updater(prev));
-  };
-
-  useEffect(() => {
-    if (mode !== 'table' && tableWindow.magnifier.isOpen) {
-      updateTableWindow((prev) => closeMagnifier(prev));
-    }
-  }, [mode, tableWindow.magnifier.isOpen]);
-
-  useEffect(() => {
-    if (mode !== 'table' || contextLock || focusedPhraseStepIndex === null) return;
-    const totalSteps = table?.steps.length;
-    if (typeof totalSteps === 'number' && totalSteps <= 0) return;
-    const phraseStep = pattern?.tracks[trackIndex]?.steps[focusedPhraseStepIndex];
-    const hasTriggeredEvent = Boolean(
-      phraseStep &&
-      ((phraseStep.instrumentId !== null && phraseStep.note !== '---' && phraseStep.note !== 'OFF') ||
-        (phraseStep.events && phraseStep.events.length > 0)),
-    );
-    const stepOffset = hasTriggeredEvent ? clampSubtickOffset(phraseStep?.subTickOffset) : 0;
-    updateTableWindow((prev) => latchTableRowToMicroOffset(prev, focusedPhraseStepIndex, stepOffset, 8, totalSteps));
-  }, [mode, contextLock, focusedPhraseStepIndex, table?.id, table?.steps.length, pattern, trackIndex]);
 
   const handleFocusPhraseStepPad = (stepIndex: number, padId: string | null) => {
     setFocusedPhraseStepIndex(stepIndex);
     if (padId) setFocusedPadId(padId);
     const step = pattern?.tracks[trackIndex]?.steps[stepIndex];
     if (typeof step?.tableId === 'number') setTableId(step.tableId);
-    const hasTriggeredEvent = Boolean(
-      step &&
-      ((step.instrumentId !== null && step.note !== '---' && step.note !== 'OFF') ||
-        (step.events && step.events.length > 0)),
-    );
-    const stepOffset = hasTriggeredEvent ? clampSubtickOffset(step?.subTickOffset) : 0;
-    const totalSteps = table?.steps.length;
-    updateTableWindow((prev) => (contextLock || mode !== 'table' ? prev : latchTableRowToMicroOffset(prev, stepIndex, stepOffset, 8, totalSteps)));
   };
 
   const toggleClearPad = (padId: string) => {
@@ -238,28 +172,6 @@ export function PhraseTableEditor({
     setClearStatus(`CLEARED FULL PHRASE TRK ${trackIndex + 1} (${cleared} STEP(S))`);
   };
 
-  const handleClearTable = () => {
-    if (!table) return;
-    if (selectedClearPadIds.length > 0) {
-      const targetTableIds = new Set<number>([table.id]);
-      for (const padId of selectedClearPadIds) {
-        const instId = padIdToInstrumentId(padId);
-        if (instId === null) continue;
-        for (const phraseStep of pattern?.tracks[trackIndex]?.steps ?? []) {
-          if (phraseStep.instrumentId === instId && typeof phraseStep.tableId === 'number') {
-            targetTableIds.add(phraseStep.tableId);
-          }
-        }
-      }
-      let totalCleared = 0;
-      for (const id of targetTableIds) totalCleared += projectController.clearAllTableSteps(id, trackIndex);
-      setClearStatus(`CLEARED ${totalCleared} TABLE ROW(S) FOR ${selectedClearPadIds.join(', ')}`);
-      return;
-    }
-    const cleared = projectController.clearAllTableSteps(table.id, trackIndex);
-    setClearStatus(`CLEARED FULL TABLE ${table.name} (${cleared} ROW(S))`);
-  };
-
   if (!pattern) return <p role="alert">Active phrase is unavailable.</p>;
 
   const effectiveLinkedPad = focusedPadId && slots[focusedPadId]
@@ -272,19 +184,8 @@ export function PhraseTableEditor({
       }
     : linkedPad;
 
-  const totalTableSteps = table?.steps.length;
-  const activeOffset = focusedPhraseStepIndex !== null
-    ? clampSubtickOffset(pattern.tracks[trackIndex]?.steps[focusedPhraseStepIndex]?.subTickOffset)
-    : (tableWindow.latchedOffset ?? 0);
-
-  const focusedSubtickRange = tableWindow.anchorTableStep !== null
-    ? computeFocusedEightTickWindow(tableWindow.anchorTableStep, totalTableSteps)
-    : focusedPhraseStepIndex !== null
-      ? computeFocusedEightTickWindow(focusedPhraseStepIndex * 8 + activeOffset, totalTableSteps)
-      : null;
-
   return (
-    <section ref={sectionRef} {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+    <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
       <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
@@ -349,25 +250,6 @@ export function PhraseTableEditor({
                 </>
               );
             })()}
-            {freeIsGrid && (<>
-            <button type="button" className={`${toolButton} border-amber-500/70 text-amber-300`}
-              aria-label={selectedClearPadIds.length > 0 ? 'Clear table for selected pads' : 'Clear full table'}
-              disabled={!table} onClick={handleClearTable}>
-              {selectedClearPadIds.length > 0 ? `CLR TBL (${selectedClearPadIds.length})` : 'CLR TBL'}
-            </button>
-            <button type="button" className={buttonClass} aria-label="Toggle table context lock"
-              aria-pressed={contextLock} disabled={!effectiveLinkedPad} onClick={onToggleContextLock}>
-              {contextLock ? 'PAD LOCK' : 'LINK PAD'}
-            </button>
-            {effectiveLinkedPad && <span role="status" className="text-cyan-300">
-              {effectiveLinkedPad.padId} · {effectiveLinkedPad.name} · {effectiveLinkedPad.playMode.toUpperCase()}
-              {effectiveLinkedPad.sliActive ? ` · SLI ${effectiveLinkedPad.sliceMarkers?.length ?? 0}` : ''}
-              {contextLock ? ' · PINNED' : ''}
-            </span>}
-            {focusedSubtickRange && <span role="status" className="text-emerald-300">
-              8-SUB FOCUS{focusedPhraseStepIndex !== null ? ` S${focusedPhraseStepIndex + 1}` : ''}: {String(focusedSubtickRange.start + 1).padStart(3, '0')}-{String(focusedSubtickRange.end + 1).padStart(3, '0')}
-            </span>}
-            </>)}
           </>
         )}
       </div>
@@ -402,11 +284,8 @@ export function PhraseTableEditor({
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
           activeStep={activeStep} groovePreset={groovePreset} playing={transportPlaying} delayedSteps={delayedSteps}
-          transportBusy={transportBusy} contextLock={contextLock} focusedStepIndex={focusedPhraseStepIndex}
+          transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad}
-          onLatchMicroStep={(phraseStepIndex, microOffset) =>
-            updateTableWindow((prev) => (contextLock ? prev : latchTableRowToMicroOffset(prev, phraseStepIndex, microOffset, 8, totalTableSteps)))
-          }
         />
       ) : tableView === 'sound' ? (
         effectiveLinkedPad ? (
@@ -416,17 +295,9 @@ export function PhraseTableEditor({
         ) : (
           <p className="text-zinc-400">Select a pad to edit its sound table.</p>
         )
-      ) : selectedFree && !freeIsGrid ? (
+      ) : selectedFree ? (
         <InstrumentTableEditor key={`free-${selectedFree.id}`} target={{ kind: 'free', tableId: selectedFree.id }}
           auditionPadId={effectiveLinkedPad?.padId} onAudition={onAuditionPad} />
-      ) : table ? (
-        <TableRows
-          key={`${table.id}-${trackIndex}`}
-          containerRef={sectionRef}
-          table={table} trackIndex={trackIndex} activeStep={activeStep} activeSubtick={activeSubtick}
-          groovePreset={groovePreset} delayedSteps={delayedSteps} paused={transportPaused} playing={transportPlaying}
-          tableWindow={tableWindow} focusedSubtickRange={focusedSubtickRange} onUpdateTableWindow={updateTableWindow}
-        />
       ) : (
         <p className="text-zinc-400">Create a reusable table, then assign it to a phrase step.</p>
       )}
@@ -436,13 +307,12 @@ export function PhraseTableEditor({
 
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, activeStep, groovePreset, playing, delayedSteps,
-  transportBusy, contextLock, focusedStepIndex, focusedPadId, onFocusStepPad, onLatchMicroStep,
+  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
   activeStep: number; groovePreset: GroovePreset; playing: boolean; delayedSteps: boolean[];
-  transportBusy: boolean; contextLock: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
+  transportBusy: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
-  onLatchMicroStep: (phraseStepIndex: number, microOffset: number) => void;
 }) {
   const [page, setPage] = useState(0);
   /** Stack editing (Stage 4.6c): the stacked step whose pads are open for editing. */
@@ -457,7 +327,6 @@ function PhraseRows({
   const pageCount = pattern.length / 16;
 
   const toggleStep = (index: number) => {
-    if (contextLock) return;
     const step = steps[index];
     const active = step && step.instrumentId !== null && step.note !== '---' && step.note !== 'OFF';
     if (active) {
@@ -479,7 +348,6 @@ function PhraseRows({
     const nextOffset = clampSubtickOffset(rawOffset);
     projectController.updateStep(patternIndex, index, { subTickOffset: nextOffset }, trackIndex);
     onFocusStepPad(index, instrumentIdToPadId(steps[index]?.instrumentId));
-    onLatchMicroStep(index, nextOffset);
   };
 
   return (
@@ -497,7 +365,6 @@ function PhraseRows({
         const occupied = Boolean(step.instrumentId !== null || (step.note && step.note !== '---'));
         const isCurrent = activeStep === index;
         const isFocusedRow = focusedStepIndex === index;
-        const isDimmedByLock = contextLock && focusedPadId !== null && !stackedPadIds.includes(focusedPadId);
         const isGrooveSubAccent = playing && isCurrent && groovePreset !== '8-8' && Boolean(delayedSteps[index % 16]);
         const fx1 = normalizeVoiceFx(step.fx);
         const fx2 = normalizeVoiceFx(step.fx2);
@@ -520,7 +387,7 @@ function PhraseRows({
         return (
           <React.Fragment key={index}>
           <div
-            className={`phrase-row phrase-sequencer-grid ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${isDimmedByLock ? 'opacity-45' : ''} ${playing && isCurrent && delayedSteps[index % 16] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
+            className={`phrase-row phrase-sequencer-grid ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${playing && isCurrent && delayedSteps[index % 16] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
             style={PHRASE_GRID_TEMPLATE} data-step={index + 1} data-poly-count={stackedPadIds.length}
             data-poly-stack={isPolyStacked ? stackSummary : undefined}
             onClick={() => { if (padId) onFocusStepPad(index, padId); }}
@@ -529,9 +396,9 @@ function PhraseRows({
               <span aria-hidden="true" data-poly-notch={isPolyStacked ? 'true' : undefined}
                 className={`w-1.5 h-5 rounded-sm shrink-0 ${isPolyStacked ? 'bg-amber-400' : 'bg-transparent'}`} />
               <button type="button" aria-label={`Phrase step ${index + 1}`} aria-pressed={active}
-                disabled={contextLock || (transportBusy && !occupied)}
+                disabled={transportBusy && !occupied}
                 onClick={(e) => { e.stopPropagation(); toggleStep(index); }}
-                className={`phrase-step-toggle shrink-0 ${active ? 'is-active' : ''} ${isCurrent && isDimmedByLock ? 'opacity-45' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
+                className={`phrase-step-toggle shrink-0 ${active ? 'is-active' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
                 {stepNumber(index)}
               </button>
               {slice !== undefined && (
@@ -768,315 +635,6 @@ function PhraseRows({
           onClick={() => setPage(index)}>{stepNumber(index * 16)}-{stepNumber(index * 16 + 15)}</button>)}
         {transportBusy && <span className="text-amber-300">Stop to change instrument assignments.</span>}
       </div>
-    </div>
-  );
-}
-
-function TableRows({
-  containerRef, table, trackIndex, activeStep, activeSubtick, groovePreset, delayedSteps, paused, playing,
-  tableWindow, focusedSubtickRange, onUpdateTableWindow,
-}: {
-  containerRef: React.RefObject<HTMLElement | null>;
-  table: TrackerTable; trackIndex: number; activeStep: number; activeSubtick: number;
-  groovePreset: GroovePreset; delayedSteps: boolean[]; paused: boolean; playing: boolean;
-  tableWindow: TableWindowState; focusedSubtickRange: { start: number; end: number } | null;
-  onUpdateTableWindow: (updater: (prev: TableWindowState) => TableWindowState) => void;
-}) {
-  const [pitchSlidePopup, setPitchSlidePopup] = useState<number | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const totalSteps = table.steps.length;
-  const pageCount = Math.max(1, Math.ceil(totalSteps / 16));
-  const currentTick = activeStep < 0 || totalSteps === 0 ? -1 : (activeStep * 8 + activeSubtick) % totalSteps;
-  const cursorPage = currentTick < 0 ? -1 : Math.floor(currentTick / 16);
-  const page = (playing || paused) && cursorPage >= 0 ? Math.max(0, Math.min(pageCount - 1, cursorPage)) : Math.max(0, Math.min(pageCount - 1, tableWindow.pageIndex));
-
-  useEffect(() => {
-    if (!(playing || paused) || currentTick < 0) return;
-    onUpdateTableWindow((prev) => syncPlayheadToTableWindow(prev, currentTick, playing, totalSteps));
-  }, [playing, paused, currentTick, totalSteps, onUpdateTableWindow]);
-
-  useEffect(() => { setPitchSlidePopup(null); }, [page]);
-
-  const setOpcodeParamValue = (subtickIndex: number, fx: 'ECH', rawValue: number) => {
-    const clamped = Number.isFinite(rawValue) ? Math.max(0, Math.min(127, Math.round(rawValue))) : 64;
-    projectController.updateTableStep(table.id, subtickIndex, { reset: false, fx, fxValue: clamped }, trackIndex);
-  };
-
-  const setSlideValue = (subtickIndex: number, rawSemitones: number) => {
-    const next = Math.max(-24, Math.min(24, Math.round(rawSemitones)));
-    projectController.updateTableStep(table.id, subtickIndex, { reset: false, fx: 'BND', fxValue: next }, trackIndex);
-  };
-
-  const applyQuickSpan = (startSubtickIndex: number, spanTicks: number, semitones: number) => {
-    if (startSubtickIndex < 0 || startSubtickIndex >= totalSteps) return;
-    const clampedValue = Math.max(-24, Math.min(24, Math.round(semitones)));
-    const safeSpan = Math.max(1, Math.min(64, Math.round(spanTicks)));
-    const endExclusive = Math.min(totalSteps, startSubtickIndex + safeSpan);
-    for (let idx = startSubtickIndex; idx < endExclusive; idx++) {
-      projectController.updateTableStep(table.id, idx, { reset: false, fx: 'BND', fxValue: clampedValue }, trackIndex);
-    }
-  };
-
-  const updateSlideFromClientX = (subtickIndex: number, clientX: number) => {
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    setSlideValue(subtickIndex, Math.round((ratio * 2 - 1) * 24));
-  };
-
-  const handleToggleMagnifier = (subtickIndex: number, triggerEl: HTMLElement) => {
-    if (tableWindow.magnifier.isOpen && tableWindow.magnifier.anchorStep === subtickIndex) {
-      onUpdateTableWindow((prev) => closeMagnifier(prev));
-      return;
-    }
-    const triggerRect = triggerEl.getBoundingClientRect();
-    const containerRect = containerRef.current?.getBoundingClientRect();
-    const viewport = containerRect
-      ? { width: containerRect.width, height: containerRect.height }
-      : { width: typeof window !== 'undefined' ? window.innerWidth : 1024, height: typeof window !== 'undefined' ? window.innerHeight : 768 };
-    const anchorRect = containerRect
-      ? {
-          left: triggerRect.left - containerRect.left,
-          top: triggerRect.top - containerRect.top,
-          right: triggerRect.right - containerRect.left,
-          bottom: triggerRect.bottom - containerRect.top,
-          width: triggerRect.width,
-          height: triggerRect.height,
-        }
-      : {
-          left: triggerRect.left,
-          top: triggerRect.top,
-          right: triggerRect.right,
-          bottom: triggerRect.bottom,
-          width: triggerRect.width,
-          height: triggerRect.height,
-        };
-    onUpdateTableWindow((prev) => openSubtickMagnifier(prev, subtickIndex, anchorRect, viewport, totalSteps));
-  };
-
-  const hasLatchedIndicator = tableWindow.latchedTableStep !== null && tableWindow.latchedOffset !== null;
-  const magnifierItems = tableWindow.magnifier.isOpen
-    ? buildMagnifierSubticks(tableWindow.magnifier.anchorStep, totalSteps)
-    : [];
-
-  return (
-    <div className="table-grid-scroll table-sequencer-list relative flex-1 min-h-0 overflow-y-auto" aria-label="Vertical table ticks"
-      onScroll={(event) => {
-        const el = event.currentTarget;
-        const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-        const ratio = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
-        const pageStart = page * 16;
-        const pageEnd = Math.min(totalSteps - 1, pageStart + 15);
-        const tickInPage = pageStart + Math.round(ratio * Math.max(0, pageEnd - pageStart));
-        onUpdateTableWindow((prev) => snapTableWindowToTick(prev, tickInPage, totalSteps));
-      }}>
-      <div className="table-page-controls flex flex-wrap items-center gap-2">
-        <label className="control-block">PAGE <select aria-label="Table page" className={fieldClass} value={page}
-          onChange={(e) => onUpdateTableWindow((prev) => closeMagnifier(setTablePage(prev, Number(e.target.value), totalSteps)))}>
-          {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>{index + 1} · {index * 16 + 1}-{Math.min((index + 1) * 16, totalSteps)}</option>)}
-        </select></label>
-        <span className="text-zinc-400">SUBTICKS {page * 16 + 1}-{Math.min((page + 1) * 16, totalSteps)}</span>
-        {hasLatchedIndicator && tableWindow.latchedTableStep !== null && tableWindow.latchedOffset !== null && (
-          <span role="status" className="text-cyan-300">
-            LATCHED ({tableWindow.latchedOffset >= 0 ? `+${tableWindow.latchedOffset}` : tableWindow.latchedOffset}) -&gt; TBL {tableWindow.latchedTableStep + 1}
-          </span>
-        )}
-      </div>
-      <div className="table-grid-header table-sequencer-grid" style={TABLE_GRID_TEMPLATE}>
-        <span>SUB</span><span>PITCH</span><span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span>
-      </div>
-      {table.steps.slice(page * 16, page * 16 + 16).map((step, row) => {
-        const index = page * 16 + row;
-        const current = (playing || paused) && index === currentTick;
-        const isGrooveSubAccent = playing && current && groovePreset !== '8-8' && activeStep >= 0 && Boolean(delayedSteps[activeStep % 16]);
-        const activeFx = normalizeVoiceFx(step.reset ? 'OFF' : step.fx ?? 'OFF');
-        const activeFx2 = normalizeVoiceFx(step.fx2);
-        const activeFx3 = normalizePunchFx3(step.fx3);
-        const opcodeValue = Math.max(0, Math.min(127, Math.round(step.fxValue ?? 64)));
-        const fx2Value = Math.max(0, Math.min(127, Math.round(step.fx2Value ?? 64)));
-        const fx3Value = Math.max(0, Math.min(127, Math.round(step.fx3Value ?? 64)));
-        const slideValue = step.fxValue ?? 0;
-        const formattedSlide = `${slideValue > 0 ? '+' : ''}${slideValue}`;
-        const thumbPercent = ((slideValue + 24) / 48) * 100;
-        const isOpen = pitchSlidePopup === index && activeFx === 'BND';
-        const isLatchedRow = tableWindow.latchedTableStep === index;
-        const eightGroupIndex = Math.floor(index / 8);
-        const groupStyle = getEightSubtickGroupStyle(index);
-        const isInFocused8Block = focusedSubtickRange !== null && index >= focusedSubtickRange.start && index <= focusedSubtickRange.end;
-        const isMagAnchor = tableWindow.magnifier.isOpen && tableWindow.magnifier.anchorStep === index;
-
-        return (
-          <div
-            className={`table-row table-sequencer-grid relative ${isInFocused8Block ? 'is-focused-subtick-block bg-emerald-950/25 ring-1 ring-emerald-400/60' : groupStyle.band} ${isOpen ? 'z-30' : ''} ${current ? 'is-playing' : ''} ${playing && current && activeStep >= 0 && delayedSteps[activeStep % 16] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
-            style={{ ...TABLE_GRID_TEMPLATE, overflow: 'visible' }} key={index} data-subtick={index + 1}
-            data-subtick-group={eightGroupIndex + 1} data-latched={isLatchedRow ? 'true' : undefined}
-            data-focused-8={isInFocused8Block ? 'true' : undefined}
-            onClick={() => onUpdateTableWindow((prev) => snapTableWindowToTick(prev, index, totalSteps))}
-          >
-            <div className="flex items-center gap-1 min-w-0">
-              <span className={`table-step-address tabular-nums shrink-0 px-1 border rounded ${groupStyle.badge} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}
-                aria-label={`Table subtick ${index + 1}`} data-subtick-group={eightGroupIndex + 1}>
-                {String(index + 1).padStart(3, '0')}
-              </span>
-              <button type="button" aria-pressed={isMagAnchor} aria-label={`Inspect subtick ${index + 1} magnifier`}
-                onClick={(e) => { e.stopPropagation(); handleToggleMagnifier(index, e.currentTarget); }}
-                className={`px-1 py-0.5 text-[9px] font-bold border rounded shrink-0 ${isMagAnchor ? 'border-cyan-300 bg-cyan-950 text-cyan-200' : 'border-zinc-700 bg-zinc-900 text-zinc-400'}`}>
-                MAG
-              </button>
-            </div>
-            <select aria-label={`Table pitch subtick ${index + 1}`} className={fieldClass} value={step.pitch ?? ''}
-              onChange={(e) => projectController.updateTableStep(table.id, index, { pitch: e.target.value === '' ? null : Number(e.target.value) }, trackIndex)}>
-              <option value="">HOLD</option>
-              {Array.from({ length: 49 }, (_, i) => i - 24).map((value) => <option key={value} value={value}>{value > 0 ? `+${value}` : value}</option>)}
-            </select>
-            <label className="flex items-center gap-1 min-w-0" aria-label={`Table volume subtick ${index + 1}`}>
-              <input aria-label={`Table volume subtick ${index + 1}`} type="range" min="0" max="127" step="1" className="w-full min-w-0"
-                value={step.volume ?? 127}
-                onChange={(e) => projectController.updateTableStep(table.id, index, { volume: Number(e.target.value) }, trackIndex)} />
-              <button type="button" className="tabular-nums shrink-0" aria-label={`Set table volume subtick ${index + 1} to hold`}
-                onClick={() => projectController.updateTableStep(table.id, index, { volume: null }, trackIndex)}>
-                {step.volume ?? 'H'}
-              </button>
-            </label>
-            <div className="table-fx-cell relative flex items-center gap-1 min-w-0" style={{ overflow: 'visible', position: 'relative' }}>
-              <select aria-label={`Table FX1 subtick ${index + 1}`} className={`${fieldClass} flex-1 min-w-0`} value={activeFx}
-                onChange={(e) => {
-                  const fx = normalizeVoiceFx(e.target.value);
-                  const defaultValue = fx === 'BND'
-                    ? (step.fx === 'BND' ? (step.fxValue ?? 0) : 0)
-                    : fx === 'ECH'
-                      ? (step.fx === 'ECH' && step.fxValue !== undefined ? opcodeValue : 64)
-                      : fx === 'OFF' ? undefined : commandInfo(fx)?.defaultValue;
-                  projectController.updateTableStep(table.id, index, { reset: false, fx, fxValue: defaultValue }, trackIndex);
-                  setPitchSlidePopup(fx === 'BND' ? index : null);
-                }}>
-                <CommandOptions place="table" column={1} />
-              </select>
-              {activeFx === 'ECH' && (
-                <>
-                  <button type="button" className={buttonClass} aria-label={`Decrease echo value subtick ${index + 1}`}
-                    onClick={() => setOpcodeParamValue(index, activeFx, opcodeValue - 8)}>-</button>
-                  <input type="number" min={0} max={127} step={1} aria-label={`Echo value subtick ${index + 1}`}
-                    className={`${fieldClass} w-12 tabular-nums`} value={opcodeValue}
-                    onChange={(e) => setOpcodeParamValue(index, activeFx, Number(e.target.value))} />
-                  <button type="button" className={buttonClass} aria-label={`Increase echo value subtick ${index + 1}`}
-                    onClick={() => setOpcodeParamValue(index, activeFx, opcodeValue + 8)}>+</button>
-                </>
-              )}
-              {activeFx === 'BND' && (
-                <button type="button" className="table-pitch-slide-button px-1.5 py-0.5 border-2 border-cyan-400 bg-cyan-950 text-cyan-200 text-[10px] font-bold shrink-0"
-                  aria-label={`Edit pitch slide subtick ${index + 1}`} aria-expanded={isOpen}
-                  onClick={() => setPitchSlidePopup((open) => (open === index ? null : index))}>
-                  {formattedSlide}
-                </button>
-              )}
-              {isOpen && (
-                <div className="table-pitch-slide-popup absolute left-0 top-1/2 -translate-y-1/2 z-40 flex items-center gap-1 p-1 border-2 border-cyan-400 bg-zinc-950 shadow-xl w-max max-w-[360px]"
-                  role="dialog" aria-label={`Pitch slide subtick ${index + 1}`}>
-                  <button type="button" aria-label={`Decrease pitch slide subtick ${index + 1}`}
-                    className="w-6 h-7 border border-cyan-500/70 bg-zinc-900 text-cyan-200 font-black shrink-0"
-                    onClick={() => setSlideValue(index, slideValue - 1)}>-</button>
-                  <div ref={trackRef} role="slider" tabIndex={0} aria-label={`Pitch slide semitones subtick ${index + 1}`}
-                    aria-valuemin={-24} aria-valuemax={24} aria-valuenow={slideValue}
-                    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); updateSlideFromClientX(index, e.clientX); }}
-                    onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) updateSlideFromClientX(index, e.clientX); }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setSlideValue(index, slideValue - 1); }
-                      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setSlideValue(index, slideValue + 1); }
-                    }}
-                    className="relative flex-1 min-w-[60px] h-7 border border-zinc-600 bg-zinc-900 touch-none select-none cursor-ew-resize overflow-hidden">
-                    <div className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-zinc-500/80" aria-hidden="true" />
-                    <div className="absolute inset-y-0.5 w-3 -translate-x-1/2 border border-cyan-200 bg-cyan-400" style={{ left: `${thumbPercent}%` }} aria-hidden="true" />
-                  </div>
-                  <button type="button" aria-label={`Increase pitch slide subtick ${index + 1}`}
-                    className="w-6 h-7 border border-cyan-500/70 bg-zinc-900 text-cyan-200 font-black shrink-0"
-                    onClick={() => setSlideValue(index, slideValue + 1)}>+</button>
-                  {QUICK_SPANS.map((spanTicks) => (
-                    <button key={spanTicks} type="button"
-                      aria-label={`Apply pitch slide across ${spanTicks} subticks starting at subtick ${index + 1}`}
-                      title={`Start at subtick ${index + 1} for ${spanTicks} ticks (${formattedSlide} ST)`}
-                      className="px-1 h-7 border border-amber-500/60 bg-zinc-900 text-amber-200 text-[9px] font-bold shrink-0"
-                      onClick={() => applyQuickSpan(index, spanTicks, slideValue)}>
-                      {spanTicks}T
-                    </button>
-                  ))}
-                  <span className="px-1 text-[10px] font-bold text-cyan-200 shrink-0">{formattedSlide}</span>
-                  <button type="button" aria-label="Close pitch slide scrubber"
-                    className="w-5 h-7 border border-zinc-700 bg-zinc-900 text-zinc-300 text-[10px] shrink-0"
-                    onClick={() => setPitchSlidePopup(null)}>×</button>
-                </div>
-              )}
-            </div>
-            <div className="table-fx2-cell flex items-center gap-1 min-w-0">
-              <select aria-label={`Table FX2 subtick ${index + 1}`} className={`${fieldClass} w-full`} value={activeFx2}
-                onChange={(e) => {
-                  const nextFx2 = normalizeVoiceFx(e.target.value);
-                  projectController.updateTableStep(table.id, index, { fx2: nextFx2, fx2Value: nextFx2 === 'OFF' ? undefined : fx2Value }, trackIndex);
-                }}>
-                <CommandOptions place="table" column={2} />
-              </select>
-            </div>
-            <div className="table-fx3-cell flex items-center gap-1 min-w-0">
-              <select aria-label={`Table FX3 subtick ${index + 1}`} className={`${fieldClass} w-full`} value={activeFx3}
-                onChange={(e) => {
-                  const nextFx3 = normalizePunchFx3(e.target.value);
-                  projectController.updateTableStep(table.id, index, { fx3: nextFx3, fx3Value: nextFx3 === 'OFF' ? undefined : fx3Value }, trackIndex);
-                }}>
-                <CommandOptions place="table" column={3} />
-              </select>
-            </div>
-          </div>
-        );
-      })}
-
-      {tableWindow.magnifier.isOpen && (
-        <aside
-          role="dialog"
-          aria-label="Right-side vertical subtick magnifier"
-          className="subtick-magnifier-drawer fixed right-3 top-20 bottom-14 z-50 w-52 flex flex-col gap-1 p-2 rounded-xl border border-cyan-400/80 bg-zinc-950/95 shadow-2xl overflow-y-auto"
-        >
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-1">
-            <span className="text-[10px] font-bold text-cyan-300">
-              SUB MAG · {String(tableWindow.magnifier.anchorStep + 1).padStart(3, '0')}
-            </span>
-            <button type="button" aria-label="Close subtick magnifier"
-              onClick={() => onUpdateTableWindow((prev) => closeMagnifier(prev))}
-              className="px-1.5 py-0.5 text-[9px] border border-zinc-700 rounded text-zinc-300">
-              ×
-            </button>
-          </div>
-          <div className="flex flex-col gap-1">
-            {magnifierItems.map(({ tick, relOffset, inBounds }) => {
-              const rowItem = inBounds ? table.steps[tick] : undefined;
-              const isAnchor = tick === tableWindow.magnifier.anchorStep;
-              return (
-                <button
-                  key={`${relOffset}-${tick}`}
-                  type="button"
-                  disabled={!inBounds}
-                  onClick={() => {
-                    if (!inBounds) return;
-                    onUpdateTableWindow((prev) => closeMagnifier(snapTableWindowToTick(prev, tick, totalSteps)));
-                  }}
-                  className={`flex items-center justify-between px-1.5 py-1 rounded border text-[10px] font-mono tabular-nums ${
-                    !inBounds
-                      ? 'border-zinc-900 bg-zinc-950 text-zinc-600 cursor-not-allowed'
-                      : isAnchor
-                        ? 'border-cyan-400 bg-cyan-950/70 text-cyan-200 font-bold'
-                        : 'border-zinc-800 bg-zinc-900/90 text-zinc-200'
-                  }`}
-                >
-                  <span>{inBounds ? String(tick + 1).padStart(3, '0') : '---'}</span>
-                  <span className="text-zinc-400">{relOffset >= 0 ? `+${relOffset}` : relOffset}</span>
-                  <span className="text-amber-300 truncate max-w-[64px]">
-                    {rowItem?.fx && rowItem.fx !== 'OFF' ? rowItem.fx : rowItem?.pitch !== null && rowItem?.pitch !== undefined ? `${rowItem.pitch > 0 ? '+' : ''}${rowItem.pitch}st` : '--'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-      )}
     </div>
   );
 }
