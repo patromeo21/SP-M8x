@@ -121,6 +121,11 @@ export function PhraseTableEditor({
 }: EditorProps) {
   // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
   const [tableView, setTableView] = useState<'sound' | number>('sound');
+  // ⇄ memory (2026-12-08): the last free table opened, so ⇄ can always flip back to it.
+  const [lastFreeTable, setLastFreeTable] = useState<number | null>(null);
+  useEffect(() => {
+    if (typeof tableView === 'number') setLastFreeTable(tableView);
+  }, [tableView]);
   const [tableId, setTableId] = useState<number | null>(null);
   const [trackIndex, setTrackIndex] = useState(() => projectController.getSelectedTrackIndex());
   const [selectedClearPadIds, setSelectedClearPadIds] = useState<string[]>([]);
@@ -230,13 +235,15 @@ export function PhraseTableEditor({
               const stepFreeTable = typeof focusedStep?.tableId === 'number'
                 ? focusedStep.tableId
                 : typeof focusedStep?.tbl === 'number' && focusedStep.tbl >= FREE_TABLE_BASE ? focusedStep.tbl - FREE_TABLE_BASE + 1 : null;
+              const exists = (id: number | null): id is number => id !== null && tables.some((item) => item.id === id);
+              // The focused step's free table wins; otherwise the last free table opened.
               const swapTo: 'sound' | number | null = tableView === 'sound'
-                ? (stepFreeTable !== null && tables.some((item) => item.id === stepFreeTable) ? stepFreeTable : null)
+                ? (exists(stepFreeTable) ? stepFreeTable : exists(lastFreeTable) ? lastFreeTable : null)
                 : 'sound';
               return (
                 <>
                   <button type="button" className={buttonClass} disabled={swapTo === null}
-                    aria-label={swapTo === 'sound' ? 'Switch to the sound table' : swapTo === null ? 'Focus a step that runs a free table to switch to it' : `Switch to ${freeTableLabel(swapTo)}, run by the focused step`}
+                    aria-label={swapTo === 'sound' ? 'Switch to the sound table' : swapTo === null ? 'Open or make a free table first' : `Switch to ${freeTableLabel(swapTo)}`}
                     onClick={() => { if (swapTo !== null) setTableView(swapTo); }}>⇄</button>
                   <button type="button" className={buttonClass}
                     aria-label={focusedPhraseStepIndex === null ? 'New free table' : `New free table in the TBX of step ${focusedPhraseStepIndex + 1}`}
