@@ -162,7 +162,8 @@ test('polyphonic recording appends events and Euclidean generation populates phr
     }
     assert.deepEqual(
       controller.getState().tracker.patterns[0].tracks[4].steps[1].events.map(({ id }) => id),
-      ['live-1', 'live-2', 'live-3'],
+      ['live-3'],
+      'the same pad on the same note replaces its entry instead of doubling (stacking rules, 2026-12-08)',
     );
     assert.deepEqual(controller.getState().tracker.patterns[0].tracks[3].steps[1], { note: '---', instrumentId: null });
     controller.updateStep(0, 1, { note: 'D-4', fx: 'FL', fxValue: 24 }, 4);
@@ -170,7 +171,7 @@ test('polyphonic recording appends events and Euclidean generation populates phr
     assert.equal(manuallyEdited.note, 'D-4');
     assert.equal(manuallyEdited.fx, 'LPF', 'an old FL edit becomes LPF (Stage 4.4e-6a)');
     assert.equal(manuallyEdited.fxValue, -24, 'FL 24 darker is LPF -24');
-    assert.equal(manuallyEdited.events, undefined);
+    assert.deepEqual(manuallyEdited.events.map(({ id, note }) => [id, note]), [['live-3', 'D-4']], 'editing the primary note keeps the stack (2026-12-08)');
 
     controller.applyEuclideanPattern(0, 1, [true, false, true], 2);
     const steps = controller.getState().tracker.patterns[0].tracks[1].steps;

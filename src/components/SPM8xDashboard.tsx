@@ -12,6 +12,7 @@ import { SongArrangementView } from '../tracker/SongArrangementView';
 import { chromaticNote } from '../sampler/chromatic';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
+import { stackEventForPad } from '../sampler/stackEvent';
 import { sliceRange } from '../sampler/gridSlices';
 import { exportSp8Bundle, importSp8Bundle } from '../project/sp8Bundle';
 import { legacyPlaybackMode, readStoredAudio } from '../sampler/padStorage';
@@ -517,15 +518,26 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         }),
         ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
       };
-      if (resolvedSlice !== undefined) {
-        projectController.updateStep(position.patternIndex, position.step, { sliceIndex: resolvedSlice }, projectController.getSelectedTrackIndex());
+      // Stacking rules (2026-12-08): a typed note already on this step stays as the stack's primary hit.
+      const recordTrack = projectController.getSelectedTrackIndex();
+      const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[recordTrack]?.steps[position.step];
+      const typedPad = target && !target.events?.length ? instrumentIdToPadId(target.instrumentId) : null;
+      const seed = target && typedPad !== null && target.instrumentId !== null
+        ? stackEventForPad(target.instrumentId, padBank.getPadSettings(typedPad) ?? undefined, {
+            note: target.note, velocity: target.velocity ?? 127, subTickOffset: target.subTickOffset ?? 0,
+            ...(target.sliceIndex === undefined || target.sliceIndex === null ? {} : { sliceIndex: target.sliceIndex }),
+            fx: target.fx, fxValue: target.fxValue, fx2: target.fx2, fx2Value: target.fx2Value, fx3: target.fx3, fx3Value: target.fx3Value,
+          }) ?? undefined
+        : undefined;
+      if (resolvedSlice !== undefined && !seed) {
+        projectController.updateStep(position.patternIndex, position.step, { sliceIndex: resolvedSlice }, recordTrack);
       }
       const track = projectController.isPadPolyphonic(padId)
-        ? (projectController.recordPadHit(position.patternIndex, position.step, projectController.getSelectedTrackIndex(), recordedEvent) ?? projectController.getSelectedTrackIndex())
+        ? (projectController.recordPadHit(position.patternIndex, position.step, recordTrack, recordedEvent, seed) ?? recordTrack)
         : projectController.recordLiveHit(position.patternIndex, position.step, {
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
-          }, recordedEvent);
+          }, recordedEvent, seed);
       setTransportMessage('');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
       return track;

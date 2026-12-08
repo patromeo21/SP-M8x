@@ -1407,13 +1407,25 @@ class ProjectController {
     const track = this.getTrack(patternIndex, trackIndex);
     this.validateStepIndex(patternIndex, stepIndex);
     const previous = track.steps[stepIndex];
+    // Stacking rules (2026-12-08): note, volume and offset edits change the primary hit and keep the
+    // stack. Changing the pad or slice of a stacked step still clears the stack: the phrase editor adds
+    // a different pad as a new stack entry instead (addStepEvent).
+    const stack = previous.events;
+    const editsPrimary = Boolean(stack?.length) &&
+      (stepData.note !== undefined || stepData.subTickOffset !== undefined || stepData.velocity !== undefined);
     const invalidatesRecordedEvents =
-      Boolean(previous.events?.length) &&
-      (stepData.note !== undefined ||
-        stepData.instrumentId !== undefined ||
-        stepData.subTickOffset !== undefined ||
-        stepData.velocity !== undefined ||
-        stepData.sliceIndex !== undefined);
+      Boolean(stack?.length) &&
+      (stepData.note === '---' || stepData.note === 'OFF' ||
+        (stepData.instrumentId !== undefined && stepData.instrumentId !== previous.instrumentId) ||
+        (stepData.sliceIndex !== undefined && stepData.sliceIndex !== previous.sliceIndex));
+    const primaryEdit = editsPrimary && !invalidatesRecordedEvents && stack
+      ? [{
+          ...stack[0],
+          ...(stepData.note !== undefined && stepData.note !== '---' && stepData.note !== 'OFF' ? { note: stepData.note } : {}),
+          ...(stepData.velocity !== undefined && stepData.velocity !== null ? { velocity: stepData.velocity } : {}),
+          ...(stepData.subTickOffset !== undefined && stepData.subTickOffset !== null ? { subTickOffset: stepData.subTickOffset } : {}),
+        }, ...stack.slice(1)]
+      : undefined;
     const updated = {
       ...previous,
       ...(previous.sliceIndex !== undefined &&
@@ -1423,6 +1435,7 @@ class ProjectController {
         : {}),
       ...stepData,
       ...(invalidatesRecordedEvents ? { events: undefined } : {}),
+      ...(primaryEdit ? { events: primaryEdit } : {}),
     };
     if ('sampleId' in updated) throw new Error('Legacy sample ID in phrase track.');
     track.steps[stepIndex] = migrateStep(updated);
@@ -1678,6 +1691,7 @@ class ProjectController {
     stepIndex: number,
     event: TrackerStepItem,
     recordedEvent: StepEvent,
+    seed?: StepEvent,
   ): number {
     this.assertWritable();
     const track = this.getTrack(patternIndex, this.selectedTrackIndex);
@@ -1690,26 +1704,59 @@ class ProjectController {
     const velocity = normalizedEvent.velocity ?? recordedEvent.velocity;
     if (!Number.isInteger(velocity) || velocity < 0 || velocity > 127) throw new Error('Invalid velocity.');
 
-    const previous = track.steps[stepIndex];
-    const previousEvents = (previous.events ?? []).slice(-MAX_RECORDED_EVENTS_PER_STEP);
-    const eventToRecord = { ...recordedEvent, velocity };
-    const events =
-      previousEvents.length < MAX_RECORDED_EVENTS_PER_STEP
-        ? [...previousEvents, eventToRecord]
-        : [...previousEvents.slice(1), eventToRecord];
-    const updated = {
-      ...previous,
-      note: normalizedEvent.note,
-      instrumentId: normalizedEvent.instrumentId,
-      subTickOffset: normalizedEvent.subTickOffset,
-      velocity,
-      ...(normalizedEvent.sliceIndex === undefined ? {} : { sliceIndex: normalizedEvent.sliceIndex }),
-      events,
-    };
-    if (normalizedEvent.sliceIndex === undefined) delete updated.sliceIndex;
-    track.steps[stepIndex] = updated;
+    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], { ...recordedEvent, velocity }, seed, normalizedEvent.sliceIndex);
     this.notify();
     return this.selectedTrackIndex;
+  }
+
+  /**
+   * Stacking rules (owner decision 2026-12-08): the first hit on a step is its primary and is what the
+   * step row shows. A new hit joins the stack underneath, typed or live, in any order. A typed step
+   * with no stack becomes the stack's first hit when `seed` (that typed hit, stamped from its pad) is
+   * given. The same pad on the same note replaces its entry instead of doubling (a different note on
+   * the same pad stacks, so one pad can still play a chord). A full stack drops its oldest
+   * non-primary hit. Each hit plays its own pad, so its MOD and sound table still apply.
+   */
+  private stackHit(previous: TrackerStepItem, event: StepEvent, seed: StepEvent | undefined, newSliceIndex?: number): TrackerStepItem {
+    const typedPrimary = !previous.events?.length && previous.instrumentId !== null &&
+      Boolean(previous.note) && previous.note !== '---' && previous.note !== 'OFF';
+    const events: StepEvent[] = previous.events?.length ? [...previous.events] : typedPrimary && seed ? [seed] : [];
+    const same = events.findIndex((item) => item.padId === event.padId && item.note === event.note);
+    if (same >= 0) events[same] = event;
+    else {
+      if (events.length >= MAX_RECORDED_EVENTS_PER_STEP) events.splice(1, 1);
+      events.push(event);
+    }
+    const primary = events[0];
+    const primaryIsNew = primary === event;
+    const updated: TrackerStepItem = {
+      ...previous,
+      note: primary.note,
+      instrumentId: primary.instrumentId ?? primary.padId,
+      subTickOffset: primary.subTickOffset,
+      velocity: primary.velocity,
+      events,
+    };
+    if (primaryIsNew) {
+      if (newSliceIndex === undefined) delete updated.sliceIndex;
+      else updated.sliceIndex = newSliceIndex;
+    }
+    return updated;
+  }
+
+  /**
+   * Typing a different pad onto a filled step adds it under the primary instead of replacing it
+   * (stacking rules, 2026-12-08). `seed` is the step's typed hit, stamped from its pad, for a step
+   * that has no stack yet.
+   */
+  public addStepEvent(patternIndex: number, stepIndex: number, trackIndex: number, event: StepEvent, seed?: StepEvent): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    this.validateStepIndex(patternIndex, stepIndex);
+    validateStepEvent(event);
+    if (seed) validateStepEvent(seed);
+    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], event, seed);
+    this.notify();
   }
 
   /**
@@ -1781,6 +1828,7 @@ class ProjectController {
     stepIndex: number,
     preferredTrack: number,
     event: StepEvent,
+    seed?: StepEvent,
   ): number | null {
     this.assertWritable();
     this.getTrack(patternIndex, preferredTrack);
@@ -1790,21 +1838,7 @@ class ProjectController {
     if (!this.isPadPolyphonic(padId)) throw new Error(`Pad ${padId} is not configured for polyphonic recording.`);
     const pattern = this.state.tracker.patterns[patternIndex];
     const track = pattern.tracks[this.selectedTrackIndex];
-    const step = track.steps[stepIndex];
-    const previousEvents = (step.events ?? []).slice(-MAX_RECORDED_EVENTS_PER_STEP);
-    const events = previousEvents.length
-      ? previousEvents.length < MAX_RECORDED_EVENTS_PER_STEP
-        ? [...previousEvents, event]
-        : [...previousEvents.slice(1), event]
-      : [event];
-    track.steps[stepIndex] = {
-      ...step,
-      note: event.note,
-      instrumentId: event.instrumentId ?? event.padId,
-      subTickOffset: event.subTickOffset,
-      velocity: event.velocity,
-      events,
-    };
+    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], event, seed);
     this.notify();
     return this.selectedTrackIndex;
   }
@@ -1814,11 +1848,12 @@ class ProjectController {
     stepIndex: number,
     preferredTrack: number,
     event: StepEvent,
+    seed?: StepEvent,
   ): number | null {
     validateStepEvent(event);
     const padId = `${String.fromCharCode(65 + Math.floor(event.padId / 16))}${(event.padId % 16) + 1}`;
     if (this.isPadPolyphonic(padId)) {
-      return this.recordPolyphonicHit(patternIndex, stepIndex, preferredTrack, event);
+      return this.recordPolyphonicHit(patternIndex, stepIndex, preferredTrack, event, seed);
     }
     this.getTrack(patternIndex, preferredTrack);
     return this.recordLiveHit(
@@ -1833,6 +1868,7 @@ class ProjectController {
         fxValue: event.fxValue,
       },
       event,
+      seed,
     );
   }
 

@@ -21,6 +21,7 @@ import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, com
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
 import { plannedSlice } from '../sampler/sliceMapping';
+import { stackEventForPad } from '../sampler/stackEvent';
 import { samplerCommands } from './samplerCommands';
 import { noteToSemitoneOffset } from './trackerBridge';
 import {
@@ -583,8 +584,29 @@ function PhraseRows({
                 data-filled={padId !== null ? 'true' : undefined}
                 onChange={(e) => {
                   const nextPadId = e.target.value || null;
+                  const nextInstrument = nextPadId ? padIdToInstrumentId(nextPadId) : null;
+                  // Stacking rules (2026-12-08): a different pad on a filled step joins the stack under
+                  // the primary; clearing the pad of a stacked step removes only the primary hit.
+                  if (active && padId && nextPadId && nextInstrument !== null && nextPadId !== padId) {
+                    const added = stackEventForPad(nextInstrument, slots[nextPadId], { note: step.note, velocity: 127 });
+                    const primaryInstrument = padIdToInstrumentId(padId);
+                    const seed = step.events?.length || primaryInstrument === null ? undefined : stackEventForPad(primaryInstrument, slots[padId] ?? undefined, {
+                      note: step.note, velocity: step.velocity ?? 127, subTickOffset: step.subTickOffset ?? 0,
+                      ...(step.sliceIndex === undefined || step.sliceIndex === null ? {} : { sliceIndex: step.sliceIndex }),
+                      fx: step.fx, fxValue: step.fxValue, fx2: step.fx2, fx2Value: step.fx2Value, fx3: step.fx3, fx3Value: step.fx3Value,
+                    }) ?? undefined;
+                    if (added && (seed || step.events?.length)) {
+                      projectController.addStepEvent(patternIndex, index, trackIndex, added, seed);
+                      onFocusStepPad(index, nextPadId);
+                      return;
+                    }
+                  }
+                  if (!nextPadId && isPolyStacked) {
+                    projectController.removeStepEvent(patternIndex, index, trackIndex, 0);
+                    return;
+                  }
                   projectController.updateStep(patternIndex, index, {
-                    instrumentId: nextPadId ? padIdToInstrumentId(nextPadId) : null,
+                    instrumentId: nextInstrument,
                     note: nextPadId ? (step.note && step.note !== '---' ? step.note : 'C-4') : '---',
                   }, trackIndex);
                   onFocusStepPad(index, nextPadId);
