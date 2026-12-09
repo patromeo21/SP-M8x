@@ -535,7 +535,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
           }, recordedEvent, seed);
-      markTakeTrack(track);
+      if (track !== projectController.getSelectedTrackIndex()) markTakeTrack(track);
       setTransportMessage('');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
       return track;

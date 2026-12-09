@@ -206,6 +206,18 @@ export function PhraseTableEditor({
             <option key={index} value={index}>{index + 1}{recordedTakeTracks?.has(index) ? ' *' : ''}</option>,
           )}
         </select></label>
+        {recordedTakeTracks && recordedTakeTracks.size > 0 && (
+          <>
+            <span role="status" aria-label="Tracks with new recorded hits">REC →</span>
+            {[...recordedTakeTracks].sort((a, b) => a - b).map((index) => (
+              <button key={index} type="button" className={`${toolButton} border-amber-400 text-amber-300`}
+                onClick={() => {
+                  projectController.setSelectedTrackIndex(index);
+                  onTrackViewed?.(index);
+                }}>T{index + 1}</button>
+            ))}
+          </>
+        )}
         {mode === 'phrase' ? (
           <>
             <label className="control-block">PHR <select aria-label="Active phrase" className={fieldClass} value={queuedPatternIndex ?? patternIndex}
