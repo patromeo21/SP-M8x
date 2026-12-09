@@ -4,7 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { inlineProjectModules } from './helpers/inlineProjectModules.mjs';
 
-test('recording stays on the selected track and never spills into adjacent tracks', async () => {
+test('recording goes to the requested or pad target track and never spills into adjacent tracks', async () => {
   const store = new Map();
   let writes = 0;
   globalThis.window = {};
@@ -22,6 +22,10 @@ test('recording stays on the selected track and never spills into adjacent track
     const state = controller.getState();
     assert.equal(state.tracker.patterns[0].tracks.length, 8);
     assert.ok(state.tracker.patterns[0].tracks.every((track) => track.steps.length === 32));
+    assert.deepEqual(
+      ['A1', 'B1', 'C1', 'D1'].map((padId) => controller.recordTrackForPad(padId)),
+      [0, 2, 4, 6],
+    );
     controller.createPattern();
     assert.equal(state.tracker.patterns[1].tracks.length, 8);
     controller.setPadTargetTrack('D16', 7);
@@ -41,22 +45,23 @@ test('recording stays on the selected track and never spills into adjacent track
     assert.equal(controller.getSelectedTrackIndex(), 2);
     controller.updateStep(0, 4, { fx: 'OFF', fxValue: 0 }, 7);
     const event = { note: 'C-4', instrumentId: 0, subTickOffset: 1, velocity: 50, tableId: 4, fx: 'P12' };
-    assert.equal(controller.recordHit(0, 4, 7, event), 2);
-    assert.equal(controller.recordHit(0, 4, 7, { ...event, velocity: 91 }), 2);
-    assert.deepEqual(state.tracker.patterns[0].tracks[2].steps[4], { ...event, velocity: 91 });
-    assert.equal(controller.recordHit(0, 4, 7, { ...event, note: 'D-4' }), 2);
-    assert.deepEqual(state.tracker.patterns[0].tracks[2].steps[4], { ...event, note: 'D-4' });
+    assert.equal(controller.recordHit(0, 4, 7, event), 7);
+    assert.equal(controller.recordHit(0, 4, 7, { ...event, velocity: 91 }), 7);
+    assert.deepEqual(state.tracker.patterns[0].tracks[7].steps[4], { ...event, velocity: 91, events: undefined });
+    assert.equal(controller.recordHit(0, 4, 7, { ...event, note: 'D-4' }), 7);
+    assert.deepEqual(state.tracker.patterns[0].tracks[7].steps[4], { ...event, note: 'D-4', events: undefined });
+    assert.deepEqual(state.tracker.patterns[0].tracks[2].steps[4], { note: '---', instrumentId: null });
     assert.deepEqual(state.tracker.patterns[0].tracks[3].steps[4], { note: '---', instrumentId: null });
-    assert.deepEqual(state.tracker.patterns[0].tracks[7].steps[4], { note: '---', instrumentId: null, fx: 'OFF', fxValue: 0 });
+    assert.deepEqual(state.tracker.patterns[0].tracks[7].steps[4], { ...event, note: 'D-4', events: undefined });
     const snapshot = JSON.stringify(state);
     const oldWrites = writes;
     const oldNotifications = notifications;
-    assert.equal(controller.recordHit(0, 4, 7, { ...event, instrumentId: 63 }), 2);
+    assert.equal(controller.recordHit(0, 4, 7, { ...event, instrumentId: 63 }), 7);
     const recordedSnapshot = JSON.stringify(state);
     assert.notEqual(recordedSnapshot, snapshot);
     assert.equal(writes, oldWrites + 1);
     assert.equal(notifications, oldNotifications + 1);
-    assert.equal(state.tracker.patterns[0].tracks[2].steps[4].instrumentId, 63);
+    assert.equal(state.tracker.patterns[0].tracks[7].steps[4].instrumentId, 63);
     assert.deepEqual(state.tracker.patterns[0].tracks[1].steps[4], { note: '---', instrumentId: null });
     assert.throws(() => controller.recordHit(0, 4, 7, { ...event, instrumentId: 64 }), /instrument ID/);
     assert.equal(JSON.stringify(state), recordedSnapshot);
@@ -67,17 +72,21 @@ test('recording stays on the selected track and never spills into adjacent track
     assert.throws(() => controller.clearStepNotes(0, [4, 99], 0), /step index/);
     assert.equal(JSON.stringify(state), recordedSnapshot);
     controller.clearStepNotes(0, [4], 0);
-    assert.equal(state.tracker.patterns[0].tracks[7].steps[4].fx, 'OFF');
+    assert.equal(state.tracker.patterns[0].tracks[7].steps[4].instrumentId, 63);
     controller.setSelectedTrackIndex(3);
     controller.updateStep(0, 6, { note: 'E-4', instrumentId: 5, subTickOffset: 0, fx: 'OFF', tableId: 3 }, 3);
-    assert.equal(controller.recordHit(0, 6, 7, { note: 'E-4', instrumentId: 5, velocity: 62 }), 3);
+    assert.equal(controller.recordHit(0, 6, 7, { note: 'E-4', instrumentId: 5, velocity: 62 }), 7);
+    assert.deepEqual(state.tracker.patterns[0].tracks[7].steps[6], {
+      note: 'E-4', instrumentId: 5, velocity: 62, events: undefined,
+    });
     assert.deepEqual(state.tracker.patterns[0].tracks[3].steps[6], {
-      note: 'E-4', instrumentId: 5, subTickOffset: 0, fx: 'OFF', tableId: 3, velocity: 62,
+      note: 'E-4', instrumentId: 5, subTickOffset: 0, fx: 'OFF', tableId: 3,
     });
     controller.setSelectedTrackIndex(4);
     controller.updateStep(0, 7, { note: 'F-4', instrumentId: 5, fx: 'P12' }, 4);
-    assert.equal(controller.recordHit(0, 7, 0, { note: 'F-4', instrumentId: 5, subTickOffset: 0, velocity: 33 }), 4);
-    assert.deepEqual(state.tracker.patterns[0].tracks[4].steps[7], { note: 'F-4', instrumentId: 5, fx: 'P12', velocity: 33 });
+    assert.equal(controller.recordHit(0, 7, 0, { note: 'F-4', instrumentId: 5, subTickOffset: 0, velocity: 33 }), 0);
+    assert.deepEqual(state.tracker.patterns[0].tracks[0].steps[7], { note: 'F-4', instrumentId: 5, subTickOffset: 0, velocity: 33, events: undefined });
+    assert.deepEqual(state.tracker.patterns[0].tracks[4].steps[7], { note: 'F-4', instrumentId: 5, fx: 'P12' });
     controller.setSelectedTrackIndex(0);
     assert.equal(controller.recordHit(0, 7, 0, { note: 'F-4', instrumentId: 5, subTickOffset: -1 }), 0);
     controller.setSelectedTrackIndex(6);
@@ -126,7 +135,43 @@ test('recording stays on the selected track and never spills into adjacent track
   }
 });
 
-test('polyphonic recording appends events and Euclidean generation populates phrase steps', async () => {
+test('bank-pair target migration runs once and preserves explicit tracks after reload', async () => {
+  const store = new Map();
+  globalThis.window = {};
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  try {
+    const source = inlineProjectModules(ts.transpileModule(await readFile(new URL('../src/project/projectController.ts', import.meta.url), 'utf8'),
+      { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText);
+    const url = (suffix) => `data:text/javascript;base64,${Buffer.from(`${source}\n// ${suffix}`).toString('base64')}`;
+    const { projectController: initial } = await import(url('migration-initial'));
+    const oldState = structuredClone(initial.getState());
+    delete oldState.settings.padTrackDefaults;
+    oldState.sampler.pads.B1.targetTrack = 0;
+    oldState.sampler.pads.D16.targetTrack = 0;
+    oldState.sampler.pads.A1.targetTrack = 0;
+    store.set('SP_M8X_PROJECT_STATE_V1', JSON.stringify(oldState));
+
+    const { projectController: migrated } = await import(url('migration-legacy'));
+    assert.deepEqual(
+      ['A1', 'B1', 'D16'].map((padId) => migrated.recordTrackForPad(padId)),
+      [0, 2, 6],
+    );
+    assert.equal(migrated.getState().settings.padTrackDefaults, 'bank-pairs-v1');
+
+    migrated.setPadTargetTrack('B1', 0);
+    const { projectController: restored } = await import(url('migration-restored'));
+    assert.equal(restored.recordTrackForPad('B1'), 0, 'a user-selected T1 survives reload once migration is marked');
+    assert.equal(restored.recordTrackForPad('D16'), 6, 'the migrated bank default survives reload');
+  } finally {
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  }
+});
+
+test('pad hits and erase use bank target tracks, and erase is undoable', async () => {
   const store = new Map();
   globalThis.window = {};
   globalThis.localStorage = {
@@ -140,22 +185,65 @@ test('polyphonic recording appends events and Euclidean generation populates phr
     ).outputText);
     const url = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
     const { projectController: controller } = await import(url);
+    const event = (id, padId, note) => ({
+      id, note, instrumentId: padId, padId, velocity: 100, subTickOffset: 0,
+      playMode: 'one-shot', sliceStartFrame: 0, sliceEndFrame: 10, isReversed: false,
+    });
+
+    controller.setSelectedTrackIndex(7);
+    assert.equal(controller.recordPadHit(0, 0, controller.recordTrackForPad('A1'), event('a1', 0, 'C-4')), 0);
+    assert.equal(controller.recordPadHit(0, 0, controller.recordTrackForPad('A2'), event('a2', 1, 'E-4')), 0);
+    assert.equal(controller.recordPadHit(0, 0, controller.recordTrackForPad('B1'), event('b1', 16, 'G-4')), 2);
+    const tracks = controller.getState().tracker.patterns[0].tracks;
+    assert.deepEqual(tracks[0].steps[0].events.map(({ id }) => id), ['a1', 'a2']);
+    assert.deepEqual(tracks[2].steps[0].events.map(({ id }) => id), ['b1']);
+    assert.deepEqual(tracks[7].steps[0], { note: '---', instrumentId: null });
+
+    controller.setLiveEraseHold(true, 'A1');
+    controller.setLiveErasePadHold(true, 'A1');
+    assert.equal(controller.erasePadAtStep(0, 0, 'A1'), true);
+    assert.deepEqual(tracks[0].steps[0].events.map(({ id }) => id), ['a2']);
+    assert.equal(controller.undo(), true);
+    assert.deepEqual(controller.getState().tracker.patterns[0].tracks[0].steps[0].events.map(({ id }) => id), ['a1', 'a2']);
+    assert.equal(controller.redo(), true);
+    assert.deepEqual(controller.getState().tracker.patterns[0].tracks[0].steps[0].events.map(({ id }) => id), ['a2']);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  }
+});
+
+test('polyphonic recording appends events and Euclidean generation populates phrase steps', async () => {
+  const store = new Map();
+  globalThis.window = {};
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  try {
+    const source = inlineProjectModules(ts.transpileModule(
+      await readFile(new URL('../src/project/projectController.ts', import.meta.url), 'utf8'),
+      { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+    ).outputText);
+    const url = `data:text/javascript;base64,${Buffer.from(`${source}\n// polyphonic-route`).toString('base64')}`;
+    const { projectController: controller } = await import(url);
     const event = (id, note) => ({
       id, note, instrumentId: 0, padId: 0, velocity: 127, subTickOffset: 0,
       playMode: 'one-shot', sliceStartFrame: 0, sliceEndFrame: 1, isReversed: false,
     });
 
+    controller.setSelectedTrackIndex(4);
     assert.equal(controller.recordPolyphonicHit(0, 0, 0, event('first', 'C-4')), 0);
     assert.equal(controller.recordPolyphonicHit(0, 0, 0, event('second', 'E-4')), 0);
     assert.deepEqual(
       controller.getState().tracker.patterns[0].tracks[0].steps[0].events.map(({ id }) => id),
       ['first', 'second'],
     );
+    assert.deepEqual(controller.getState().tracker.patterns[0].tracks[4].steps[0], { note: '---', instrumentId: null });
 
-    controller.setSelectedTrackIndex(4);
     const liveHits = Array.from({ length: 4 }, (_, index) => event(`live-${index}`, 'C-4'));
     for (const liveHit of liveHits) {
-      controller.recordLiveHit(0, 1, {
+      controller.recordLiveHit(0, 1, 4, {
         note: liveHit.note, instrumentId: liveHit.instrumentId, velocity: liveHit.velocity,
         subTickOffset: liveHit.subTickOffset,
       }, liveHit);
@@ -196,7 +284,7 @@ test('control-all offsets, punch replacement, and pad polyphony helpers validate
       await readFile(new URL('../src/project/projectController.ts', import.meta.url), 'utf8'),
       { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
     ).outputText);
-    const url = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+    const url = `data:text/javascript;base64,${Buffer.from(`${source}\n// control-all`).toString('base64')}`;
     const { projectController: controller } = await import(url);
     const event = {
       id: 'poly-a1', note: 'E-4', instrumentId: 0, padId: 0, velocity: 90, subTickOffset: 1,

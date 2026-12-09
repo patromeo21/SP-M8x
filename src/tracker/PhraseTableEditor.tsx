@@ -62,6 +62,8 @@ export interface EditorProps {
   queuedPatternIndex: number | null;
   onSelectPattern: (index: number) => void;
   linkedPad?: { padId: string; name: string; playMode: string; sliActive?: boolean; sliceMarkers?: number[] };
+  recordedTakeTracks?: ReadonlySet<number>;
+  onTrackViewed?: (trackIndex: number) => void;
   /** Plays a pad with its instrument table, without recording (Stage 4.4c-2). */
   onAuditionPad?: (padId: string) => void;
 }
@@ -118,7 +120,7 @@ function listSoundTables(): { number: number; label: string }[] {
 export function PhraseTableEditor({
   slots, activeStep, groovePreset, transportPlaying, transportPaused,
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
-  onAuditionPad,
+  recordedTakeTracks, onTrackViewed, onAuditionPad,
 }: EditorProps) {
   // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
   const [tableView, setTableView] = useState<'sound' | number>('sound');
@@ -195,8 +197,14 @@ export function PhraseTableEditor({
       <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
-          onChange={(event) => projectController.setSelectedTrackIndex(Number(event.target.value))}>
-          {Array.from({ length: 8 }, (_, index) => <option key={index} value={index}>{index + 1}</option>)}
+          onChange={(event) => {
+            const nextTrack = Number(event.target.value);
+            projectController.setSelectedTrackIndex(nextTrack);
+            onTrackViewed?.(nextTrack);
+          }}>
+          {Array.from({ length: 8 }, (_, index) =>
+            <option key={index} value={index}>{index + 1}{recordedTakeTracks?.has(index) ? ' *' : ''}</option>,
+          )}
         </select></label>
         {mode === 'phrase' ? (
           <>

@@ -922,21 +922,21 @@ test('stacking rules: typed and live hits stack in any order, the first stays pr
   // Typed first, then a live hit: the typed note becomes the stack's primary.
   projectController.updateStep(0, 20 % projectController.getState().tracker.patterns[0].length, { note: 'D-4', instrumentId: 1, velocity: 90 }, track);
   const s1 = 20 % projectController.getState().tracker.patterns[0].length;
-  projectController.recordLiveHit(0, s1, { note: 'C-4', instrumentId: 2, velocity: 100 }, hit(2), hit(1, 'D-4', 90));
+  projectController.recordLiveHit(0, s1, track, { note: 'C-4', instrumentId: 2, velocity: 100 }, hit(2), hit(1, 'D-4', 90));
   assert.deepEqual(stepAt(s1).events.map((e) => e.padId), [1, 2], 'typed A2 stays first, the live A3 joins underneath');
   assert.deepEqual([stepAt(s1).instrumentId, stepAt(s1).note], [1, 'D-4'], 'the step row still shows the typed primary');
 
   // Live first, then a typed pad: it joins underneath; the live hit stays primary.
   const s2 = (s1 + 1) % projectController.getState().tracker.patterns[0].length;
-  projectController.recordLiveHit(0, s2, { note: 'C-4', instrumentId: 3, velocity: 100 }, hit(3));
+  projectController.recordLiveHit(0, s2, track, { note: 'C-4', instrumentId: 3, velocity: 100 }, hit(3));
   projectController.addStepEvent(0, s2, track, hit(4, 'E-4'));
   assert.deepEqual(stepAt(s2).events.map((e) => e.padId), [3, 4]);
   assert.equal(stepAt(s2).instrumentId, 3, 'the recorded hit stays primary');
 
   // The same pad on the same note replaces its entry; a different note on that pad stacks (a chord).
-  projectController.recordLiveHit(0, s2, { note: 'E-4', instrumentId: 4, velocity: 70 }, hit(4, 'E-4', 70));
+  projectController.recordLiveHit(0, s2, track, { note: 'E-4', instrumentId: 4, velocity: 70 }, hit(4, 'E-4', 70));
   assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.velocity]), [[3, 100], [4, 70]], 'same pad, same note: replaced, not doubled');
-  projectController.recordLiveHit(0, s2, { note: 'G-4', instrumentId: 4, velocity: 100 }, hit(4, 'G-4'));
+  projectController.recordLiveHit(0, s2, track, { note: 'G-4', instrumentId: 4, velocity: 100 }, hit(4, 'G-4'));
   assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.note]), [[3, 'C-4'], [4, 'E-4'], [4, 'G-4']], 'same pad, new note: a chord');
   projectController.updateStep(0, s2, { note: 'A-4' }, track);
   assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.note]), [[3, 'A-4'], [4, 'E-4'], [4, 'G-4']], 'the primary note changes, the stack stays');

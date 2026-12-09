@@ -42,7 +42,7 @@ test('legacy 64-step phrases split without losing notes, tables, or active selec
     assert.deepEqual(restored.getState(), state);
     assert.deepEqual(state.settings.trackVolumes, Array(8).fill(1));
     assert.equal(Object.keys(state.sampler.pads).length, 64);
-    assert.equal(state.sampler.pads.D16.targetTrack, 0);
+    assert.equal(state.sampler.pads.D16.targetTrack, 6);
   } finally {
     delete globalThis.window;
     delete globalThis.localStorage;

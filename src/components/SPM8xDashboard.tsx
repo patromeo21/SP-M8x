@@ -84,6 +84,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [paused, setPaused] = useState(false);
   const [starting, setStarting] = useState(false);
   const [armed, setArmed] = useState(false);
+  const [recordedTakeTracks, setRecordedTakeTracks] = useState<Set<number>>(() => new Set());
   const [transportCursorVisible, setTransportCursorVisible] = useState(false);
   const [countInEnabled, setCountInEnabled] = useState(false);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
@@ -108,6 +109,33 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   if (tapTempoRef.current === null) tapTempoRef.current = { times: new Float64Array(8), count: 0, next: 0 };
   const recordingRef = useRef(false);
   recordingRef.current = armed && playing;
+  const recordingTakeRef = useRef(false);
+  const pausedTakeRef = useRef(false);
+
+  useEffect(() => {
+    const taking = armed && playing;
+    if (taking && !recordingTakeRef.current && !pausedTakeRef.current) setRecordedTakeTracks(new Set());
+    recordingTakeRef.current = taking;
+    pausedTakeRef.current = paused;
+  }, [armed, paused, playing]);
+
+  const markTakeTrack = useCallback((trackIndex: number) => {
+    setRecordedTakeTracks((tracks) => {
+      if (tracks.has(trackIndex)) return tracks;
+      const next = new Set(tracks);
+      next.add(trackIndex);
+      return next;
+    });
+  }, []);
+
+  const clearViewedTakeTrack = useCallback((trackIndex: number) => {
+    setRecordedTakeTracks((tracks) => {
+      if (!tracks.has(trackIndex)) return tracks;
+      const next = new Set(tracks);
+      next.delete(trackIndex);
+      return next;
+    });
+  }, []);
 
   const resolveActiveBus = useCallback((): FxBus => {
     const targetTrack =
@@ -440,7 +468,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const state = projectController.getState();
       const patternIndex = state.settings.activePatternIndex;
       if (state.tracker.patterns[patternIndex]) {
-        const trackIndex = projectController.getSelectedTrackIndex();
+        const trackIndex = projectController.recordTrackForPad(padId);
         const pos = trackerEngine.recordPosition(captureTime ?? context?.currentTime ?? 0);
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
         const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
@@ -488,7 +516,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
       };
       // Stacking rules (2026-12-08): a typed note already on this step stays as the stack's primary hit.
-      const recordTrack = projectController.getSelectedTrackIndex();
+      const recordTrack = projectController.recordTrackForPad(padId);
       const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[recordTrack]?.steps[position.step];
       const typedPad = target && !target.events?.length ? instrumentIdToPadId(target.instrumentId) : null;
       const seed = target && typedPad !== null && target.instrumentId !== null
@@ -503,10 +531,11 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       }
       const track = projectController.isPadPolyphonic(padId)
         ? (projectController.recordPadHit(position.patternIndex, position.step, recordTrack, recordedEvent, seed) ?? recordTrack)
-        : projectController.recordLiveHit(position.patternIndex, position.step, {
+        : projectController.recordLiveHit(position.patternIndex, position.step, recordTrack, {
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
           }, recordedEvent, seed);
+      markTakeTrack(track);
       setTransportMessage('');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
       return track;
@@ -522,7 +551,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       if (!position || position.patternIndex !== captured.patternIndex) return;
       projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
     };
-  }, [padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
+  }, [markTakeTrack, padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
 
   /** Plays a pad with its table from the table window; never records. Loops and gates end after a moment. */
   const auditionPad = useCallback((padId: string) => {
@@ -583,7 +612,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} groovePreset={groovePreset}
               transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
-              queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} />
+              queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+              recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
           </div>
         ) : currentTab === 'table' ? (
@@ -728,8 +758,8 @@ function LiveEraseSweep({ playing, playhead, liveEraseState, onErased }: {
       return;
     }
     const patternIndex = projectController.getState().settings.activePatternIndex;
-    const trackIndex = projectController.getSelectedTrackIndex();
     const padId = liveEraseState.targetPadId;
+    const trackIndex = projectController.recordTrackForPad(padId);
     const sweepKey = `${patternIndex}:${trackIndex}:${playhead}:${subtick}:${padId}`;
     if (lastSweepKeyRef.current === sweepKey) return;
     lastSweepKeyRef.current = sweepKey;

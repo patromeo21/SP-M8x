@@ -214,6 +214,7 @@ export interface ProjectSettings {
   masterVolume: number;
   activePatternIndex: number;
   trackVolumes?: number[];
+  padTrackDefaults?: 'bank-pairs-v1';
 }
 
 export interface ControlAll {
@@ -266,6 +267,10 @@ function createTracks(): PhraseTrack[] {
 
 function validTrack(index: number): boolean {
   return Number.isInteger(index) && index >= 0 && index < TRACK_COUNT;
+}
+
+function defaultTrackForBank(bank: BankId): number {
+  return ['A', 'B', 'C', 'D'].indexOf(bank) * 2;
 }
 
 function validateVolume(volume: number): void {
@@ -459,6 +464,10 @@ function migrateProject(state: ProjectState): boolean {
     throw new Error('Invalid project state.');
   }
   let changed = false;
+  const migratePadTrackDefaults = state.settings.padTrackDefaults === undefined;
+  if (!migratePadTrackDefaults && state.settings.padTrackDefaults !== 'bank-pairs-v1') {
+    throw new Error('Invalid pad track defaults marker.');
+  }
   if (state.settings.trackVolumes === undefined) {
     state.settings.trackVolumes = Array(TRACK_COUNT).fill(1);
     changed = true;
@@ -479,7 +488,7 @@ function migrateProject(state: ProjectState): boolean {
           name: `EMPTY ${id}`,
           isPolyphonic: true,
           fileName: null,
-          targetTrack: 0,
+          targetTrack: defaultTrackForBank(bank),
           chokeGroup: null,
           sliActive: false,
         };
@@ -502,10 +511,13 @@ function migrateProject(state: ProjectState): boolean {
           throw new Error(`Invalid SLICE NOTES state for ${id}.`);
         }
         if (pad.targetTrack === undefined) {
-          pad.targetTrack = 0;
+          pad.targetTrack = defaultTrackForBank(bank);
           changed = true;
         } else if (!validTrack(pad.targetTrack)) {
           throw new Error(`Invalid target track for ${id}.`);
+        } else if (migratePadTrackDefaults && bank !== 'A' && pad.targetTrack === 0) {
+          pad.targetTrack = defaultTrackForBank(bank);
+          changed = true;
         }
         if (pad.volume !== undefined) validateVolume(pad.volume);
         if (pad.chokeGroup === undefined) {
@@ -520,6 +532,10 @@ function migrateProject(state: ProjectState): boolean {
         if (pad.adsr !== undefined) pad.adsr = normalizeAHDSR(pad.adsr);
       }
     }
+  }
+  if (migratePadTrackDefaults) {
+    state.settings.padTrackDefaults = 'bank-pairs-v1';
+    changed = true;
   }
   if (migrateInstruments(state)) changed = true;
   const patterns = state.tracker.patterns;
@@ -827,7 +843,7 @@ class ProjectController {
           name: `EMPTY ${padId}`,
           isPolyphonic: true,
           fileName: null,
-          targetTrack: 0,
+          targetTrack: defaultTrackForBank(bank),
           chokeGroup: null,
           sliActive: false,
         };
@@ -848,6 +864,7 @@ class ProjectController {
         masterVolume: 0.8,
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
+        padTrackDefaults: 'bank-pairs-v1',
       },
       sampler: { pads: initialPads, instruments, padInstruments },
       tracker: {
@@ -886,6 +903,13 @@ class ProjectController {
   public isReadOnly(): boolean { return this.readOnly; }
   public getState(): ProjectState { return this.state; }
   public getSelectedTrackIndex(): number { return this.selectedTrackIndex; }
+
+  public recordTrackForPad(padId: string): number {
+    const pad = this.state.sampler.pads[padId];
+    if (!pad || padIdToInstrumentId(padId) === null) throw new Error('Invalid pad ID.');
+    if (!validTrack(pad.targetTrack)) throw new Error(`Invalid target track for ${padId}.`);
+    return pad.targetTrack;
+  }
 
   public setSelectedTrackIndex(trackIndex: number): void {
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
@@ -1470,10 +1494,11 @@ class ProjectController {
     stepIndex: number,
     padId: string,
     subtickIndex?: number,
-    trackIndex = this.selectedTrackIndex,
+    trackIndex?: number,
   ): boolean {
     this.assertWritable();
-    const track = this.getTrack(patternIndex, trackIndex);
+    const resolvedTrackIndex = trackIndex ?? this.recordTrackForPad(padId);
+    const track = this.getTrack(patternIndex, resolvedTrackIndex);
     this.validateStepIndex(patternIndex, stepIndex);
     const targetInstrumentId = padIdToInstrumentId(padId);
     if (targetInstrumentId === null) return false;
@@ -1482,7 +1507,7 @@ class ProjectController {
     const records: SequencerStepRecord[] = [
       {
         stepIndex,
-        trackIndex,
+        trackIndex: resolvedTrackIndex,
         padId: instrumentIdToPadId(step.instrumentId),
         instrumentId: step.instrumentId !== null ? String(step.instrumentId) : null,
         note: step.note,
@@ -1670,7 +1695,7 @@ class ProjectController {
     const velocity = normalizedEvent.velocity ?? 127;
     if (!Number.isInteger(velocity) || velocity < 0 || velocity > 127) throw new Error('Invalid velocity.');
     const pattern = this.state.tracker.patterns[patternIndex];
-    const track = pattern.tracks[this.selectedTrackIndex];
+    const track = pattern.tracks[preferredTrack];
     const step = track.steps[stepIndex];
     if (
       step.instrumentId === normalizedEvent.instrumentId &&
@@ -1683,18 +1708,19 @@ class ProjectController {
       track.steps[stepIndex] = { ...normalizedEvent, velocity, events: undefined };
     }
     this.notify();
-    return this.selectedTrackIndex;
+    return preferredTrack;
   }
 
   public recordLiveHit(
     patternIndex: number,
     stepIndex: number,
+    trackIndex: number,
     event: TrackerStepItem,
     recordedEvent: StepEvent,
     seed?: StepEvent,
   ): number {
     this.assertWritable();
-    const track = this.getTrack(patternIndex, this.selectedTrackIndex);
+    const track = this.getTrack(patternIndex, trackIndex);
     this.validateStepIndex(patternIndex, stepIndex);
     validateStepEvent(recordedEvent);
     const normalizedEvent = migrateStep(event);
@@ -1706,7 +1732,7 @@ class ProjectController {
 
     track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], { ...recordedEvent, velocity }, seed, normalizedEvent.sliceIndex);
     this.notify();
-    return this.selectedTrackIndex;
+    return trackIndex;
   }
 
   /**
@@ -1839,10 +1865,10 @@ class ProjectController {
     const padId = `${String.fromCharCode(65 + Math.floor(event.padId / 16))}${(event.padId % 16) + 1}`;
     if (!this.isPadPolyphonic(padId)) throw new Error(`Pad ${padId} is not configured for polyphonic recording.`);
     const pattern = this.state.tracker.patterns[patternIndex];
-    const track = pattern.tracks[this.selectedTrackIndex];
+    const track = pattern.tracks[preferredTrack];
     track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], event, seed);
     this.notify();
-    return this.selectedTrackIndex;
+    return preferredTrack;
   }
 
   public recordPadHit(
@@ -1861,6 +1887,7 @@ class ProjectController {
     return this.recordLiveHit(
       patternIndex,
       stepIndex,
+      preferredTrack,
       {
         note: event.note,
         instrumentId: event.instrumentId ?? event.padId,
