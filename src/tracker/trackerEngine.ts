@@ -69,6 +69,7 @@ export class TrackerEngine {
   private playing = false;
   private paused = false;
   private timerId: number | null = null;
+  private frameId: number | null = null;
   private generation = 0;
   private startTime = 0;
   private nextStep = 0;
@@ -154,6 +155,7 @@ export class TrackerEngine {
     this.tick();
     if (!this.playing) throw new Error('Audio paused before transport started.');
     this.timerId = window.setInterval(() => this.tick(), TIMER_MS);
+    this.startDisplayLoop();
   }
 
   public async resume(): Promise<void> {
@@ -179,6 +181,7 @@ export class TrackerEngine {
     this.tick();
     if (!this.playing) throw new Error('Audio paused before transport resumed.');
     this.timerId = window.setInterval(() => this.tick(), TIMER_MS);
+    this.startDisplayLoop();
   }
 
   public isPaused(): boolean {
@@ -247,6 +250,7 @@ export class TrackerEngine {
   }
 
   private clearTimer(): void {
+    this.stopDisplayLoop();
     if (this.timerId === null) return;
     window.clearInterval(this.timerId);
     this.timerId = null;
@@ -434,13 +438,13 @@ export class TrackerEngine {
     if (now >= this.startTime) this.countInActive = false;
   }
 
-  private tick(): void {
-    const context = audioEngine.getContext();
-    if (!context || context.state !== 'running') {
-      this.stop('Audio paused; tap PLAY to restart.');
-      return;
-    }
-    const now = context.currentTime;
+  /**
+   * Screen position from the audio clock (jitter fix J2, 2026-12-08). Called from the scheduler
+   * tick and from a requestAnimationFrame loop while playing, so the cursor moves on the frame it
+   * should even when the 25 ms scheduler timer fires late. Repeated calls are cheap: callbacks
+   * fire only when the step, sub-tick or pattern actually changes.
+   */
+  private updateDisplay(now: number): void {
     const currentPosition = this.positionAtTime(now);
     const absoluteDisplayStep = currentPosition?.absoluteStep ?? -1;
     const displaySegment = absoluteDisplayStep >= 0 ? this.segmentAt(absoluteDisplayStep) : undefined;
@@ -461,6 +465,35 @@ export class TrackerEngine {
       this.lastDisplayedSubtick = displaySubtick;
       this.onPosition?.(displayStep, displaySubtick);
     }
+  }
+
+  private startDisplayLoop(): void {
+    if (this.frameId !== null || typeof window.requestAnimationFrame !== 'function') return;
+    const frame = () => {
+      this.frameId = null;
+      if (!this.playing) return;
+      const context = audioEngine.getContext();
+      if (context && context.state === 'running') this.updateDisplay(context.currentTime);
+      this.frameId = window.requestAnimationFrame(frame);
+    };
+    this.frameId = window.requestAnimationFrame(frame);
+  }
+
+  private stopDisplayLoop(): void {
+    if (this.frameId === null) return;
+    if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(this.frameId);
+    this.frameId = null;
+  }
+
+  private tick(): void {
+    const context = audioEngine.getContext();
+    if (!context || context.state !== 'running') {
+      this.stop('Audio paused; tap PLAY to restart.');
+      return;
+    }
+    const now = context.currentTime;
+    const currentPosition = this.positionAtTime(now);
+    this.updateDisplay(now);
 
     const currentDuration = currentPosition ? this.stepDuration(currentPosition.absoluteStep) : this.stepDurations[0];
     const horizon = now + LOOKAHEAD_SECONDS + currentDuration / 2;
