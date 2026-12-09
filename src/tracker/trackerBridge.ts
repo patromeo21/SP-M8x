@@ -472,6 +472,8 @@ export class TrackerBridge {
 
     const fx = toVoiceFxCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined));
     const fx2 = toVoiceFxCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined));
+    const bendFx = fx?.code === 'PS' ? fx : fx2?.code === 'PS' ? fx2 : undefined;
+    const bend = bendFx ? { semitones: bendFx.value ?? 0, glide: Math.max(tickSeconds, safeDuration / 2) } : undefined;
     const punchIn = toPunchInCommand(voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined));
     // The instrument's own table starts with the note (Stage 4.4b).
     const noteSemitones = (settings?.pitch ?? 0) + semitoneOffset;
@@ -508,6 +510,7 @@ export class TrackerBridge {
       modulation,
       fx,
       fx2,
+      bend,
       punchIn,
       trackIndex: routedTrack,
       gated: sustained,

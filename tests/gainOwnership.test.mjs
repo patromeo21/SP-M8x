@@ -351,6 +351,65 @@ test('table sound commands stack on the pitch column and last until changed (Sta
   }
 });
 
+test('note-start bend glides from the full pitch and yields only to table pitch changes', async () => {
+  try {
+    const audioEngine = await loadEngine();
+    const context = audioEngine.getContext();
+    audioEngine.setPadBuffer('A1', { duration: 2 });
+    const time = context.currentTime;
+    const play = (options) => {
+      const id = audioEngine.triggerPad('A1', options);
+      return audioEngine.activeVoices.get(id);
+    };
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+    const rateEvents = (voice) => voice.source.playbackRate.events;
+    for (const bend of [12, -12]) {
+      const voice = play({ semitoneOffset: 7, fineTuneCents: -25, bend: { semitones: bend, glide: 0.0625 } });
+      const events = rateEvents(voice);
+      assert.deepEqual(events.map((event) => event[0]), ['set', 'linear']);
+      near(events[0][1], 2 ** (6.75 / 12));
+      near(events[1][1], 2 ** ((6.75 + bend) / 12));
+      near(events[0][2], time);
+      near(events[1][2], time + 0.0625);
+      assert.deepEqual(voice.rateChanges, [
+        { time, rate: events[0][1] },
+        { time: time + 0.0625, rate: events[1][1], linear: true },
+      ]);
+    }
+    const nonPitch = play({
+      bend: { semitones: 12, glide: 0.1 },
+      modulation: [{ offset: 0.025, sound: { volume: 0.2 } }],
+    });
+    near(rateEvents(nonPitch)[1][2], time + 0.1);
+    near(rateEvents(nonPitch)[1][1], 2);
+
+    for (const change of [{ semitoneOffset: 5 }, { sound: { semitones: 5 } }, { fx: { code: 'PS', value: -12 } }]) {
+      const startCollision = play({ bend: { semitones: 12, glide: 0.1 }, modulation: [{ offset: 0, ...change }] });
+      assert.notEqual(rateEvents(startCollision)[0]?.[0], 'linear');
+      assert.equal(startCollision.rateChanges.filter((event) => event.linear && event.rate === 2).length, 0,
+        'table pitch at zero suppresses the phrase bend');
+      const later = play({ bend: { semitones: 12, glide: 0.1 }, modulation: [{ offset: 0.025, ...change }] });
+      const [start, end] = rateEvents(later);
+      assert.deepEqual([start[0], end[0]], ['set', 'linear']);
+      near(end[2], time + 0.025);
+      near(end[1], 1.25);
+    }
+    const tableBend = play({ modulation: [
+      { offset: 0.1, fx: { code: 'PS', value: 12 } },
+      { offset: 0.2, volume: 0.5 },
+    ] });
+    const [tableStart, tableEnd] = rateEvents(tableBend);
+    assert.deepEqual([tableStart[0], tableEnd[0]], ['set', 'linear']);
+    near(tableStart[1], 1);
+    near(tableEnd[1], 2);
+    near(tableStart[2], time + 0.1);
+    near(tableEnd[2], time + 0.2);
+    assert.throws(() => play({ bend: { semitones: 12, glide: 0 } }), /Invalid note-start bend/);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test('a sustaining mod envelope holds on a gate and releases over RE after let-go (Stage 4.4e-5)', async () => {
   try {
     const audioEngine = await loadEngine();

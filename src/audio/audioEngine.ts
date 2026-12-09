@@ -580,6 +580,7 @@ class AudioEngine {
       modulation?: VoiceModulation[];
       fx?: VoiceFxCommand;
       fx2?: VoiceFxCommand;
+      bend?: { semitones: number; glide: number };
       punchIn?: PunchInCommand;
       trackIndex?: number;
       gated?: boolean;
@@ -604,6 +605,9 @@ class AudioEngine {
     const buffer = this.getPadBuffer(padId);
     if (!context || context.state !== 'running' || !buffer || !this.masterGain || !this.fxPool) {
       return null;
+    }
+    if (options.bend && (!Number.isFinite(options.bend.semitones) || !Number.isFinite(options.bend.glide) || options.bend.glide <= 0)) {
+      throw new Error('Invalid note-start bend.');
     }
 
     const sliceStart = clamp(options.sliceStart ?? 0, 0, buffer.duration);
@@ -753,6 +757,24 @@ class AudioEngine {
       this.fxPool.applyTableOpcode(slot, options.fx2, targetGainTime);
     }
     const modulation = [...(options.modulation ?? [])].sort((a, b) => a.offset - b.offset);
+    if (options.bend) {
+      const pitchChange = modulation.find((change) =>
+        Number.isFinite(change.offset) && change.offset >= 0 &&
+        (change.semitoneOffset !== undefined || change.sound?.semitones !== undefined ||
+          change.fx?.code === 'PS'),
+      );
+      if (!pitchChange || pitchChange.offset > 0) {
+        const glide = options.bend.glide;
+        const endOffset = Math.min(glide, pitchChange?.offset ?? glide);
+        const target = clamp(semitones + clamp(options.bend.semitones, -24, 24), -48, 48);
+        const targetRate = Math.pow(2, target / 12);
+        const endRate = baseRate + (targetRate - baseRate) * (endOffset / glide);
+        source.playbackRate.setValueAtTime(baseRate, targetGainTime);
+        source.playbackRate.linearRampToValueAtTime(endRate, targetGainTime + endOffset);
+        rateChanges.push({ time: targetGainTime, rate: baseRate });
+        rateChanges.push({ time: targetGainTime + endOffset, rate: endRate, linear: true });
+      }
+    }
     for (let index = 0; index < modulation.length; index++) {
       const change = modulation[index];
       if (!Number.isFinite(change.offset) || change.offset < 0) continue;

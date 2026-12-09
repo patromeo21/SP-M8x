@@ -117,6 +117,38 @@ test('phrase notes run the instrument table from the note start (Stage 4.4b)', (
   }
 });
 
+test('note-start BND selects FX1 before FX2 and uses the phrase glide', () => {
+  const originals = {
+    getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
+  };
+  const hits = [];
+  const instrument = { volume: 1, fineTune: 25, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 200, sampleRate: 100, duration: 2 });
+    audioEngine.triggerPad = (_padId, options) => { hits.push(options); return `bend-${hits.length}`; };
+    projectController.getPadInstrument = () => instrument;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({ pitch: 2 }));
+    const play = (step) => trackerBridge.triggerEvent({ instrumentId: 0, note: 'D-4', ...step }, 1, 0, undefined, 0.125);
+    play({ fx: 'BND', fxValue: 12, fx2: 'PIT', fx2Value: 3, fx3: 'FIN', fx3Value: -50 });
+    play({ fx2: 'BND', fx2Value: -12 });
+    play({ fx: 'BND', fxValue: 12, fx2: 'BND', fx2Value: -12 });
+    assert.deepEqual(hits.map((hit) => hit.bend), [
+      { semitones: 12, glide: 0.0625 },
+      { semitones: -12, glide: 0.0625 },
+      { semitones: 12, glide: 0.0625 },
+    ]);
+    assert.equal(hits[0].semitoneOffset, 7, 'pad + note + PIT form the starting pitch');
+    assert.equal(hits[0].fineTuneCents, -25, 'instrument fine tune and phrase FIN combine');
+  } finally {
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
 test('LEN hides rows without deleting them and old tables keep playing every row (Stage 4.4c)', () => {
   const rows = [row(12), row(), row(-5), row(7)];
   const hidden = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps: rows } }, 0.01, 0.045);
@@ -821,6 +853,8 @@ test('FX-only steps and note-only bends act on the note ringing on the track (St
     assert.equal(fxOnly[0][0], 'change');
     assert.ok(Math.abs(fxOnly[0][3].sound.lowpassOctaves + 2.0157) < 1e-3, 'LPF -64 darkens the ringing note by about 2 octaves');
     assert.deepEqual(fxOnly[1], ['kil', 'v1', 1 + 4 * tick], 'KIL 04 cuts it 4 ticks after the step');
+    const fxBend = step({ fx: 'BND', fxValue: -12, fx2: 'BND', fx2Value: 12 });
+    assert.deepEqual(fxBend[0][3].bendBy, { semitones: -12, glide: 0.0625 }, 'FX-only BND keeps FX1 priority and phrase timing');
     const bend = step({ note: 'G-4' });
     assert.deepEqual(bend[0][3].pitchTo, { semitones: 9, glide: 0 }, 'a bare note re-pitches it from the pad tuning (+2), instantly');
     const slide = step({ note: 'G-4', fx: 'PSL', fxValue: 8 });
