@@ -88,7 +88,6 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   globalThis.window = { AudioContext: AudioContextMock };
   const cacheUrl = asModuleUrl(await compile('../src/audio/audioCache.ts'));
   const poolUrl = asModuleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-  const deckUrl = asModuleUrl((await compile('../src/fx/PerformanceDeck.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
   const fxUrl = asModuleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
   const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
   const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
@@ -103,7 +102,6 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
     .replace("'./modulation'", `'${modulationUrl}'`)
     .replace("'./voiceColour'", `'${asModuleUrl(await compile('../src/audio/voiceColour.ts'))}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
-    .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
     .replace("'../fx/dspMath'", `'${dspUrl}'`);
   const { audioEngine } = await import(asModuleUrl(source));
@@ -111,8 +109,11 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   const context = audioEngine.getContext();
   context.rejectResume = false;
   await Promise.all([audioEngine.initialize(), audioEngine.initialize()]);
-  assert.equal(context.delays.length, 40);
-  assert.equal(context.filters.length, 40);
+  assert.equal(context.delays.length, 38, 'no performance deck delay nodes are created');
+  assert.equal(context.filters.length, 38, 'no performance deck filter nodes are created');
+  assert.equal(audioEngine.macroBuses.A.dry.connections[0], audioEngine.macroBuses.MST.input);
+  assert.equal(audioEngine.macroBuses.B.dry.connections[0], audioEngine.macroBuses.MST.input);
+  assert.equal(audioEngine.macroBuses.MST.dry.connections[0], audioEngine.masterInput);
   const initialGains = context.gains.length;
 
   const clickTime = context.currentTime + 1;
@@ -149,11 +150,17 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
     }));
   }
   assert.equal(audioEngine.getActiveVoiceCount(), 32);
-  assert.deepEqual(audioEngine.activeVoices.get(ids[0]).slot.deckGains.map((gain) => gain.gain.value), [1, 0]);
-  assert.deepEqual(audioEngine.activeVoices.get(ids[31]).slot.deckGains.map((gain) => gain.gain.value), [0, 1]);
+  assert.deepEqual(audioEngine.activeVoices.get(ids[0]).slot.busGains.map((gain) => gain.gain.value), [1, 0]);
+  assert.deepEqual(audioEngine.activeVoices.get(ids[31]).slot.busGains.map((gain) => gain.gain.value), [0, 1]);
+  assert.equal(audioEngine.activeVoices.get(ids[0]).slot.busGains[0].connections[0], audioEngine.macroBuses.A.input);
+  assert.equal(audioEngine.activeVoices.get(ids[31]).slot.busGains[1].connections[0], audioEngine.macroBuses.B.input);
+  audioEngine.setMacroFx('A', 'filter');
+  assert.ok(audioEngine.macroBuses.A.filter.frequency.events.some((event) => event[0] === 'target' && event[1] === 350));
+  assert.equal(audioEngine.macroBuses.B.filter.frequency.events.some((event) => event[0] === 'target' && event[1] === 350), false,
+    'A/B filter is a single stage on the selected bus');
   assert.equal(context.sources[0].playbackRate.value, 2);
   assert.equal(context.gains.length, initialGains);
-  assert.equal(context.delays.length, 40);
+  assert.equal(context.delays.length, 38);
   const slot = audioEngine.activeVoices.get(ids[0]).slot;
   const filteredSlot = audioEngine.activeVoices.get(ids[1]).slot;
   assert.notEqual(slot, filteredSlot);
@@ -163,7 +170,8 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   audioEngine.setVoiceTrack(ids[0], 1);
   assert.equal(slot.trackGain.gain.value, 0.25, 'a spilled live hit uses its destination channel');
   assert.ok(filteredSlot.filter.frequency.events.some((event) => event[0] === 'target' && event[1] < 20000));
-  assert.equal(slot.filter.frequency.events.some((event) => event[0] === 'target'), false, 'step FX must not affect other voices');
+  assert.equal(slot.filter.frequency.events.some((event) => event[0] === 'target' && event[1] < 20000), false,
+    'step FX must not affect other voices; neutral 20 kHz resets are not FX');
   const sourceNode = context.sources[0];
   const overloads = [];
   const unsubscribe = audioEngine.subscribeOverload((message) => overloads.push(message));
@@ -182,10 +190,6 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   assert.equal(slot.dryGain.gain.value, 1);
   audioEngine.setPadVolume('A1', 0.4);
   assert.equal(slot.padGain.gain.value, 0.4);
-  audioEngine.setPerformanceFx(0, 'filter');
-  assert.ok(audioEngine.performanceDecks[0].filter.frequency.events.some((event) => event[0] === 'target' && event[1] === 350));
-  audioEngine.setPerformanceFx(1, 'delay');
-  assert.ok(audioEngine.performanceDecks[1].delayWet.gain.events.some((event) => event[0] === 'target' && event[1] === 0.4));
   const next = audioEngine.triggerPad('A1', { loop: true });
   assert.ok(next);
   assert.ok(Math.abs(sourceNode.stopTime - (context.currentTime + 0.006)) < 1e-10);
@@ -194,7 +198,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   sourceNode.onended();
   assert.equal(audioEngine.slotOwners.get(slot), next, 'stale cleanup must not release a reused slot');
   assert.equal(context.gains.length, initialGains);
-  assert.equal(context.delays.length, 40);
+  assert.equal(context.delays.length, 38);
   audioEngine.stopAllVoices();
   for (const source of context.sources) source.onended();
   context.currentTime = 50;

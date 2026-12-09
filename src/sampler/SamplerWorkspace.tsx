@@ -20,10 +20,6 @@ import { NudgeValue } from '../components/NudgeValue';
 import { RangeNudge } from '../components/RangeNudge';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
 import { SLICE_NOTES_ROOT_OFFSET, SLICE_PAGES, padSliceNumber, sliceIfPresent } from './sliceMapping';
-import { PerformanceDeckControls } from '../fx/PerformanceDeckControls';
-
-/** Deck A/B performance buttons, hidden until Stage 5.1 defines the performance deck vs the MST punch-in. */
-const PERFORMANCE_DECKS_SHOWN = false;
 import { FxStrip } from '../fx/FxStrip';
 import { AudioWaveformCanvas, type AudioWaveformCanvasProps } from './AudioWaveformCanvas';
 
@@ -420,8 +416,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             ))}
           </div>
         </div>
-        {/* Deck A/B (filter, drive, delay) hidden 2026-12-07: overlaps the MST punch-in FX; Stage 5.1 decides its future. */}
-        {compact && PERFORMANCE_DECKS_SHOWN && <PerformanceDeckControls />}
         <FxStrip />
         {!compact && (
           <div className="sample-filter-strip flex flex-wrap items-center gap-3 px-2 py-1 rounded border border-zinc-800 bg-zinc-950/80 text-[10px]">

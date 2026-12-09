@@ -16,7 +16,6 @@ import {
 } from './modulation';
 import { createVoiceColour, type VoiceColour } from './voiceColour';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
-import { PerformanceDeck, type PerformanceFx } from '../fx/PerformanceDeck';
 import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
 import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
 import { createDefaultAHDSRParams, normalizeAHDSR, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
@@ -156,7 +155,6 @@ class AudioEngine {
   private voiceListeners = new Set<() => void>();
   private overloadListeners = new Set<(message: string) => void>();
   private fxPool: VoiceFxPool | null = null;
-  private performanceDecks: [PerformanceDeck, PerformanceDeck] | null = null;
   private macroBuses: Record<FxBus, MacroFxBus> | null = null;
   private slotOwners = new Map<VoiceFxSlot, string>();
   private nextSlotIndex = 0;
@@ -227,13 +225,9 @@ class AudioEngine {
         B: new MacroFxBus(this.ctx, master.input),
         MST: master,
       };
-      this.performanceDecks = [
-        new PerformanceDeck(this.ctx, this.macroBuses.A.input),
-        new PerformanceDeck(this.ctx, this.macroBuses.B.input),
-      ];
       this.fxPool = new VoiceFxPool(this.ctx, [
-        this.performanceDecks[0].input,
-        this.performanceDecks[1].input,
+        this.macroBuses.A.input,
+        this.macroBuses.B.input,
       ]);
     }
 
@@ -700,7 +694,7 @@ class AudioEngine {
       clamp(options.padVolume ?? 1, 0, 1) * this.getPadNormalization(padId),
       targetGainTime,
     );
-    this.setSlotDeck(slot, trackIndex, targetGainTime);
+    this.setSlotBus(slot, trackIndex, targetGainTime);
     slot.panner.pan.setValueAtTime(clamp(options.pan ?? 0, -1, 1), targetGainTime);
     const source = context.createBufferSource();
     const composedReverse = reverseIntroLoop
@@ -1284,19 +1278,14 @@ class AudioEngine {
     const time = Math.max(this.ctx.currentTime, voice.startTime);
     holdAudioParam(voice.slot.trackGain.gain, time);
     voice.slot.trackGain.gain.setValueAtTime(this.trackVolumes[trackIndex], time);
-    this.setSlotDeck(voice.slot, trackIndex, time);
+    this.setSlotBus(voice.slot, trackIndex, time);
   }
 
-  private setSlotDeck(slot: VoiceFxSlot, trackIndex: number, time: number): void {
-    slot.deckGains.forEach((gain, index) => {
+  private setSlotBus(slot: VoiceFxSlot, trackIndex: number, time: number): void {
+    slot.busGains.forEach((gain, index) => {
       holdAudioParam(gain.gain, time);
       gain.gain.setValueAtTime(index === (trackIndex < 4 ? 0 : 1) ? 1 : 0, time);
     });
-  }
-
-  public setPerformanceFx(deck: 0 | 1, effect: PerformanceFx): void {
-    if (!this.performanceDecks) throw new Error('Audio engine is not initialized.');
-    this.performanceDecks[deck].setEffect(effect);
   }
 
   public setMacroFx(bus: FxBus, effect: MacroFx): void {

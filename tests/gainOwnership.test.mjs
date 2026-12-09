@@ -92,7 +92,6 @@ async function loadEngine() {
   globalThis.window = { AudioContext: AudioContextMock };
   const cacheUrl = asModuleUrl(await compile('../src/audio/audioCache.ts'));
   const poolUrl = asModuleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-  const deckUrl = asModuleUrl((await compile('../src/fx/PerformanceDeck.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
   const fxUrl = asModuleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
   const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
   const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
@@ -107,7 +106,6 @@ async function loadEngine() {
     .replace("'./modulation'", `'${modulationUrl}'`)
     .replace("'./voiceColour'", `'${asModuleUrl(await compile('../src/audio/voiceColour.ts'))}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
-    .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
     .replace("'../fx/dspMath'", `'${dspUrl}'`);
   const { audioEngine } = await import(asModuleUrl(`${source}\n// gain ownership`));

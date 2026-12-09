@@ -17,9 +17,6 @@ const triggers: { effect: Trigger; label: string }[] = [
 const buses: FxBus[] = ['A', 'B', 'MST'];
 const lengths: RmxLength[] = [1, 2, 4];
 
-const deckForBus = (target: FxBus): 0 | 1 | null =>
-  target === 'A' ? 0 : target === 'B' ? 1 : null;
-
 const isMacroFx = (effect: Trigger): effect is MacroFx =>
   effect === 'filter' || effect === 'lofi' || effect === 'chorus' || effect === 'mute' || effect === 'off';
 
@@ -33,10 +30,6 @@ export function FxStrip() {
   const applyLaneFx = (target: FxBus, active: MacroFx) => {
     if (!audioEngine.getContext()) return;
     audioEngine.setMacroFx(target, active);
-    const deck = deckForBus(target);
-    if (deck !== null) {
-      audioEngine.setPerformanceFx(deck, active === 'filter' ? 'filter' : 'off');
-    }
   };
 
   const syncBus = (target: FxBus) => {
@@ -54,11 +47,7 @@ export function FxStrip() {
     pointers.current.clear();
     trackerEngine.stopRmx();
     if (audioEngine.getContext()) {
-      buses.forEach((target) => {
-        audioEngine.setMacroFx(target, 'off');
-        const deck = deckForBus(target);
-        if (deck !== null) audioEngine.setPerformanceFx(deck, 'off');
-      });
+      buses.forEach((target) => audioEngine.setMacroFx(target, 'off'));
     }
   }, []);
 

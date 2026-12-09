@@ -74,7 +74,6 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
   try {
     const cacheUrl = asModuleUrl(await compile('../src/audio/audioCache.ts'));
     const poolUrl = asModuleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-    const deckUrl = asModuleUrl((await compile('../src/fx/PerformanceDeck.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
     const fxUrl = asModuleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
     const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
     const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
@@ -85,7 +84,6 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
       .replace("'./audioCache'", `'${cacheUrl}'`)
       .replace("'./ahdsr'", `'${ahdsrUrl}'`)
       .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
-      .replace("'../fx/PerformanceDeck'", `'${deckUrl}'`)
       .replace("'../fx/fxEngine'", `'${fxUrl}'`)
       .replace("'../fx/dspMath'", `'${dspUrl}'`)
       .replace("'../types'", `'${typesUrl}'`)
