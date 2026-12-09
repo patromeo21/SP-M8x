@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { setDisplaySubtick, useDisplaySubtick } from '../tracker/subtickReadout';
 import { SamplerWorkspace } from '../sampler/SamplerWorkspace';
 import { usePadBank, useEngineStatus } from '../sampler/usePadBank';
 import { useInputRecorder } from '../sampler/useInputRecorder';
@@ -88,7 +89,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   const [groovePreset, setGroovePreset] = useState(trackerEngine.getGroovePreset());
-  const [subtick, setSubtick] = useState(0);
   const [fillActive, setFillActive] = useState(false);
   const [playhead, setPlayhead] = useState(-1);
   const [pausedPadTarget, setPausedPadTarget] = useState<PausedPadTargetState>(() => createInitialPausedPadTargetState());
@@ -104,7 +104,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const startGeneration = useRef(0);
   const queueGeneration = useRef(0);
-  const lastSweepKeyRef = useRef<string | null>(null);
   const tapTempoRef = useRef<{ times: Float64Array; count: number; next: number } | null>(null);
   if (tapTempoRef.current === null) tapTempoRef.current = { times: new Float64Array(8), count: 0, next: 0 };
   const recordingRef = useRef(false);
@@ -127,25 +126,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     setLiveEraseState(projectController.getLiveEraseState());
   }, [padBank.selectedPadId]);
 
-  // Continuous playhead + subtick sweep while ERASE + Pad are both held during playback
-  useEffect(() => {
-    if (!playing || playhead < 0 || !canLiveErasePad(liveEraseState) || !liveEraseState.targetPadId) {
-      lastSweepKeyRef.current = null;
-      return;
-    }
-    const patternIndex = projectController.getState().settings.activePatternIndex;
-    const trackIndex = projectController.getSelectedTrackIndex();
-    const padId = liveEraseState.targetPadId;
-    const sweepKey = `${patternIndex}:${trackIndex}:${playhead}:${subtick}:${padId}`;
-    if (lastSweepKeyRef.current === sweepKey) return;
-    lastSweepKeyRef.current = sweepKey;
-
-    const didErase = projectController.erasePadAtStep(patternIndex, playhead, padId, subtick, trackIndex);
-    if (!didErase) {
-      projectController.erasePadAtStep(patternIndex, playhead, padId, undefined, trackIndex);
-    }
-    setLiveEraseState(projectController.getLiveEraseState());
-  }, [liveEraseState, playhead, playing, subtick]);
 
   const handleClearSelectedPad = useCallback((padId: string) => {
     const patternIndex = projectController.getState().settings.activePatternIndex;
@@ -188,7 +168,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     setPlaying(false);
     setPaused(false);
     setPlayhead(0);
-    setSubtick(0);
+    setDisplaySubtick(0);
     setTransportCursorVisible(true);
     setFillActive(false);
     trackerEngine.setFillActive(false);
@@ -307,13 +287,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       setPlaying(false);
       setPaused(false);
       setPlayhead(0);
-      setSubtick(0);
+      setDisplaySubtick(0);
       setTransportCursorVisible(true);
       if (reason) setTransportMessage(reason);
     }, (index) => {
       projectController.setActivePattern(index);
       setQueuedPatternIndex((queued) => (queued === index ? null : queued));
-    }, (_step, nextSubtick) => setSubtick(nextSubtick));
+    }, (_step, nextSubtick) => setDisplaySubtick(nextSubtick));
     const unsubscribe = projectController.subscribe(() => {
       setLiveEraseState(projectController.getLiveEraseState());
       refreshProject((value) => value + 1);
@@ -337,7 +317,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       setPlaying(false);
       setPaused(false);
       setPlayhead(0);
-      setSubtick(0);
+      setDisplaySubtick(0);
       setTransportCursorVisible(true);
       return;
     }
@@ -710,7 +690,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
               {GROOVE_PRESETS.map((preset) => <option key={preset} value={preset}>{preset}</option>)}
             </select>
           </label>
-          <span role="status">STEP {displayStepNumber} · SUB {subtick}</span>
+          <span role="status">STEP {displayStepNumber} · SUB <SubtickNumber /></span>
+          <LiveEraseSweep playing={playing} playhead={playhead} liveEraseState={liveEraseState} onErased={setLiveEraseState} />
           {paused && pausedPadTarget.isPadLocked && pausedPadTarget.lockedPadId && <span role="status" className="text-amber-300">SNAP PAD: {pausedPadTarget.lockedPadId}</span>}
           <MasterOutput savedLocally={padBank.storageReady && !padBank.storageError && !projectController.hasSaveError() && !['SAVING', 'DELETING'].includes(padBank.storageStatus)} />
           {padBank.storageError && <span role="alert" className="text-rose-400">{padBank.storageStatus}</span>}
@@ -724,3 +705,40 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
 };
 
 export default SPM8xDashboard;
+/** SUB readout: the only part of the footer that redraws on every sub-tick (jitter fix J1). */
+function SubtickNumber() {
+  return <>{useDisplaySubtick()}</>;
+}
+
+/**
+ * Continuous playhead + subtick sweep while ERASE + Pad are both held during playback. Its own
+ * component, so only it re-runs on each sub-tick, not the whole dashboard (jitter fix J1).
+ */
+function LiveEraseSweep({ playing, playhead, liveEraseState, onErased }: {
+  playing: boolean;
+  playhead: number;
+  liveEraseState: LivePadEraseState;
+  onErased: (state: LivePadEraseState) => void;
+}) {
+  const subtick = useDisplaySubtick();
+  const lastSweepKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!playing || playhead < 0 || !canLiveErasePad(liveEraseState) || !liveEraseState.targetPadId) {
+      lastSweepKeyRef.current = null;
+      return;
+    }
+    const patternIndex = projectController.getState().settings.activePatternIndex;
+    const trackIndex = projectController.getSelectedTrackIndex();
+    const padId = liveEraseState.targetPadId;
+    const sweepKey = `${patternIndex}:${trackIndex}:${playhead}:${subtick}:${padId}`;
+    if (lastSweepKeyRef.current === sweepKey) return;
+    lastSweepKeyRef.current = sweepKey;
+
+    const didErase = projectController.erasePadAtStep(patternIndex, playhead, padId, subtick, trackIndex);
+    if (!didErase) {
+      projectController.erasePadAtStep(patternIndex, playhead, padId, undefined, trackIndex);
+    }
+    onErased(projectController.getLiveEraseState());
+  }, [liveEraseState, onErased, playhead, playing, subtick]);
+  return null;
+}
