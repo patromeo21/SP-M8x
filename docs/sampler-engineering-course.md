@@ -101,17 +101,20 @@ interpreter: looping rates and additional command families remain future work.
 
 Step-level phrase and table commands are deterministic instructions associated
 with scheduled events. The live macro dock is different: its five pointer-held
-triggers are Filter, RMX, Lo-Fi, Chorus, and Punch-Mute, and its selector
-targets Deck A, Deck B, or Master. Filter, Lo-Fi, Chorus, and Punch-Mute use
-the macro bus graph; RMX changes which tracker rows are scheduled. RMX presets
-select one, two, or four rows.
+triggers are FILTER+DRIVE, RMX, LO-FI, CHORUS, and PUNCH-MUTE, and its selector
+targets bus A, bus B, or master. FILTER+DRIVE, LO-FI, CHORUS, and PUNCH-MUTE
+are serial stages on each bus; RMX changes which tracker rows are scheduled.
+RMX presets select one, two, or four rows.
 
-The engine builds filter, waveshaper/quantization, and modulated-delay nodes
-in the macro bus graph. These are Web Audio implementations, not imported
-open-source DSP algorithms. The separate A/B performance-deck chains are
-distinct from the macro dock. FX interactions that require audio wait for
-engine initialization and are cleared on pointer release, cancellation, or
-lost capture.
+The macro bus graph is connected during audio initialization and remains
+connected during playback. Non-mute effects use an amount from 00 to FF based
+on horizontal pointer position; release returns them to neutral. FILTER+DRIVE,
+waveshaper quantization, and modulated-delay chorus use Web Audio nodes, not
+imported DSP algorithms or an extra worklet. A/B feed the master bus, whose
+macro stages precede the master character chain. Changing the selected bus
+moves held effects with simultaneous parameter ramps. Stop, pointer release,
+cancellation, lost capture, and component unmount neutralize held macros.
+Audio interactions wait for engine initialization.
 
 ## 6. Treat touch as input, not decoration
 

@@ -60,11 +60,11 @@ feature works in a narrower form than the product description suggests.
 | Control or feature | Status | Findings |
 | --- | --- | --- |
 | A/B track routing and master bus | Implemented | Tracks 1–4 route to A, 5–8 to B, then to the master path. |
-| Deck A/B controls | Implemented; device feel pending | Separate performance deck chains remain independent of the macro dock. Their press/hold response should be tested on-device. |
+| Macro bus effects | Implemented; device feel pending | FILTER+DRIVE, LO-FI, CHORUS, and PUNCH-MUTE are fixed serial stages on A, B, and MST. The bus graph stays connected; held effects ramp to neutral on release. |
 | Macro bus selector A / B / MST | Implemented | Targets one deck bus or the master bus. |
-| Filter / RMX / Lo-Fi / Chorus / Punch-Mute triggers | Implemented | Pointer-held macros release on pointer-up, cancel, or lost capture. |
-| Filter macro sweep | Implemented | The macro bus filter changes smoothly while held; exact feel and parameter range need listening/device review. |
-| Lo-Fi and Chorus processing | Implemented | Lo-Fi uses waveshaper quantization; Chorus uses a modulated delay path. These are local Web Audio node designs, not external DSP algorithms. |
+| FILTER+DRIVE / RMX / LO-FI / CHORUS / PUNCH-MUTE triggers | Implemented | Macro buttons capture pointer gestures; amount uses horizontal position, and STOP, release, cancellation, lost capture, or unmount returns stages to neutral. |
+| FILTER+DRIVE sweep | Implemented | Amount sweeps the LP/HP cutoff and drive; CTRL defaults are stored in memory by effect ID. Device response and CPU need iPad verification. |
+| LO-FI and CHORUS processing | Implemented | LO-FI uses preallocated quantizing curves; CHORUS uses two modulated delay paths. CTRL 2 rate feel for LO-FI is stored but inactive pending the DSP step. |
 | RMX presets and repeat window | Implemented with lookahead boundary | P1/P2/P3 are one, two, and four rows. RMX repeats the selected bus and takes effect on the next unscheduled row; queued audio is not canceled. |
 | J Dilla-style swing in RMX | Not implemented | RMX is a row-repeat loop. No swing/groove algorithm is connected to its timing. |
 | Punch-in FX names from earlier specification (SDL, RET, CUT, DEG, TRK_MST, REV) | Not implemented in current macro dock | Current dock triggers are Filter, RMX, Lo-Fi, Chorus, and Punch-Mute. Do not present the earlier list as wired. |
