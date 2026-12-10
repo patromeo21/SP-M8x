@@ -219,10 +219,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             void padBank.generateSliceMarkers(selectedPadId, 16);
           } else {
             const generated = gridSliceMarkers(0, bufferLength, 16, bufferLength);
-            (padBank.updatePad as (id: string, patch: Record<string, unknown>) => void)(
-              selectedPadId,
-              { sliceMarkers: generated },
-            );
+            padBank.updatePad(selectedPadId, { sliceMarkers: generated });
           }
         }
       }

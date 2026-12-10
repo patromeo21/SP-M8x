@@ -1069,7 +1069,9 @@ class ProjectController {
     }
     map[padId] = own;
     instruments[own] = createInstrument(own, { name: instruments[own].name });
-    this.state.sampler.pads[padId] = { ...pad, sliceNotes: false, sliActive: false, chokeGroup: null, isPolyphonic: true };
+    const freshPad = { ...pad, sliActive: false, chokeGroup: null, isPolyphonic: true };
+    delete freshPad.sliceNotes;
+    this.state.sampler.pads[padId] = freshPad;
     for (let index = 0; index < this.state.tracker.patterns.length; index++) this.removePadSteps(index, padId);
     this.notify(false);
   }
@@ -1507,20 +1509,33 @@ class ProjectController {
     // stack. Changing the pad or slice of a stacked step still clears the stack: the phrase editor adds
     // a different pad as a new stack entry instead (addStepEvent).
     const stack = previous.events;
+    const recordedLane = stack?.[0]?.recordedSliceLane;
+    const editsRecordedSlice = recordedLane === 1 ? ('fx' in stepData || 'fxValue' in stepData) :
+      recordedLane === 2 ? ('fx2' in stepData || 'fx2Value' in stepData) :
+      recordedLane === 3 ? ('fx3' in stepData || 'fx3Value' in stepData) : false;
     const editsPrimary = Boolean(stack?.length) &&
-      (stepData.note !== undefined || stepData.subTickOffset !== undefined || stepData.velocity !== undefined);
+      (stepData.note !== undefined || stepData.subTickOffset !== undefined || stepData.velocity !== undefined || editsRecordedSlice);
     const invalidatesRecordedEvents =
       Boolean(stack?.length) &&
       (stepData.note === '---' || stepData.note === 'OFF' ||
         (stepData.instrumentId !== undefined && stepData.instrumentId !== previous.instrumentId) ||
         (stepData.sliceIndex !== undefined && stepData.sliceIndex !== previous.sliceIndex));
     const primaryEdit = editsPrimary && !invalidatesRecordedEvents && stack
-      ? [{
+      ? (() => {
+        const primary = {
           ...stack[0],
           ...(stepData.note !== undefined && stepData.note !== '---' && stepData.note !== 'OFF' ? { note: stepData.note } : {}),
           ...(stepData.velocity !== undefined && stepData.velocity !== null ? { velocity: stepData.velocity } : {}),
           ...(stepData.subTickOffset !== undefined && stepData.subTickOffset !== null ? { subTickOffset: stepData.subTickOffset } : {}),
-        }, ...stack.slice(1)]
+        };
+        if (editsRecordedSlice) {
+          delete primary.recordedSliceLane;
+          if (recordedLane === 1) { delete primary.fx; delete primary.fxValue; }
+          else if (recordedLane === 2) { delete primary.fx2; delete primary.fx2Value; }
+          else if (recordedLane === 3) { delete primary.fx3; delete primary.fx3Value; }
+        }
+        return [primary, ...stack.slice(1)];
+      })()
       : undefined;
     const updated = {
       ...previous,
@@ -1604,22 +1619,46 @@ class ProjectController {
     const updatedRecord = res.steps[0];
     const remainingEvents = updatedRecord.events ? [...updatedRecord.events] : undefined;
     const stillHasEvents = Boolean(remainingEvents && remainingEvents.length > 0);
-    const lastEvent = stillHasEvents ? remainingEvents![remainingEvents!.length - 1] : undefined;
+    const firstEvent = stillHasEvents ? remainingEvents![0] : undefined;
+    const synced = this.syncRecordedSliceCommand(step, step.events?.[0], firstEvent);
     track.steps[stepIndex] = {
-      ...step,
-      note: lastEvent ? lastEvent.note : updatedRecord.note ?? '---',
-      instrumentId: lastEvent
-        ? typeof lastEvent.instrumentId === 'number'
-          ? lastEvent.instrumentId
-          : lastEvent.padId
+      ...synced,
+      note: firstEvent ? firstEvent.note : updatedRecord.note ?? '---',
+      instrumentId: firstEvent
+        ? typeof firstEvent.instrumentId === 'number'
+          ? firstEvent.instrumentId
+          : firstEvent.padId
         : null,
-      subTickOffset: lastEvent ? lastEvent.subTickOffset : 0,
-      velocity: lastEvent ? lastEvent.velocity : undefined,
-      sliceIndex: stillHasEvents ? step.sliceIndex : undefined,
+      subTickOffset: firstEvent ? firstEvent.subTickOffset : 0,
+      velocity: firstEvent ? firstEvent.velocity : undefined,
+      sliceIndex: firstEvent?.sliceIndex ?? (firstEvent && firstEvent === step.events?.[0] ? step.sliceIndex : undefined),
       events: stillHasEvents ? remainingEvents : undefined,
     };
     this.notify();
     return true;
+  }
+
+  private syncRecordedSliceCommand(step: TrackerStepItem, oldPrimary?: StepEvent, newPrimary?: StepEvent): TrackerStepItem {
+    const next = { ...step };
+    if (oldPrimary !== newPrimary && oldPrimary?.recordedSliceLane) {
+      const lane = oldPrimary.recordedSliceLane;
+      if (lane === 1 && next.fx === 'SLI' && next.fxValue === oldPrimary.fxValue) {
+        delete next.fx; delete next.fxValue;
+      } else if (lane === 2 && next.fx2 === 'SLI' && next.fx2Value === oldPrimary.fx2Value) {
+        delete next.fx2; delete next.fx2Value;
+      } else if (lane === 3 && next.fx3 === 'SLI' && next.fx3Value === oldPrimary.fx3Value) {
+        delete next.fx3; delete next.fx3Value;
+      }
+    }
+    const free = (code: string | undefined) => code === undefined || code === '' || code === '---';
+    if (newPrimary?.recordedSliceLane === 1 && newPrimary.fx === 'SLI' && free(next.fx)) {
+      next.fx = 'SLI'; next.fxValue = newPrimary.fxValue;
+    } else if (newPrimary?.recordedSliceLane === 2 && newPrimary.fx2 === 'SLI' && free(next.fx2)) {
+      next.fx2 = 'SLI'; next.fx2Value = newPrimary.fx2Value;
+    } else if (newPrimary?.recordedSliceLane === 3 && newPrimary.fx3 === 'SLI' && free(next.fx3)) {
+      next.fx3 = 'SLI'; next.fx3Value = newPrimary.fx3Value;
+    }
+    return next;
   }
 
   public clearPadSteps(patternIndex: number, padId: string, trackIndex?: number): number {
@@ -1802,7 +1841,12 @@ class ProjectController {
     const velocity = normalizedEvent.velocity ?? recordedEvent.velocity;
     if (!Number.isInteger(velocity) || velocity < 0 || velocity > 127) throw new Error('Invalid velocity.');
 
-    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], { ...recordedEvent, velocity }, seed, normalizedEvent.sliceIndex);
+    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], {
+      ...recordedEvent,
+      velocity,
+      ...(recordedEvent.sliceIndex === undefined && normalizedEvent.sliceIndex !== undefined
+        ? { sliceIndex: normalizedEvent.sliceIndex } : {}),
+    }, seed);
     this.notify();
     return trackIndex;
   }
@@ -1815,11 +1859,16 @@ class ProjectController {
    * the same pad stacks, so one pad can still play a chord). A full stack drops its oldest
    * non-primary hit. Each hit plays its own pad, so its MOD and sound table still apply.
    */
-  private stackHit(previous: TrackerStepItem, event: StepEvent, seed: StepEvent | undefined, newSliceIndex?: number): TrackerStepItem {
+  private stackHit(previous: TrackerStepItem, event: StepEvent, seed: StepEvent | undefined): TrackerStepItem {
     const typedPrimary = !previous.events?.length && previous.instrumentId !== null &&
       Boolean(previous.note) && previous.note !== '---' && previous.note !== 'OFF';
     const events: StepEvent[] = previous.events?.length ? [...previous.events] : typedPrimary && seed ? [seed] : [];
-    const same = events.findIndex((item) => item.padId === event.padId && item.note === event.note);
+    const sliceOf = (item: StepEvent) =>
+      item.fx3 === 'SLI' ? item.fx3Value ?? 1 :
+      item.fx2 === 'SLI' ? item.fx2Value ?? 1 :
+      item.fx === 'SLI' ? item.fxValue ?? 1 : item.sliceIndex;
+    const same = events.findIndex((item) =>
+      item !== seed && item.padId === event.padId && item.note === event.note && sliceOf(item) === sliceOf(event));
     if (same >= 0) events[same] = event;
     else {
       if (events.length >= MAX_RECORDED_EVENTS_PER_STEP) events.splice(1, 1);
@@ -1828,7 +1877,7 @@ class ProjectController {
     const primary = events[0];
     const primaryIsNew = primary === event;
     const updated: TrackerStepItem = {
-      ...previous,
+      ...this.syncRecordedSliceCommand(previous, previous.events?.[0], primary),
       note: primary.note,
       instrumentId: primary.instrumentId ?? primary.padId,
       subTickOffset: primary.subTickOffset,
@@ -1836,8 +1885,8 @@ class ProjectController {
       events,
     };
     if (primaryIsNew) {
-      if (newSliceIndex === undefined) delete updated.sliceIndex;
-      else updated.sliceIndex = newSliceIndex;
+      if (event.sliceIndex === undefined) delete updated.sliceIndex;
+      else updated.sliceIndex = event.sliceIndex;
     }
     return updated;
   }
@@ -1895,11 +1944,23 @@ class ProjectController {
       ...(c2 ? { fx2: c2.code, ...(c2.value === undefined ? {} : { fx2Value: c2.value }) } : {}),
       ...(c3 ? { fx3: c3.code, ...(c3.value === undefined ? {} : { fx3Value: c3.value }) } : {}),
     };
+    const editedRecordedSlice = event.recordedSliceLane === 1 ? ('fx' in patch || 'fxValue' in patch) :
+      event.recordedSliceLane === 2 ? ('fx2' in patch || 'fx2Value' in patch) :
+      event.recordedSliceLane === 3 ? ('fx3' in patch || 'fx3Value' in patch) : false;
+    if (editedRecordedSlice) delete next.recordedSliceLane;
     validateStepEvent(next);
     const events = [...step.events];
     events[eventIndex] = next;
     // The primary hit's offset is also the step's own SUB value, so keep the two in step.
-    track.steps[stepIndex] = { ...step, events, ...(eventIndex === 0 ? { subTickOffset: next.subTickOffset } : {}) };
+    const primaryFields = eventIndex === 0 ? {
+      note: next.note,
+      velocity: next.velocity,
+      subTickOffset: next.subTickOffset,
+      ...(editedRecordedSlice && event.recordedSliceLane === 1 ? { fx: next.fx, fxValue: next.fxValue } : {}),
+      ...(editedRecordedSlice && event.recordedSliceLane === 2 ? { fx2: next.fx2, fx2Value: next.fx2Value } : {}),
+      ...(editedRecordedSlice && event.recordedSliceLane === 3 ? { fx3: next.fx3, fx3Value: next.fx3Value } : {}),
+    } : {};
+    track.steps[stepIndex] = { ...step, events, ...primaryFields };
     this.notify();
   }
 
@@ -1916,9 +1977,11 @@ class ProjectController {
     const events = step.events.filter((_, index) => index !== eventIndex);
     const first = events[0];
     track.steps[stepIndex] = {
-      ...step,
+      ...this.syncRecordedSliceCommand(step, step.events[0], first),
       ...(first ? { note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity, subTickOffset: first.subTickOffset } : {}),
-      events: events.length > 1 ? events : undefined,
+      sliceIndex: first?.sliceIndex ?? (first && first === step.events[0] ? step.sliceIndex : undefined),
+      events: events.length > 1 || (first && (first.sliceIndex !== undefined ||
+        first.fx === 'SLI' || first.fx2 === 'SLI' || first.fx3 === 'SLI')) ? events : undefined,
     };
     this.notify();
   }

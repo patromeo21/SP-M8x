@@ -25,6 +25,7 @@ import { plannedSlice } from '../sampler/sliceMapping';
 import { stackEventForPad } from '../sampler/stackEvent';
 import { samplerCommands } from './samplerCommands';
 import { noteToSemitoneOffset } from './trackerBridge';
+import type { StepEvent } from '../project/stepModel';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
 // Coloured buttons use toolButton alone, so the grey default never fights their colour.
@@ -388,7 +389,7 @@ function PhraseRows({
         const index = page * 16 + row;
         const stackedPadIds = getStackedPadIds(step);
         const padId = stackedPadIds[0] ?? null;
-        const isPolyStacked = stackedPadIds.length > 1;
+        const isPolyStacked = (step.events?.length ?? 0) > 1 || stackedPadIds.length > 1;
         const active = padId !== null && step.note !== '---' && step.note !== 'OFF';
         const occupied = Boolean(step.instrumentId !== null || (step.note && step.note !== '---'));
         const isCurrent = activeStep === index;
@@ -398,25 +399,33 @@ function PhraseRows({
         const fx2 = normalizeVoiceFx(step.fx2);
         const fx3 = normalizePunchFx3(step.fx3);
         const microOffset = clampSubtickOffset(step.subTickOffset);
-        const stackSummary = stackedPadIds.slice(0, 2).join('/');
-        // Slice readout (Stage 4.5e): which slice this step will play, the same way playback picks it.
-        const slot = padId ? slots[padId] : undefined;
-        const sliceCount = slot?.sliceMarkers && slot.sliceMarkers.length >= 2 ? slot.sliceMarkers.length - 1 : 0;
-        const realNote = typeof step.note === 'string' && /^[A-G][-#]\d$/i.test(step.note.trim());
-        const slice = active ? plannedSlice({
-          commandSlice: samplerCommands([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]).sli,
-          storedSlice: step.sliceIndex,
-          sliceNotes: Boolean(padId && projectController.getState().sampler.pads[padId]?.sliceNotes),
-          noteOffset: realNote ? noteToSemitoneOffset(step.note) : undefined,
-          sliceCount,
-        }) : undefined;
+        const stackSummary = step.events && step.events.length > 1
+          ? step.events.slice(0, 2).map((ev) => instrumentIdToPadId(ev.instrumentId ?? ev.padId) ?? '?').join('/')
+          : stackedPadIds.slice(0, 2).join('/');
+        const sliceForHit = (hitPadId: string | null, note: string, ev?: StepEvent, primary = false) => {
+          const markers = hitPadId ? slots[hitPadId]?.sliceMarkers : undefined;
+          const sliceCount = markers && markers.length >= 2 ? markers.length - 1 : 0;
+          const realNote = /^[A-G][-#]\d$/i.test(note.trim());
+          return plannedSlice({
+            commandSlice: samplerCommands([
+              [ev?.fx ?? (primary ? step.fx : undefined), ev?.fxValue ?? (primary ? step.fxValue : undefined)],
+              [ev?.fx2 ?? (primary ? step.fx2 : undefined), ev?.fx2Value ?? (primary ? step.fx2Value : undefined)],
+              [ev?.fx3 ?? (primary ? step.fx3 : undefined), ev?.fx3Value ?? (primary ? step.fx3Value : undefined)],
+            ]).sli,
+            storedSlice: ev?.sliceIndex ?? (primary ? step.sliceIndex : undefined),
+            sliceNotes: Boolean(hitPadId && projectController.getState().sampler.pads[hitPadId]?.sliceNotes),
+            noteOffset: realNote ? noteToSemitoneOffset(note) : undefined,
+            sliceCount,
+          });
+        };
+        const slice = active ? sliceForHit(padId, step.events?.[0]?.note ?? step.note, step.events?.[0], true) : undefined;
 
         const stackEvents = isPolyStacked && Array.isArray(step.events) ? step.events : [];
         return (
           <React.Fragment key={index}>
           <div
             className={`phrase-row phrase-sequencer-grid ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${playing && isCurrent && delayedSteps[index % 16] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
-            style={PHRASE_GRID_TEMPLATE} data-step={index + 1} data-poly-count={stackedPadIds.length}
+            style={PHRASE_GRID_TEMPLATE} data-step={index + 1} data-poly-count={step.events?.length ?? stackedPadIds.length}
             data-poly-stack={isPolyStacked ? stackSummary : undefined}
             onClick={() => { if (padId) onFocusStepPad(index, padId); }}
           >
@@ -588,6 +597,7 @@ function PhraseRows({
             // Stack editing (Stage 4.6c): each pad in the stack has its own note, volume and FX.
             // The step's own FX still apply to the first pad as well.
             const evPadId = instrumentIdToPadId(typeof ev.instrumentId === 'number' ? ev.instrumentId : ev.padId) ?? '?';
+            const eventSlice = sliceForHit(evPadId, ev.note, ev, eventIndex === 0);
             const update = (patch: Parameters<typeof projectController.updateStepEvent>[4]) =>
               projectController.updateStepEvent(patternIndex, index, trackIndex, eventIndex, patch);
             const cells = [
@@ -600,6 +610,12 @@ function PhraseRows({
                 data-stack-step={index + 1} data-stack-pad={evPadId}>
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="font-bold text-amber-200">└{evPadId}</span>
+                  {eventSlice !== undefined && (
+                    <span className={`font-bold tabular-nums ${eventSlice === null ? 'text-rose-400' : 'text-amber-300'}`}
+                      aria-label={eventSlice === null ? `${evPadId} hit ${eventIndex + 1} is past the last slice: silent` : `${evPadId} hit ${eventIndex + 1} plays slice ${eventSlice}`}>
+                      {eventSlice === null ? '--' : sliceTag(eventSlice)}
+                    </span>
+                  )}
                   <button type="button" disabled={transportBusy} aria-label={`Remove ${evPadId} from the stack on step ${index + 1}`}
                     onClick={() => { projectController.removeStepEvent(patternIndex, index, trackIndex, eventIndex); if (stackEvents.length <= 2) setOpenStack(null); }}
                     className="px-1 text-rose-300">✕</button>

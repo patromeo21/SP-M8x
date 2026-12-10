@@ -15,6 +15,7 @@ import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { stackEventForPad } from '../sampler/stackEvent';
 import { sliceRange } from '../sampler/gridSlices';
+import { liveSliceCapture } from '../sampler/sliceMapping';
 import { exportSp8Bundle, importSp8Bundle } from '../project/sp8Bundle';
 import { legacyPlaybackMode, readStoredAudio } from '../sampler/padStorage';
 import type { StoredPad } from '../sampler/padStorage';
@@ -496,9 +497,21 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         ? rangeFromPercent(padSettings.startPct, padSettings.endPct, buffer.length)
         : sliceRange(padSettings.sliceMarkers, resolvedSlice, buffer.length);
       if (!range) { setTransportMessage(`Pad ${padId} has no valid slice — hit not recorded.`); return; }
-      const recordedEvent = {
-        ...createRecordedStepEvent({
-          note: chromaticNote(semitoneOffset),
+      const recordTrack = projectController.recordTrackForPad(padId);
+      const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[recordTrack]?.steps[position.step];
+      const capture = resolvedSlice === undefined ? undefined : liveSliceCapture(
+        resolvedSlice,
+        Boolean(projectController.getState().sampler.pads[padId]?.sliceNotes),
+        [target?.fx, target?.fx2, target?.fx3],
+      );
+      const typedSliOnEmptyStep = !target?.events?.length &&
+        (target?.instrumentId === null || target?.instrumentId === undefined || !target.note || target.note === '---' || target.note === 'OFF') &&
+        [target?.fx, target?.fx2, target?.fx3].includes('SLI');
+      const sliceCapture = capture?.kind === 'command' && typedSliOnEmptyStep
+        ? { kind: 'stored' as const, slice: capture.slice }
+        : capture;
+      const recordedEvent = createRecordedStepEvent({
+          note: chromaticNote(sliceCapture?.kind === 'note' ? sliceCapture.semitoneOffset : semitoneOffset),
           instrumentId,
           padId: instrumentId,
           velocity: 127,
@@ -512,12 +525,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           sliceStartFrame: range.start,
           sliceEndFrame: playThrough && resolvedSlice !== undefined ? buffer.length : range.end,
           isReversed: padSettings.plyMode.startsWith('rev'),
-        }),
-        ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
-      };
+          ...(sliceCapture?.kind === 'stored' ? { sliceIndex: sliceCapture.slice } : {}),
+          ...(sliceCapture?.kind === 'command' ? { recordedSliceLane: sliceCapture.lane } : {}),
+          ...(sliceCapture?.kind === 'command' && sliceCapture.lane === 1 ? { fx: 'SLI', fxValue: sliceCapture.slice } : {}),
+          ...(sliceCapture?.kind === 'command' && sliceCapture.lane === 2 ? { fx2: 'SLI', fx2Value: sliceCapture.slice } : {}),
+          ...(sliceCapture?.kind === 'command' && sliceCapture.lane === 3 ? { fx3: 'SLI', fx3Value: sliceCapture.slice } : {}),
+        });
       // Stacking rules (2026-12-08): a typed note already on this step stays as the stack's primary hit.
-      const recordTrack = projectController.recordTrackForPad(padId);
-      const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[recordTrack]?.steps[position.step];
       const typedPad = target && !target.events?.length ? instrumentIdToPadId(target.instrumentId) : null;
       const seed = target && typedPad !== null && target.instrumentId !== null
         ? stackEventForPad(target.instrumentId, padBank.getPadSettings(typedPad) ?? undefined, {
@@ -526,14 +540,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             fx: target.fx, fxValue: target.fxValue, fx2: target.fx2, fx2Value: target.fx2Value, fx3: target.fx3, fx3Value: target.fx3Value,
           }) ?? undefined
         : undefined;
-      if (resolvedSlice !== undefined && !seed) {
-        projectController.updateStep(position.patternIndex, position.step, { sliceIndex: resolvedSlice }, recordTrack);
+      if (target && typedPad && target.note !== '---' && target.note !== 'OFF' && !seed) {
+        setTransportMessage(`Pad ${typedPad} is unavailable — existing note preserved; hit not recorded.`);
+        return;
       }
       const track = projectController.isPadPolyphonic(padId)
         ? (projectController.recordPadHit(position.patternIndex, position.step, recordTrack, recordedEvent, seed) ?? recordTrack)
         : projectController.recordLiveHit(position.patternIndex, position.step, recordTrack, {
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
-            ...(resolvedSlice === undefined ? {} : { sliceIndex: resolvedSlice }),
+            ...(recordedEvent.sliceIndex === undefined ? {} : { sliceIndex: recordedEvent.sliceIndex }),
           }, recordedEvent, seed);
       if (track !== projectController.getSelectedTrackIndex()) markTakeTrack(track);
       setTransportMessage('');

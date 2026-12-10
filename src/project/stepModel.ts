@@ -17,6 +17,10 @@ export interface StepEvent {
   fx2Value?: number;
   fx3?: string;
   fx3Value?: number;
+  /** Per-hit slice when no SLI command can be recorded in an available FX cell. */
+  sliceIndex?: number;
+  /** FX lane filled automatically for this recorded hit, if any. */
+  recordedSliceLane?: 1 | 2 | 3;
   // Snapshot inheritance: pad playback settings stamped at record time
   playMode: PlayMode;
   triggerMode?: TriggerMode;
@@ -50,6 +54,14 @@ export function validateStepEvent(event: StepEvent): void {
   if (!PLAY_MODES.includes(event.playMode)) throw new Error(`Invalid play mode: ${event.playMode}`);
   if (event.triggerMode !== undefined && event.triggerMode !== 'one-shot' && event.triggerMode !== 'gate' && event.triggerMode !== 'legato') {
     throw new Error('Invalid event trigger mode.');
+  }
+  if (event.sliceIndex !== undefined &&
+      (!Number.isInteger(event.sliceIndex) || event.sliceIndex < 1 || event.sliceIndex > 128)) {
+    throw new Error('Invalid event slice index.');
+  }
+  if (event.recordedSliceLane !== undefined &&
+      event.recordedSliceLane !== 1 && event.recordedSliceLane !== 2 && event.recordedSliceLane !== 3) {
+    throw new Error('Invalid recorded slice lane.');
   }
   if (event.plyMode !== undefined &&
       event.plyMode !== 'fwd' && event.plyMode !== 'rev' &&

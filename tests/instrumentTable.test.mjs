@@ -688,7 +688,7 @@ test('phrases can be 48 steps (3 bars) (Stage 4.4e-6d)', () => {
   projectController.setPatternLength(0, before);
 });
 
-test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the last slice is silent (Stage 4.5b)', { skip: 'CHR and NOTES parked 2026-12-07 (CHR_AND_NOTES_PARKED)' }, () => {
+test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the last slice is silent (Stage 4.5b)', () => {
   const originals = {
     getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
     getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,

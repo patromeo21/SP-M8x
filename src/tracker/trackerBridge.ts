@@ -8,7 +8,7 @@ import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
 import { sliceRange } from '../sampler/gridSlices';
-import { noteSliceNumber, sliceIfPresent, CHR_AND_NOTES_PARKED } from '../sampler/sliceMapping';
+import { noteSliceNumber, sliceIfPresent } from '../sampler/sliceMapping';
 import { applySampleCommands, samplerCommands } from './samplerCommands';
 import {
   projectController,
@@ -164,6 +164,9 @@ function resolveEventRange(
   event: BridgeStepEvent | undefined,
   sliceIndex?: number,
 ): { start: number; end: number } | null {
+  if (sliceIndex !== undefined && Array.isArray(settings.sliceMarkers)) {
+    return sliceRange(settings.sliceMarkers, sliceIndex, buffer.length);
+  }
   const followPadRange = event?.followPadRange !== false && sliceIndex === undefined;
   if (
     !followPadRange &&
@@ -176,9 +179,6 @@ function resolveEventRange(
     const start = Math.max(0, Math.min(buffer.length - 1, Math.round(event.sliceStartFrame)));
     const end = Math.max(start + 1, Math.min(buffer.length, Math.round(event.sliceEndFrame)));
     return { start, end };
-  }
-  if (sliceIndex !== undefined && Array.isArray(settings.sliceMarkers)) {
-    return sliceRange(settings.sliceMarkers, sliceIndex, buffer.length);
   }
   const startPct = typeof settings.startPct === 'number' && Number.isFinite(settings.startPct) ? settings.startPct : 0;
   const endPct = typeof settings.endPct === 'number' && Number.isFinite(settings.endPct) ? settings.endPct : 100;
@@ -398,14 +398,15 @@ export class TrackerBridge {
       const sliceCount = Array.isArray(markers) && markers.length >= 2 ? markers.length - 1 : 0;
       if (sliceIfPresent(commandSlice, sliceCount) === null) return;
     }
-    const explicitSlice = commandSlice ?? step.sliceIndex ?? event?.sliceIndex;
+    const explicitSlice = commandSlice ?? event?.sliceIndex ?? (primary ? step.sliceIndex : undefined);
     let noteSlice: number | undefined;
     const noteMarkers = settings?.sliceMarkers;
     const noteSliceCount = Array.isArray(noteMarkers) && noteMarkers.length >= 2 ? noteMarkers.length - 1 : 0;
     // SLICE NOTES only counts on a pad that has slices; with none, notes play the whole sample as usual.
-    if (!CHR_AND_NOTES_PARKED && projectController.getState().sampler.pads[padId]?.sliceNotes && noteSliceCount >= 1 && explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
-      const sliceCount = noteSliceCount;
-      const slice = sliceIfPresent(noteSliceNumber(noteToSemitoneOffset(note)), sliceCount);
+    const noteOffset = noteToSemitoneOffset(note);
+    if (projectController.getState().sampler.pads[padId]?.sliceNotes && noteSliceCount >= 1 &&
+        explicitSlice === undefined && /^[A-G][-#]\d$/i.test(note.trim())) {
+      const slice = sliceIfPresent(noteSliceNumber(noteOffset), noteSliceCount);
       if (slice === null) return;
       noteSlice = slice;
     }

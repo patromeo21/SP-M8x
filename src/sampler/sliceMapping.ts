@@ -14,6 +14,8 @@ export const PADS_PER_SLICE_PAGE = 64;
 export const SLICE_PAGES = MAX_SLICES / PADS_PER_SLICE_PAGE;
 /** Semitones from C-4 (offset 0) down to C-1, the M8's slice 1. */
 const C_MINUS_1_OFFSET = -36;
+/** The phrase note selector runs from C-1 through B-6 (72 notes). */
+export const SLICE_NOTES_MAX_SLICE = 72;
 /** Where the CHR root jumps when SLICE NOTES turns on, so the first key is slice 1. */
 export const SLICE_NOTES_ROOT_OFFSET = C_MINUS_1_OFFSET;
 
@@ -32,6 +34,35 @@ export function noteSliceNumber(semitoneOffset: number): number {
   return Math.round(semitoneOffset) - C_MINUS_1_OFFSET + 1;
 }
 
+export type LiveSliceCapture =
+  | { kind: 'note'; semitoneOffset: number }
+  | { kind: 'command'; lane: 1 | 2 | 3; slice: number }
+  | { kind: 'stored'; slice: number };
+
+export function shouldEnableSliceNotesByDefault(
+  previousMarkerCount: number,
+  nextMarkerCount: number,
+  savedSetting: boolean | undefined,
+): boolean {
+  return previousMarkerCount < 3 && nextMarkerCount >= 3 && savedSetting === undefined;
+}
+
+/** Route a live slice hit without replacing an occupied phrase FX cell. */
+export function liveSliceCapture(
+  slice: number,
+  sliceNotes: boolean,
+  fxCodes: readonly (string | undefined)[],
+): LiveSliceCapture {
+  if (sliceIfPresent(slice, MAX_SLICES) === null) throw new RangeError(`Invalid slice number: ${slice}`);
+  if (sliceNotes && slice <= SLICE_NOTES_MAX_SLICE) {
+    return { kind: 'note', semitoneOffset: slice + C_MINUS_1_OFFSET - 1 };
+  }
+  const freeLane = [0, 1, 2].find((index) =>
+    fxCodes[index] === undefined || fxCodes[index] === '' || fxCodes[index] === '---');
+  if (freeLane !== undefined) return { kind: 'command', lane: (freeLane + 1) as 1 | 2 | 3, slice };
+  return { kind: 'stored', slice };
+}
+
 /** The slice if the pad has it, else null (play nothing). */
 export function sliceIfPresent(slice: number | null | undefined, sliceCount: number): number | null {
   if (slice === null || slice === undefined || !Number.isInteger(slice)) return null;
@@ -43,11 +74,8 @@ export function sliceIfPresent(slice: number | null | undefined, sliceCount: num
  * an SLI command, then the step's saved slice number, then SLICE NOTES. null = silent (past the
  * last slice); undefined = the step doesn't play a slice.
  */
-/**
- * CHR keys and SLICE NOTES are parked (decision 2026-12-07) until they are reconciled:
- * the pad grid stays in bank mode and phrase notes play the whole sample. Saved settings are kept.
- */
-export const CHR_AND_NOTES_PARKED = true;
+/** CHR keys remain parked while SLICE NOTES is available for recording sliced hits. */
+export const CHR_PARKED = true;
 
 export function plannedSlice(input: {
   commandSlice?: number;
@@ -58,9 +86,8 @@ export function plannedSlice(input: {
   sliceCount: number;
 }): number | null | undefined {
   if (input.commandSlice !== undefined) return sliceIfPresent(input.commandSlice, input.sliceCount);
-  if (input.storedSlice !== undefined) return input.storedSlice;
-  // SLICE NOTES only counts on a pad that has slices.
-  if (!CHR_AND_NOTES_PARKED && input.sliceNotes && input.sliceCount >= 1 && input.noteOffset !== undefined) {
+  if (input.storedSlice !== undefined) return sliceIfPresent(input.storedSlice, input.sliceCount);
+  if (input.sliceNotes && input.sliceCount >= 1 && input.noteOffset !== undefined) {
     return sliceIfPresent(noteSliceNumber(input.noteOffset), input.sliceCount);
   }
   return undefined;

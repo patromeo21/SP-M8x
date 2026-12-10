@@ -13,6 +13,7 @@ import { padTableKey, soundTableKey, recordTableRun } from '../tracker/tablePlay
 import { deletePads, legacyPlaybackMode, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 import { gridSliceMarkers, gridSliceRanges, sliceRange } from './gridSlices';
+import { shouldEnableSliceNotesByDefault } from './sliceMapping';
 import type { PadPlayMode } from './chromatic';
 import type { PlyMode, TriggerMode } from '../types';
 
@@ -43,7 +44,7 @@ export interface LoadSampleOptions {
   keepNormalization?: boolean;
 }
 
-export type PadSlotPatch = Partial<Pick<PadSlot, 'startPct' | 'endPct' | 'pitch' | 'triggerMode' | 'plyMode' | 'loopStartFrame'>>;
+export type PadSlotPatch = Partial<Pick<PadSlot, 'startPct' | 'endPct' | 'pitch' | 'triggerMode' | 'plyMode' | 'loopStartFrame' | 'sliceMarkers'>>;
 
 export interface PadBankApi {
   slots: Record<string, PadSlot>;
@@ -207,7 +208,22 @@ export function usePadBank(): PadBankApi {
       }
     }
     putSlot(next);
-    if (next.sampleKey) persist(savePadSettings(storedPad(next)));
+    if (next.sampleKey) {
+      const save = savePadSettings(storedPad(next));
+      const savedSetting = projectController.getState().sampler.pads[padId]?.sliceNotes;
+      const firstCut = shouldEnableSliceNotesByDefault(current.sliceMarkers.length, next.sliceMarkers.length, savedSetting);
+      persist(save);
+      if (firstCut) {
+        void save.then(() => {
+          const currentSlot = slotsRef.current[padId];
+          if (currentSlot?.sampleKey === next.sampleKey && currentSlot.sliceMarkers.length >= 3 &&
+              projectController.getState().sampler.pads[padId]?.sliceNotes === undefined) {
+            projectController.updatePadMetadata(padId, { sliceNotes: true });
+          }
+        })
+          .catch((error: unknown) => console.error('[usePadBank] Could not enable NOTES for new slices:', error));
+      }
+    }
     if ((patch.plyMode && patch.plyMode !== current.plyMode) ||
         (patch.triggerMode && patch.triggerMode !== current.triggerMode)) {
       stopLoop(padId);
@@ -292,6 +308,10 @@ export function usePadBank(): PadBankApi {
       const next = { ...current, sliceMarkers: gridSliceMarkers(current.startPct, current.endPct, buffer.length, count) };
       await savePadSettings(storedPad(next));
       putSlot(next);
+      const savedSetting = projectController.getState().sampler.pads[padId]?.sliceNotes;
+      if (shouldEnableSliceNotesByDefault(current.sliceMarkers.length, next.sliceMarkers.length, savedSetting)) {
+        projectController.updatePadMetadata(padId, { sliceNotes: true });
+      }
       if (!failedWrite.current) { setStorageError(false); setStorageStatus(pendingWrites.current > 1 ? 'SAVING' : 'SAVED LOCALLY'); }
     } finally {
       pendingWrites.current--;
