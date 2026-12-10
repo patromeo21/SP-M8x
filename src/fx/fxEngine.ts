@@ -349,6 +349,8 @@ export class MacroFxBus {
     this.lofiWetGains[1].gain.value = 0;
     this.lofiTone.frequency.value = 20000;
     this.chorusDryGain.gain.value = 1;
+    this.chorusWetGains[0].gain.value = 0;
+    this.chorusWetGains[1].gain.value = 0;
 
     this.input.connect(this.filterDryGain).connect(this.filterSum);
     this.input.connect(this.filterLow).connect(this.filterLowGain).connect(this.filterWetGain).connect(this.filterSum);

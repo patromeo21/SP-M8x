@@ -30,7 +30,11 @@ class AudioContextMock {
   currentTime = 3;
   nodes = [];
   track(node) { this.nodes.push(node); return node; }
-  createGain() { return this.track(Object.assign(new NodeMock(), { gain: new AudioParamMock() })); }
+  createGain() {
+    const gain = new AudioParamMock();
+    gain.value = 1;
+    return this.track(Object.assign(new NodeMock(), { gain }));
+  }
   createBiquadFilter() {
     return this.track(Object.assign(new NodeMock(), {
       frequency: new AudioParamMock(), Q: new AudioParamMock(), type: 'lowpass',
@@ -127,6 +131,20 @@ test('macro FX graph is serial, neutral by default and connection-stable during 
   const output = context.createGain();
   const bus = new MacroFxBus(context, output);
   const nextBus = new MacroFxBus(context, output);
+
+  assert.equal(bus.filterWetGain.gain.value, 0);
+  assert.equal(bus.filterHighGain.gain.value, 0);
+  assert.equal(bus.driveWetGain.gain.value, 0);
+  assert.deepEqual(bus.lofiWetGains.map((gain) => gain.gain.value), [0, 0]);
+  assert.deepEqual(bus.chorusWetGains.map((gain) => gain.gain.value), [0, 0]);
+  assert.equal(bus.liveDelayWet.gain.value, 0);
+  assert.equal(bus.subsonicWet.gain.value, 0);
+  assert.equal(bus.filterDryGain.gain.value, 1);
+  assert.equal(bus.driveDryGain.gain.value, 1);
+  assert.equal(bus.lofiDryGain.gain.value, 1);
+  assert.equal(bus.chorusDryGain.gain.value, 1);
+  assert.equal(bus.liveLayerGain.gain.value, 1);
+  assert.equal(bus.muteGain.gain.value, 1);
 
   assert.equal(bus.filterDryGain.gain.value, 1);
   assert.equal(bus.filterWetGain.gain.value, 0);
