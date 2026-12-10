@@ -18,6 +18,9 @@ const padEraseAndClear = compileSrc('tracker/padEraseAndClear.ts')
   .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
   .replace("'../types'", `'${dataUrl(types)}'`);
 const ahdsr = compileSrc('audio/ahdsr.ts');
+const voiceFxPool = compileSrc('fx/VoiceFxPool.ts');
+const fxEngine = compileSrc('fx/fxEngine.ts')
+  .replace("'./VoiceFxPool'", `'${dataUrl(voiceFxPool)}'`);
 // instruments.ts imports ahdsr, modulation and fxRenames, so inline them too.
 const modulation = compileSrc('audio/modulation.ts');
 const fxRenames = compile('fxRenames.ts');
@@ -37,5 +40,6 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
     .replace("'../tracker/padEraseAndClear'", `'${dataUrl(padEraseAndClear)}'`)
     .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
+    .replace("'../fx/fxEngine'", `'${dataUrl(fxEngine)}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

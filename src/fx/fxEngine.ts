@@ -231,9 +231,10 @@ export class MacroFxBus {
   public readonly driveDryGain: GainNode;
   public readonly driveWetGain: GainNode;
   public readonly driveSum: GainNode;
-  public readonly lofiShapers: [WaveShaperNode, WaveShaperNode];
+  public readonly lofiShapers: [WaveShaperNode, WaveShaperNode, WaveShaperNode, WaveShaperNode];
   public readonly lofiDryGain: GainNode;
   public readonly lofiWetGains: [GainNode, GainNode];
+  public readonly lofiWetBranches: [GainNode, GainNode, GainNode, GainNode];
   public readonly lofiTone: BiquadFilterNode;
   public readonly lofiSum: GainNode;
   public readonly chorusDelays: [DelayNode, DelayNode];
@@ -259,7 +260,6 @@ export class MacroFxBus {
   private readonly lofiCurves: Record<4 | 6 | 8 | 12, Float32Array<ArrayBuffer>>;
   private amounts: MacroFxAmounts = {};
   private activeLofiShaper = 0;
-  private selectedLofiBits: 4 | 6 | 8 | 12 = 8;
   private activeLiveFx: LiveOnlyFxCode | null = null;
   private baselineSnapshot: LiveFxBaselineSnapshot | null = null;
 
@@ -291,12 +291,21 @@ export class MacroFxBus {
     this.driveDryGain = context.createGain();
     this.driveWetGain = context.createGain();
 
-    this.lofiShapers = [context.createWaveShaper(), context.createWaveShaper()];
+    this.lofiShapers = [
+      context.createWaveShaper(),
+      context.createWaveShaper(),
+      context.createWaveShaper(),
+      context.createWaveShaper(),
+    ];
     this.lofiCurves = { 4: lofiCurve(4), 6: lofiCurve(6), 8: lofiCurve(8), 12: lofiCurve(12) };
-    this.lofiShapers[0].curve = this.lofiCurves[8];
-    this.lofiShapers[1].curve = this.lofiCurves[8];
+    const lofiBits = [4, 6, 8, 12] as const;
+    this.lofiShapers.forEach((shaper, index) => {
+      shaper.curve = this.lofiCurves[lofiBits[index]];
+      shaper.oversample = 'none';
+    });
     this.lofiDryGain = context.createGain();
-    this.lofiWetGains = [context.createGain(), context.createGain()];
+    this.lofiWetBranches = [context.createGain(), context.createGain(), context.createGain(), context.createGain()];
+    this.lofiWetGains = [this.lofiWetBranches[0], this.lofiWetBranches[1]];
     this.lofiTone = context.createBiquadFilter();
     this.lofiTone.type = 'lowpass';
     this.lofiTone.frequency.value = 20000;
@@ -345,8 +354,7 @@ export class MacroFxBus {
     this.drivePreGain.gain.value = DRIVE_K_MIN / 24;
     this.driveWetGain.gain.value = 0;
     this.lofiDryGain.gain.value = 1;
-    this.lofiWetGains[0].gain.value = 0;
-    this.lofiWetGains[1].gain.value = 0;
+    this.lofiWetBranches.forEach((gain) => { gain.gain.value = 0; });
     this.lofiTone.frequency.value = 20000;
     this.chorusDryGain.gain.value = 1;
     this.chorusWetGains[0].gain.value = 0;
@@ -363,10 +371,8 @@ export class MacroFxBus {
     this.driveDryGain.connect(this.driveSum);
     this.driveWetGain.connect(this.driveSum);
     this.driveSum.connect(this.lofiDryGain);
-    this.driveSum.connect(this.lofiShapers[0]);
-    this.driveSum.connect(this.lofiShapers[1]);
-    this.lofiShapers[0].connect(this.lofiWetGains[0]).connect(this.lofiTone);
-    this.lofiShapers[1].connect(this.lofiWetGains[1]).connect(this.lofiTone);
+    this.lofiShapers.forEach((shaper) => this.driveSum.connect(shaper));
+    this.lofiShapers.forEach((shaper, index) => shaper.connect(this.lofiWetBranches[index]).connect(this.lofiTone));
 
     this.lofiSum = context.createGain();
     this.lofiDryGain.connect(this.lofiSum);
@@ -447,17 +453,12 @@ export class MacroFxBus {
 
     if (effect === 'lofi') {
       const bits = macroLofiBits(this.controls.lofi[0]);
-      const activeIndex = this.activeLofiShaper;
-      const inactiveIndex = 1 - activeIndex;
-      if (active && this.selectedLofiBits !== bits) {
-        this.lofiShapers[inactiveIndex].curve = this.lofiCurves[bits];
-        this.activeLofiShaper = inactiveIndex;
-        this.selectedLofiBits = bits;
-      }
-      const chosen = this.activeLofiShaper;
       rampParam(this.lofiDryGain.gain, 1 - normalized, time, duration);
-      rampParam(this.lofiWetGains[chosen].gain, normalized, time, duration);
-      rampParam(this.lofiWetGains[1 - chosen].gain, 0, time, duration);
+      const selectedBits = [4, 6, 8, 12].indexOf(bits);
+      this.activeLofiShaper = selectedBits;
+      this.lofiWetBranches.forEach((gain, index) => {
+        rampParam(gain.gain, active && index === selectedBits ? normalized : 0, time, duration);
+      });
       const tone = active ? 20000 * 0.01 ** this.controls.lofi[2] : 20000;
       rampParam(this.lofiTone.frequency, tone, time, duration, true);
       return;

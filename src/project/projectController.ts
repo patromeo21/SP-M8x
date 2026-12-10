@@ -25,6 +25,7 @@ import {
   type TableRowRecord,
 } from '../tracker/padEraseAndClear';
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
+import { DEFAULT_MACRO_FX_CONTROLS, type MacroFxControl, type MacroFxControls } from '../fx/fxEngine';
 import {
   INSTRUMENT_COUNT,
   createInstrument,
@@ -215,6 +216,7 @@ export interface ProjectSettings {
   activePatternIndex: number;
   trackVolumes?: number[];
   padTrackDefaults?: 'bank-pairs-v1';
+  fxControls?: MacroFxControls;
 }
 
 export interface ControlAll {
@@ -249,6 +251,20 @@ const MAX_RECORDED_EVENTS_PER_STEP = 3;
 
 const VOICE_SLOT_CODES = new Set<string>(['ECH', 'BND', 'OFF']);
 const PUNCH_IN_SLOT_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
+
+function isMacroFxControls(value: unknown): value is MacroFxControls {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const controls = value as Record<string, unknown>;
+  const keys = Object.keys(controls);
+  if (keys.length !== 3 || !(['filterDrive', 'lofi', 'chorus'] as const).every((key) => keys.includes(key))) {
+    return false;
+  }
+  return (['filterDrive', 'lofi', 'chorus'] as const).every((effect) => {
+    const values = controls[effect];
+    return Array.isArray(values) && values.length === 3 && values.every((item) =>
+      typeof item === 'number' && Number.isFinite(item));
+  });
+}
 
 function isPhraseLength(value: number): value is PhraseLength {
   return value === 16 || value === 32 || value === 48 || value === 64;
@@ -464,6 +480,25 @@ function migrateProject(state: ProjectState): boolean {
     throw new Error('Invalid project state.');
   }
   let changed = false;
+  const controls = state.settings.fxControls;
+  const controlEffects = ['filterDrive', 'lofi', 'chorus'] as const;
+  if (!isMacroFxControls(controls)) {
+    state.settings.fxControls = {
+      filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
+      lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
+      chorus: [...DEFAULT_MACRO_FX_CONTROLS.chorus],
+    };
+    changed = true;
+  } else {
+    for (const effect of controlEffects) {
+      const values = controls[effect];
+      for (let index = 0; index < values.length; index++) {
+        const clamped = Math.max(0, Math.min(1, values[index]));
+        if (clamped !== values[index]) changed = true;
+        values[index] = clamped;
+      }
+    }
+  }
   const migratePadTrackDefaults = state.settings.padTrackDefaults === undefined;
   if (!migratePadTrackDefaults && state.settings.padTrackDefaults !== 'bank-pairs-v1') {
     throw new Error('Invalid pad track defaults marker.');
@@ -865,6 +900,11 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
+        fxControls: {
+          filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
+          lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
+          chorus: [...DEFAULT_MACRO_FX_CONTROLS.chorus],
+        },
       },
       sampler: { pads: initialPads, instruments, padInstruments },
       tracker: {
@@ -902,6 +942,38 @@ class ProjectController {
   public hasSaveError(): boolean { return this.saveFailed; }
   public isReadOnly(): boolean { return this.readOnly; }
   public getState(): ProjectState { return this.state; }
+  public getMacroFxControls(): MacroFxControls {
+    const controls = this.state.settings.fxControls;
+    return controls ?? {
+      filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
+      lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
+      chorus: [...DEFAULT_MACRO_FX_CONTROLS.chorus],
+    };
+  }
+
+  public setMacroFxControl(effect: Exclude<keyof MacroFxControls, 'mute'>, control: MacroFxControl, value: number): void {
+    this.assertWritable();
+    if (!(['filterDrive', 'lofi', 'chorus'] as const).includes(effect)) {
+      throw new Error('Invalid macro FX effect.');
+    }
+    if (control !== 1 && control !== 2 && control !== 3) {
+      throw new RangeError('Macro FX control slot must be 1, 2, or 3.');
+    }
+    if (!Number.isFinite(value) || value < 0 || value > 1) {
+      throw new RangeError('Macro FX control must be finite and between 0 and 1.');
+    }
+    const controls = this.getMacroFxControls();
+    const index = control - 1;
+    if (controls[effect][index] === value) return;
+    const next: MacroFxControls = {
+      filterDrive: [...controls.filterDrive],
+      lofi: [...controls.lofi],
+      chorus: [...controls.chorus],
+    };
+    next[effect][index] = value;
+    this.state.settings.fxControls = next;
+    this.notify(false);
+  }
   public getSelectedTrackIndex(): number { return this.selectedTrackIndex; }
 
   public recordTrackForPad(padId: string): number {

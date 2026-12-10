@@ -16,6 +16,10 @@ export interface NudgeValueProps {
   defaultValue: number;
   label: string;
   onChange: (value: number) => void;
+  /** Called after a drag, keyboard edit, or typed edit is committed. */
+  onEditEnd?: (value: number) => void;
+  /** Replace the normal numeric reset with an exact external reset (e.g. a normalized default). */
+  onReset?: () => void;
   /** Show a sign (+0C / −0C). Defaults to true when min is below zero. */
   signed?: boolean;
   /** Digits to show; defaults to what max needs (at least 2 unless the range fits in 1). */
@@ -32,24 +36,31 @@ const HOLD_REPEAT_MS = 70;
 const LONG_PRESS_MS = 500;
 const DOUBLE_TAP_MS = 300;
 
-export function NudgeValue({ value, min, max, defaultValue, label, onChange, signed, digits, disabled, displayOffset = 0, showSteps = false }: NudgeValueProps) {
+export function NudgeValue({ value, min, max, defaultValue, label, onChange, onEditEnd, onReset, signed, digits, disabled, displayOffset = 0, showSteps = false }: NudgeValueProps) {
   const isSigned = signed ?? min < 0;
   const shownMin = min + displayOffset;
   const shownMax = max + displayOffset;
   const width = digits ?? Math.max(shownMax <= 15 && shownMin >= 0 ? 1 : 2, hexDigits(Math.max(Math.abs(shownMin), Math.abs(shownMax))));
-  const shown = isSigned ? toSignedHex(value + displayOffset, width) : toHex(value + displayOffset, width);
+  const [displayValue, setDisplayValue] = useState(value);
+  const shown = isSigned ? toSignedHex(displayValue + displayOffset, width) : toHex(displayValue + displayOffset, width);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
   const latest = useRef(value);
-  latest.current = value;
   const repeat = useRef<{ delay: number | null; interval: number | null }>({ delay: null, interval: null });
   const gesture = useRef<{ id: number; y: number; start: number; dragging: boolean; longPress: number | null } | null>(null);
   const lastTap = useRef(0);
+
+  useEffect(() => {
+    if (gesture.current) return;
+    latest.current = value;
+    setDisplayValue(value);
+  }, [value]);
 
   const set = (next: number) => {
     const clamped = clampValue(next, min, max);
     if (clamped !== latest.current) {
       latest.current = clamped;
+      setDisplayValue(clamped);
       onChange(clamped);
     }
   };
@@ -75,16 +86,45 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, sig
 
   const commitDraft = () => {
     const parsed = parseHex(draft);
-    if (parsed !== null) set(parsed - displayOffset);
+    if (parsed !== null) {
+      set(parsed - displayOffset);
+      onEditEnd?.(latest.current);
+    }
     setTyping(false);
+  };
+
+  const finishGesture = (cancelled = false) => {
+    const current = gesture.current;
+    if (!current) return;
+    clearLongPress();
+    gesture.current = null;
+    if (current.dragging) {
+      onEditEnd?.(latest.current);
+      return;
+    }
+    if (cancelled) return;
+    const now = performance.now();
+    if (lastTap.current !== 0 && now - lastTap.current < DOUBLE_TAP_MS) {
+      lastTap.current = 0;
+      if (onReset) {
+        latest.current = clampValue(defaultValue, min, max);
+        setDisplayValue(latest.current);
+        onReset();
+      } else {
+        set(defaultValue);
+        onEditEnd?.(latest.current);
+      }
+    } else {
+      lastTap.current = now;
+    }
   };
 
   const stepButton = (direction: 1 | -1) => (
     <button type="button" className="px-1 shrink-0 select-none" disabled={disabled}
       aria-label={`${label} ${direction > 0 ? 'up' : 'down'}`}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); startRepeat(direction); }}
-      onPointerUp={stopRepeat} onPointerLeave={stopRepeat} onPointerCancel={stopRepeat}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set(latest.current + direction); } }}>
+      onPointerUp={() => { stopRepeat(); onEditEnd?.(latest.current); }} onPointerLeave={stopRepeat} onPointerCancel={() => { stopRepeat(); onEditEnd?.(latest.current); }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set(latest.current + direction); onEditEnd?.(latest.current); } }}>
       {direction > 0 ? '+' : '−'}
     </button>
   );
@@ -100,13 +140,13 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, sig
           onKeyDown={(e) => { if (e.key === 'Enter') commitDraft(); if (e.key === 'Escape') setTyping(false); }} />
       ) : (
         <span role="spinbutton" tabIndex={disabled ? -1 : 0} aria-label={`${label} value`}
-          aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={shown}
+          aria-valuemin={min} aria-valuemax={max} aria-valuenow={displayValue} aria-valuetext={shown}
           className="px-1 min-w-[2.2em] text-center cursor-ns-resize select-none"
           style={{ touchAction: 'none' }}
           onKeyDown={(e) => {
             if (disabled) return;
-            if (e.key === 'ArrowUp') { e.preventDefault(); set(latest.current + 1); }
-            if (e.key === 'ArrowDown') { e.preventDefault(); set(latest.current - 1); }
+            if (e.key === 'ArrowUp') { e.preventDefault(); set(latest.current + 1); onEditEnd?.(latest.current); }
+            if (e.key === 'ArrowDown') { e.preventDefault(); set(latest.current - 1); onEditEnd?.(latest.current); }
             if (e.key === 'Enter') { setDraft(shown); setTyping(true); }
           }}
           onPointerDown={(e) => {
@@ -132,14 +172,10 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, sig
           onPointerUp={(e) => {
             const g = gesture.current;
             if (!g || g.id !== e.pointerId) return;
-            clearLongPress();
-            gesture.current = null;
-            if (g.dragging) return;
-            const now = e.timeStamp;
-            if (now - lastTap.current < DOUBLE_TAP_MS) { lastTap.current = 0; set(defaultValue); }
-            else lastTap.current = now;
+            finishGesture();
           }}
-          onPointerCancel={() => { clearLongPress(); gesture.current = null; }}>
+          onPointerCancel={() => finishGesture(true)}
+          onLostPointerCapture={() => finishGesture(true)}>
           {shown}
         </span>
       )}

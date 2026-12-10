@@ -837,14 +837,77 @@ input,
 
 .macro-presets-overlay {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   width: 100%;
   min-width: 0;
+}
+
+.macro-ctrl-panel,
+.macro-ctrl-effects,
+.macro-ctrl-values,
+.macro-ctrl-value {
+  display: flex;
+  align-items: center;
+}
+
+.macro-ctrl-panel {
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.macro-ctrl-effects {
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.macro-ctrl-effects button {
+  min-height: 26px;
+  padding: 2px 5px;
+  border: 1px solid #3f3f46;
+  border-radius: 3px;
+  background: #141820;
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 8px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+.macro-ctrl-effects button.is-selected {
+  border-color: var(--m8-accent-cyan, #38bdf8);
+  color: var(--m8-accent-cyan, #38bdf8);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.macro-ctrl-values {
+  gap: 4px;
+  min-width: 0;
+}
+
+.macro-ctrl-value {
+  gap: 2px;
+  color: #94a3b8;
+  font-size: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.macro-ctrl-value .nudge-value {
+  min-height: 24px;
+  font-size: 10px;
+}
+
+.macro-ctrl-value .nudge-value[data-disabled="true"] {
+  opacity: 0.45;
 }
 
 .macro-presets {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 3px;
 }
 
@@ -943,4 +1006,22 @@ input,
       rgba(56, 189, 248, 0.18) 100%
     );
   color: #f1f5f9;
+}
+
+.macro-trigger[data-control-selected="true"] {
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.6);
+}
+
+@media (max-width: 700px) {
+  .macro-presets-overlay {
+    flex-wrap: wrap;
+  }
+
+  .macro-ctrl-panel {
+    flex: 1 1 100%;
+  }
+
+  .macro-presets {
+    margin-left: auto;
+  }
 }

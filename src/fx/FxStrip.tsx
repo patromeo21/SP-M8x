@@ -1,19 +1,26 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { audioEngine } from '../audio/audioEngine';
+import { NudgeValue } from '../components/NudgeValue';
+import { projectController } from '../project/projectController';
 import { trackerEngine } from '../tracker/trackerEngine';
 import {
   createMacroFxFrameScheduler,
+  DEFAULT_MACRO_FX_CONTROLS,
   latestMacroFxPointer,
   mapMacroFxAmount,
   moveMacroFxPointers,
   type FxBus,
   type MacroFx,
   type MacroFxAmounts,
+  type MacroFxControl,
+  type MacroFxControls,
   type RmxLength,
 } from './fxEngine';
 
 type Trigger = MacroFx | 'rmx';
+type ControlEffect = Exclude<MacroFx, 'mute'>;
 type Held = { bus: FxBus; effect: Trigger; amount: number; order: number; ready: boolean };
+type PendingControl = { effect: ControlEffect; slot: MacroFxControl; value: number };
 
 const triggers: { effect: Trigger; label: string }[] = [
   { effect: 'filterDrive', label: 'FILTER+DRIVE' },
@@ -25,9 +32,28 @@ const triggers: { effect: Trigger; label: string }[] = [
 const buses: FxBus[] = ['A', 'B', 'MST'];
 const lengths: RmxLength[] = [1, 2, 4];
 const macroEffects: MacroFx[] = ['filterDrive', 'lofi', 'chorus', 'mute'];
+const controlEffects: ControlEffect[] = ['filterDrive', 'lofi', 'chorus'];
+const controlLabels: Record<ControlEffect, [string, string, string]> = {
+  filterDrive: ['RES', 'CHAR', 'LP↔HP'],
+  lofi: ['BITS', 'RATE*', 'TONE'],
+  chorus: ['RATE', 'MIX', 'WIDTH'],
+};
+
+function copyControls(controls: MacroFxControls): MacroFxControls {
+  return {
+    filterDrive: [...controls.filterDrive],
+    lofi: [...controls.lofi],
+    chorus: [...controls.chorus],
+  };
+}
+
+function controlKey(effect: ControlEffect, slot: MacroFxControl): string {
+  return `${effect}:${slot}`;
+}
 
 export function FxStrip() {
   const [bus, setBus] = useState<FxBus>('MST');
+  const [controlEffect, setControlEffect] = useState<ControlEffect>('filterDrive');
   const [length, setLength] = useState<RmxLength>(1);
   const [pressed, setPressed] = useState<readonly Held[]>([]);
   const [error, setError] = useState('');
@@ -36,6 +62,12 @@ export function FxStrip() {
   const nextOrder = useRef(0);
   const generation = useRef(0);
   const frameScheduler = useRef<ReturnType<typeof createMacroFxFrameScheduler> | null>(null);
+  const projectState = useRef(projectController.getState());
+  const appliedControls = useRef<MacroFxControls | null>(null);
+  const controlDrafts = useRef(new Map<string, number>());
+  const pendingControls = useRef(new Map<string, PendingControl>());
+  const controlFrame = useRef<number | null>(null);
+  const [controlRevision, setControlRevision] = useState(0);
 
   const setFill = (effect: Trigger) => {
     const pointer = latestMacroFxPointer(
@@ -93,6 +125,113 @@ export function FxStrip() {
     triggers.forEach(({ effect }) => setFill(effect));
   };
 
+  const flushControlFrame = () => {
+    if (controlFrame.current !== null) window.cancelAnimationFrame(controlFrame.current);
+    controlFrame.current = null;
+    for (const [key, pending] of pendingControls.current) {
+      audioEngine.setMacroFxControl(pending.effect, pending.slot, pending.value);
+      if (appliedControls.current) appliedControls.current[pending.effect][pending.slot - 1] = pending.value;
+      pendingControls.current.delete(key);
+    }
+  };
+
+  const queueControlChange = (effect: ControlEffect, slot: MacroFxControl, hex: number) => {
+    const value = hex / 255;
+    const key = controlKey(effect, slot);
+    controlDrafts.current.set(key, value);
+    pendingControls.current.set(key, { effect, slot, value });
+    if (controlFrame.current !== null) return;
+    controlFrame.current = window.requestAnimationFrame(flushControlFrame);
+  };
+
+  const finishControlChange = (effect: ControlEffect, slot: MacroFxControl) => {
+    const key = controlKey(effect, slot);
+    const value = controlDrafts.current.get(key);
+    if (value === undefined) return;
+    pendingControls.current.delete(key);
+    flushControlFrame();
+    audioEngine.setMacroFxControl(effect, slot, value);
+    if (appliedControls.current) appliedControls.current[effect][slot - 1] = value;
+    controlDrafts.current.delete(key);
+    pendingControls.current.delete(key);
+    projectController.setMacroFxControl(effect, slot, value);
+  };
+
+  const selectControlEffect = (effect: ControlEffect) => {
+    for (const slot of [1, 2, 3] as const) {
+      if (controlDrafts.current.has(controlKey(controlEffect, slot))) {
+        finishControlChange(controlEffect, slot);
+      }
+    }
+    setControlEffect(effect);
+  };
+
+  const resetControl = (effect: ControlEffect, slot: MacroFxControl) => {
+    const key = controlKey(effect, slot);
+    const value = DEFAULT_MACRO_FX_CONTROLS[effect][slot - 1];
+    controlDrafts.current.delete(key);
+    pendingControls.current.delete(key);
+    flushControlFrame();
+    audioEngine.setMacroFxControl(effect, slot, value);
+    if (appliedControls.current) appliedControls.current[effect][slot - 1] = value;
+    projectController.setMacroFxControl(effect, slot, value);
+  };
+
+  useEffect(() => {
+    const syncControls = (state = projectController.getState(), force = false) => {
+      const controls = state.settings.fxControls ?? projectController.getMacroFxControls();
+      const previous = appliedControls.current;
+      for (const effect of controlEffects) {
+        for (const slot of [1, 2, 3] as const) {
+          const draftKey = controlKey(effect, slot);
+          if (!force && controlDrafts.current.has(draftKey)) continue;
+          if (force || !previous || previous[effect][slot - 1] !== controls[effect][slot - 1]) {
+            audioEngine.setMacroFxControl(effect, slot, controls[effect][slot - 1]);
+          }
+        }
+      }
+      const nextApplied = copyControls(controls);
+      if (!force && previous) {
+        for (const effect of controlEffects) {
+          for (const slot of [1, 2, 3] as const) {
+            if (controlDrafts.current.has(controlKey(effect, slot))) {
+              nextApplied[effect][slot - 1] = previous[effect][slot - 1];
+            }
+          }
+        }
+      }
+      appliedControls.current = nextApplied;
+    };
+    syncControls(projectState.current, true);
+    const unsubscribe = projectController.subscribe((state) => {
+      const replaced = state !== projectState.current;
+      if (replaced) {
+        if (controlFrame.current !== null) window.cancelAnimationFrame(controlFrame.current);
+        controlFrame.current = null;
+        pendingControls.current.clear();
+        controlDrafts.current.clear();
+        setControlRevision((revision) => revision + 1);
+      }
+      projectState.current = state;
+      syncControls(state, replaced);
+    });
+    return () => {
+      unsubscribe();
+      if (controlFrame.current !== null) window.cancelAnimationFrame(controlFrame.current);
+      controlFrame.current = null;
+      const saved = projectController.getMacroFxControls();
+      for (const effect of controlEffects) {
+        for (const slot of [1, 2, 3] as const) {
+          if (controlDrafts.current.has(controlKey(effect, slot))) {
+            audioEngine.setMacroFxControl(effect, slot, saved[effect][slot - 1]);
+          }
+        }
+      }
+      pendingControls.current.clear();
+      controlDrafts.current.clear();
+    };
+  }, []);
+
   useEffect(() => {
     const unsubscribe = trackerEngine.subscribeStopRequest(() => clearHeld(true));
     return () => {
@@ -130,6 +269,51 @@ export function FxStrip() {
   return (
     <div className="macro-dock" aria-label="Performance macro dock">
       <div className="macro-presets-overlay">
+        <div className="macro-ctrl-panel" aria-label="Punch-in effect controls">
+          <div className="macro-ctrl-effects" aria-label="CTRL effect">
+            {controlEffects.map((effect) => (
+              <button
+                type="button"
+                key={effect}
+                aria-label={`Show ${triggers.find((trigger) => trigger.effect === effect)?.label} controls`}
+                aria-pressed={controlEffect === effect}
+                className={controlEffect === effect ? 'is-selected' : ''}
+                onClick={() => selectControlEffect(effect)}
+              >
+                {effect === 'filterDrive' ? 'F+D' : effect === 'lofi' ? 'LO-FI' : 'CHORUS'}
+              </button>
+            ))}
+          </div>
+          <div className="macro-ctrl-values" aria-label={`${controlEffect} CTRL 1 through 3`}>
+            {([1, 2, 3] as const).map((slot) => {
+              const label = controlLabels[controlEffect][slot - 1];
+              const saved = projectController.getMacroFxControls()[controlEffect][slot - 1];
+              const key = controlKey(controlEffect, slot);
+              const value = controlDrafts.current.get(key) ?? saved;
+              const inactive = controlEffect === 'lofi' && slot === 2;
+              const readOnly = projectController.isReadOnly();
+              const disabled = inactive || readOnly;
+              const disabledReason = inactive ? 'inactive until DSP step' : readOnly ? 'project is read-only' : '';
+              return (
+                <label key={`${controlRevision}-${controlEffect}-${slot}`} className="macro-ctrl-value">
+                  <span title={inactive ? 'Inactive until the DSP step' : readOnly ? 'Project is read-only' : undefined}>{label}</span>
+                  <NudgeValue
+                    value={Math.round(value * 255)}
+                    min={0}
+                    max={255}
+                    defaultValue={Math.round(DEFAULT_MACRO_FX_CONTROLS[controlEffect][slot - 1] * 255)}
+                    label={`${controlEffect} CTRL ${slot}${disabledReason ? `, ${disabledReason}` : ''}`}
+                    digits={2}
+                    disabled={disabled}
+                    onChange={(hex) => queueControlChange(controlEffect, slot, hex)}
+                    onEditEnd={() => finishControlChange(controlEffect, slot)}
+                    onReset={() => resetControl(controlEffect, slot)}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </div>
         <div className="macro-presets" aria-label="RMX repeat length">
           {lengths.map((value, index) => (
             <button
@@ -171,9 +355,13 @@ export function FxStrip() {
             }}
             aria-label={`${label} punch-in`}
             aria-pressed={pressed.some((held) => held.bus === bus && held.effect === effect)}
+            data-control-selected={effect === controlEffect ? 'true' : undefined}
             className="macro-trigger"
             onPointerDown={(event) => {
               event.preventDefault();
+              if (effect === 'filterDrive' || effect === 'lofi' || effect === 'chorus') {
+                selectControlEffect(effect);
+              }
               if (pointers.current.has(event.pointerId)) return;
               if (effect === 'rmx' && [...pointers.current.values()].some((held) => held.effect === 'rmx')) return;
 
@@ -224,6 +412,11 @@ export function FxStrip() {
             onPointerUp={(event) => end(event.pointerId)}
             onPointerCancel={(event) => end(event.pointerId)}
             onLostPointerCapture={(event) => end(event.pointerId)}
+            onClick={() => {
+              if (effect === 'filterDrive' || effect === 'lofi' || effect === 'chorus') {
+                selectControlEffect(effect);
+              }
+            }}
             onContextMenu={(event) => event.preventDefault()}
           >
             {label}
