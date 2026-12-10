@@ -41,6 +41,11 @@ If it conflicts with live code, the code wins; report the conflict.
   - 4.7: FX-only steps act on the note ringing on the track; note-only bends (instant, or PSL glide from the step or from row 1 of the sound table); LEGATO trigger mode (phrase and live); a bare OFF releases the ringing note; GATE and LEGATO let-go recorded as OFF.
 - Fix round after the smoke test (2026-12-07), each owner-checked on iPad: 95f50f5 on/off buttons light up, FRAMES clear of slice DEL, RE-ROLL flash and seed tag; 8bc612e COPY across banks; f4c362c NOTES off restores the CHR root and NOTES needs slices (dormant while parked); 31572fa CHR and NOTES hidden; c1af870 deleting a sample gives a fresh pad.
 - R1/R1b track-first live recording and visible take markers (fb23ff1, 5eecf27): done before Stage 5, owner-checked on iPad 2026-12-09.
+- Stage 5 in progress, each step owner-checked on iPad:
+  - T0 audit: found a double filter (removed in T1), note-start BND as a no-op (fixed in F1), and unused MacroFxBus live-only effects (sync delay, tape stop, looper, subsonic); T3 reuses the delay.
+  - T1 (686ed94): hidden performance decks removed (Deck A/B Option B); voice FX feed bus A/B directly.
+  - F1 (b47a32c): a phrase note-start bend glides over half a step when the first table pitch change is later or absent.
+  - T2 (d2c74fc, fix 1597d4a, owner-checked 2026-12-10): fixed serial punch-in chain per bus (FILTER+DRIVE -> LO-FI -> CHORUS -> PUNCH-MUTE), finger position sets 00-FF, release and STOP return to neutral. Fix: chorus wet gains defaulted to 1, so chorus was always on and drove the master hard at neutral.
 
 ## R1 and Stage 5 decisions (owner-approved 2026-12-08)
 - Track-first recording (Option A): banks A, B, C and D own T1-T2, T3-T4, T5-T6 and T7-T8 respectively. New pads default to their bank's first track; a pad's TRK selector overrides it. Live hits and ERASE + pad use that target track; hits stack only when they land on the same track and step. Typed phrase entry stays on the viewed track.
@@ -48,6 +53,12 @@ If it conflicts with live code, the code wins; report the conflict.
 - Deck A/B Option B: remove the hidden performance decks; move their useful parts into the punch-in row. Six momentary buttons target A, B or MST: FILTER+DRIVE, RMX, DELAY, LO-FI, CHORUS and PUNCH-MUTE. FILTER precedes DRIVE, with output trim after drive; DELAY throws into the shared send and leaves tails after release. STOP releases held effects, and changing the target while holding moves the effect cleanly.
 - Send FX: one shared EP-133-style send effect selected from delay, reverb, distortion, chorus, filter and compressor, with a send level per track. Only one effect runs at a time; three sends are not approved now.
 - Sidechain: start with one pad SOURCE, shown with a colour ring and SC tag, and T1-T8 TARGET toggles lit in the source colour plus A/B/MST shortcuts. The source pad's own track cannot be a target. Source pad notes trigger the duck even at volume 00; velocity scales it. Controls are DEPTH, LENGTH and SHAPE. DUK xx in phrases and tables sets duck depth from that step on (00 off, 7F full). Parked: multiple sidechains, MOD-triggered ducking and audio-follow. Track ducking needs a routing design: there is no shared per-track gain node today.
+- Same effect in FX1 and FX2 of one step: FX1 wins (M8 style, owner decision 2026-12-09).
+- RMX: tick lengths 4, 3, 2 plus a 5+3 shuffle (T2c). The Stage 6 RET ratchet shares RMX timing.
+- Gain staging: pad VOL now; a per-track FX-in trim later, only if needed. Each effect stores CTRL 1-3 settings; the knob UI comes in T2b.
+- Punch-in recording stays on the Dec 8 plan: TBX preset on held steps, recorded in Stage 6.
+- DSP step notes (owner, 2026-12-09): CHORUS becomes a lush stereo Juno-style chorus, possibly paired with a smooth reverb throw via the T3 send. LO-FI stays a quiet texture: light studio-quality tape hiss, fine bit reduction (about 12-bit), cassette artifacts (gentle saturation, high-frequency roll-off, wow/flutter). DRIVE+FILTER owns loud saturation and sweeps, so the two don't overlap.
+- Tune later: FILTER+DRIVE resonance default; chorus depth/width coupling.
 - Reference ideas to borrow later from the M8 and Launchpad Pro MK3 docs: Beat Repeat with track toggles and a hold-two-steps loop range (RMX, Stage 5); momentary hold mute/solo (Stage 7/9); snapshot/revert undo last take (Stage 6); hold-LEARN plus moving a control with min/max range for sliders and CAPTURE (Stage 6/9); scale-lit note pads when CHR returns; 4x4 pad step entry with eight velocity steps (Stage 6). M8 POLY spreads chords across tracks and is the basis for the parked SPILL idea.
 
 ## Evidence at c1af870
