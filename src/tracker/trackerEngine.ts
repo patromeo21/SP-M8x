@@ -102,6 +102,7 @@ export class TrackerEngine {
   private displayedPattern: number | null = null;
   private onPattern?: (index: number) => void;
   private stopListeners = new Set<() => void>();
+  private stopRequestListeners = new Set<() => void>();
   private readonly scheduledRmxScope = { stepIndex: 0, firstTrack: 0, lastTrack: 7 };
 
   constructor(bpm = 120) {
@@ -224,6 +225,7 @@ export class TrackerEngine {
 
   public stop(reason?: string): void {
     this.generation++;
+    this.stopRequestListeners.forEach((listener) => listener());
     const wasActive = this.playing || this.paused;
     this.playing = false;
     this.paused = false;
@@ -260,6 +262,13 @@ export class TrackerEngine {
     this.stopListeners.add(listener);
     return () => {
       this.stopListeners.delete(listener);
+    };
+  }
+
+  public subscribeStopRequest(listener: () => void): () => void {
+    this.stopRequestListeners.add(listener);
+    return () => {
+      this.stopRequestListeners.delete(listener);
     };
   }
 

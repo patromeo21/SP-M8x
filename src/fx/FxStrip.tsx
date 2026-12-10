@@ -1,24 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { trackerEngine } from '../tracker/trackerEngine';
-import type { FxBus, MacroFx, RmxLength } from './fxEngine';
+import {
+  createMacroFxFrameScheduler,
+  latestMacroFxPointer,
+  mapMacroFxAmount,
+  moveMacroFxPointers,
+  type FxBus,
+  type MacroFx,
+  type MacroFxAmounts,
+  type RmxLength,
+} from './fxEngine';
 
-type Trigger = MacroFx | 'rmx' | 'drive';
-type Held = { bus: FxBus; effect: Trigger; ready: boolean };
+type Trigger = MacroFx | 'rmx';
+type Held = { bus: FxBus; effect: Trigger; amount: number; order: number; ready: boolean };
 
 const triggers: { effect: Trigger; label: string }[] = [
-  { effect: 'filter', label: 'FILTER' },
+  { effect: 'filterDrive', label: 'FILTER+DRIVE' },
   { effect: 'rmx', label: 'RMX' },
-  { effect: 'drive', label: 'DRIVE' },
   { effect: 'lofi', label: 'LO-FI' },
   { effect: 'chorus', label: 'CHORUS' },
   { effect: 'mute', label: 'PUNCH-MUTE' },
 ];
 const buses: FxBus[] = ['A', 'B', 'MST'];
 const lengths: RmxLength[] = [1, 2, 4];
-
-const isMacroFx = (effect: Trigger): effect is MacroFx =>
-  effect === 'filter' || effect === 'lofi' || effect === 'chorus' || effect === 'mute' || effect === 'off';
+const macroEffects: MacroFx[] = ['filterDrive', 'lofi', 'chorus', 'mute'];
 
 export function FxStrip() {
   const [bus, setBus] = useState<FxBus>('MST');
@@ -26,29 +32,73 @@ export function FxStrip() {
   const [pressed, setPressed] = useState<readonly Held[]>([]);
   const [error, setError] = useState('');
   const pointers = useRef(new Map<number, Held>());
+  const buttonRefs = useRef(new Map<Trigger, HTMLButtonElement>());
+  const nextOrder = useRef(0);
+  const generation = useRef(0);
+  const frameScheduler = useRef<ReturnType<typeof createMacroFxFrameScheduler> | null>(null);
 
-  const applyLaneFx = (target: FxBus, active: MacroFx) => {
-    if (!audioEngine.getContext()) return;
-    audioEngine.setMacroFx(target, active);
+  const setFill = (effect: Trigger) => {
+    const pointer = latestMacroFxPointer(
+      [...pointers.current.values()].filter((held) => held.effect === effect),
+    );
+    buttonRefs.current.get(effect)?.style.setProperty(
+      '--macro-fill',
+      `${pointer ? (pointer.amount / 255) * 100 : 0}%`,
+    );
   };
 
-  const syncBus = (target: FxBus) => {
-    let active: MacroFx = 'off';
-    for (const held of pointers.current.values()) {
-      if (held.bus === target && isMacroFx(held.effect) && held.effect !== 'off' && held.ready) {
-        active = held.effect;
-      }
+  const buildAmounts = (target: FxBus): MacroFxAmounts => {
+    const amounts: MacroFxAmounts = {};
+    for (const effect of macroEffects) {
+      const pointer = latestMacroFxPointer(
+        [...pointers.current.values()].filter(
+          (held) => held.bus === target && held.effect === effect && held.ready,
+        ),
+      );
+      if (pointer) amounts[effect] = effect === 'mute' ? 255 : pointer.amount;
     }
-    applyLaneFx(target, active);
-    setPressed([...pointers.current.values()]);
+    return amounts;
   };
 
-  useEffect(() => () => {
+  const applyAll = (activeDuration: number) => {
+    if (!audioEngine.getContext()) return;
+    buses.forEach((target) => audioEngine.setMacroFx(target, buildAmounts(target), activeDuration));
+  };
+
+  const cancelFrame = () => {
+    frameScheduler.current?.cancel();
+  };
+
+  const scheduleApply = (activeDuration = 0.01) => {
+    frameScheduler.current ??= createMacroFxFrameScheduler(
+      (callback) => window.requestAnimationFrame(callback),
+      (frameId) => window.cancelAnimationFrame(frameId),
+      applyAll,
+    );
+    frameScheduler.current.schedule(activeDuration);
+  };
+
+  const refreshPressed = () => {
+    setPressed([...pointers.current.values()]);
+    triggers.forEach(({ effect }) => setFill(effect));
+  };
+
+  const clearHeld = (updateState: boolean) => {
+    generation.current++;
+    cancelFrame();
     pointers.current.clear();
     trackerEngine.stopRmx();
-    if (audioEngine.getContext()) {
-      buses.forEach((target) => audioEngine.setMacroFx(target, 'off'));
-    }
+    if (audioEngine.getContext()) buses.forEach((target) => audioEngine.setMacroFx(target, {}, 0.05));
+    if (updateState) setPressed([]);
+    triggers.forEach(({ effect }) => setFill(effect));
+  };
+
+  useEffect(() => {
+    const unsubscribe = trackerEngine.subscribeStopRequest(() => clearHeld(true));
+    return () => {
+      unsubscribe();
+      clearHeld(false);
+    };
   }, []);
 
   const end = (pointerId: number) => {
@@ -56,7 +106,25 @@ export function FxStrip() {
     if (!held) return;
     pointers.current.delete(pointerId);
     if (held.effect === 'rmx') trackerEngine.stopRmx();
-    syncBus(held.bus);
+    refreshPressed();
+    scheduleApply(0.05);
+  };
+
+  const moveBus = (target: FxBus) => {
+    if (target === bus) return;
+    moveMacroFxPointers(pointers.current.values(), target);
+    setBus(target);
+    refreshPressed();
+    scheduleApply(0.05);
+  };
+
+  const updateAmount = (event: ReactPointerEvent<HTMLButtonElement>, held: Held) => {
+    if (held.effect === 'rmx' || held.effect === 'mute') return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    held.amount = mapMacroFxAmount(event.clientX, bounds.left, bounds.width);
+    held.order = ++nextOrder.current;
+    setFill(held.effect);
+    scheduleApply(0.01);
   };
 
   return (
@@ -87,7 +155,7 @@ export function FxStrip() {
               aria-label={`Macro bus ${target}`}
               aria-pressed={bus === target}
               className={bus === target ? 'is-selected' : ''}
-              onClick={() => setBus(target)}
+              onClick={() => moveBus(target)}
             >
               {target}
             </button>
@@ -97,56 +165,61 @@ export function FxStrip() {
           <button
             type="button"
             key={effect}
+            ref={(element) => {
+              if (element) buttonRefs.current.set(effect, element);
+              else buttonRefs.current.delete(effect);
+            }}
             aria-label={`${label} punch-in`}
-            aria-pressed={pressed.some((held) => held.bus === bus && held.effect === effect && held.ready)}
+            aria-pressed={pressed.some((held) => held.bus === bus && held.effect === effect)}
             className="macro-trigger"
             onPointerDown={(event) => {
               event.preventDefault();
               if (pointers.current.has(event.pointerId)) return;
               if (effect === 'rmx' && [...pointers.current.values()].some((held) => held.effect === 'rmx')) return;
 
-              if (effect === 'rmx') {
-                if (!trackerEngine.startRmx(bus, length)) {
-                  setError('START PLAYBACK BEFORE RMX');
-                  return;
-                }
-                event.currentTarget.setPointerCapture(event.pointerId);
-                const held: Held = { bus, effect, ready: true };
-                pointers.current.set(event.pointerId, held);
-                setPressed([...pointers.current.values()]);
-                setError('');
-                return;
-              }
-
-              event.currentTarget.setPointerCapture(event.pointerId);
-
-              // DRIVE is intentionally sidelined until your effects prompts are reviewed
-              if (effect === 'drive') {
-                const held: Held = { bus, effect, ready: true };
-                pointers.current.set(event.pointerId, held);
-                setPressed([...pointers.current.values()]);
-                setError('');
+              if (effect === 'rmx' && !trackerEngine.startRmx(bus, length)) {
+                setError('START PLAYBACK BEFORE RMX');
                 return;
               }
 
               const pointerId = event.pointerId;
-              const held: Held = { bus, effect, ready: Boolean(audioEngine.getContext()) };
-              pointers.current.set(pointerId, held);
-              setPressed([...pointers.current.values()]);
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const held: Held = {
+                bus,
+                effect,
+                amount: effect === 'mute' ? 255 : mapMacroFxAmount(event.clientX, bounds.left, bounds.width),
+                order: ++nextOrder.current,
+                ready: effect === 'rmx' || Boolean(audioEngine.getContext()),
+              };
+              pointers.current.set(event.pointerId, held);
+              refreshPressed();
               setError('');
+              scheduleApply(0.01);
 
+              if (effect === 'rmx') return;
+              const currentGeneration = generation.current;
               void audioEngine.initialize().then(() => {
-                if (pointers.current.get(pointerId) !== held) return;
+                if (
+                  currentGeneration !== generation.current ||
+                  pointers.current.get(pointerId) !== held
+                ) return;
                 held.ready = true;
-                syncBus(held.bus);
+                refreshPressed();
+                scheduleApply(0.01);
               }).catch((failure: unknown) => {
                 console.error('[SP-M8x] Could not activate macro FX:', failure);
                 if (pointers.current.get(pointerId) === held) {
                   pointers.current.delete(pointerId);
-                  syncBus(held.bus);
+                  refreshPressed();
+                  scheduleApply(0.05);
                   setError('MACRO FX UNAVAILABLE');
                 }
               });
+            }}
+            onPointerMove={(event) => {
+              const held = pointers.current.get(event.pointerId);
+              if (held && held.effect === effect) updateAmount(event, held);
             }}
             onPointerUp={(event) => end(event.pointerId)}
             onPointerCancel={(event) => end(event.pointerId)}

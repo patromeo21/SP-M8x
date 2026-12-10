@@ -16,7 +16,15 @@ import {
 } from './modulation';
 import { createVoiceColour, type VoiceColour } from './voiceColour';
 import { holdAudioParam, VoiceFxPool, type VoiceFxCommand, type VoiceFxSlot } from '../fx/VoiceFxPool';
-import { MacroFxBus, type FxBus, type MacroFx } from '../fx/fxEngine';
+import {
+  DEFAULT_MACRO_FX_CONTROLS,
+  MacroFxBus,
+  type FxBus,
+  type MacroFx,
+  type MacroFxAmounts,
+  type MacroFxControl,
+  type MacroFxControls,
+} from '../fx/fxEngine';
 import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
 import { createDefaultAHDSRParams, normalizeAHDSR, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
 import type { PlyMode } from '../types';
@@ -156,6 +164,11 @@ class AudioEngine {
   private overloadListeners = new Set<(message: string) => void>();
   private fxPool: VoiceFxPool | null = null;
   private macroBuses: Record<FxBus, MacroFxBus> | null = null;
+  private macroFxControls: MacroFxControls = {
+    filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
+    lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
+    chorus: [...DEFAULT_MACRO_FX_CONTROLS.chorus],
+  };
   private slotOwners = new Map<VoiceFxSlot, string>();
   private nextSlotIndex = 0;
   private trackVolumes = Array.from({ length: 8 }, () => 1);
@@ -220,11 +233,19 @@ class AudioEngine {
     if (!this.fxPool) {
       if (!this.masterInput) throw new Error('Audio output is unavailable.');
       const master = new MacroFxBus(this.ctx, this.masterInput);
-      this.macroBuses = {
+      const macroBuses: Record<FxBus, MacroFxBus> = {
         A: new MacroFxBus(this.ctx, master.input),
         B: new MacroFxBus(this.ctx, master.input),
         MST: master,
       };
+      this.macroBuses = macroBuses;
+      for (const effect of ['filterDrive', 'lofi', 'chorus'] as const) {
+        this.macroFxControls[effect].forEach((value, index) => {
+          for (const bus of Object.values(macroBuses)) {
+            bus.setControl(effect, (index + 1) as MacroFxControl, value);
+          }
+        });
+      }
       this.fxPool = new VoiceFxPool(this.ctx, [
         this.macroBuses.A.input,
         this.macroBuses.B.input,
@@ -1310,9 +1331,26 @@ class AudioEngine {
     });
   }
 
-  public setMacroFx(bus: FxBus, effect: MacroFx): void {
+  public setMacroFx(bus: FxBus, amounts: MacroFxAmounts, activeDuration = 0.01): void {
     if (!this.macroBuses) throw new Error('Audio engine is not initialized.');
-    this.macroBuses[bus].setEffect(effect);
+    this.macroBuses[bus].setEffects(amounts, activeDuration);
+  }
+
+  public setMacroFxControl(effect: Exclude<MacroFx, 'mute'>, control: MacroFxControl, value: number): void {
+    if (!Number.isFinite(value)) throw new RangeError('Macro FX control must be finite.');
+    const normalized = Math.max(0, Math.min(1, value));
+    this.macroFxControls[effect][control - 1] = normalized;
+    for (const bus of Object.values(this.macroBuses ?? {})) {
+      bus.setControl(effect, control, normalized);
+    }
+  }
+
+  public getMacroFxControls(): MacroFxControls {
+    return {
+      filterDrive: [...this.macroFxControls.filterDrive],
+      lofi: [...this.macroFxControls.lofi],
+      chorus: [...this.macroFxControls.chorus],
+    };
   }
 
   /** Latest analyser window only; short peaks between reads can be missed. */

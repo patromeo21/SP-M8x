@@ -913,7 +913,14 @@ input,
   padding: 2px 4px;
   border: 1px solid #303846;
   border-radius: 3px;
-  background: #1c222b;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(56, 189, 248, 0.3) 0%,
+      rgba(56, 189, 248, 0.3) var(--macro-fill, 0%),
+      #1c222b var(--macro-fill, 0%),
+      #1c222b 100%
+    );
   color: #cbd5e1;
   font-family: inherit;
   font-size: 9px;
@@ -927,6 +934,13 @@ input,
 
 .macro-trigger[aria-pressed="true"] {
   border-color: var(--m8-accent-cyan, #38bdf8);
-  background: rgba(56, 189, 248, 0.18);
+  background:
+    linear-gradient(
+      90deg,
+      rgba(56, 189, 248, 0.38) 0%,
+      rgba(56, 189, 248, 0.38) var(--macro-fill, 0%),
+      rgba(56, 189, 248, 0.18) var(--macro-fill, 0%),
+      rgba(56, 189, 248, 0.18) 100%
+    );
   color: #f1f5f9;
 }
