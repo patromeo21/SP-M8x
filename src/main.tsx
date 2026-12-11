@@ -1,9 +1,17 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { startStorageKeep } from './storage/persistentStorage';
+import { audioEngine } from './audio/audioEngine';
+import { installAudioWake } from './audio/audioWake';
 import './index.css'; // Optional if you have global styles, or you can omit if using Tailwind via CDN/postcss
 import './styles/song-and-mixer.css';
 import './styles/phrase-viewport.css';
+
+// S3: ask the browser to keep stored samples and projects.
+startStorageKeep(navigator.storage, window);
+// S3: resume audio after the app returns from the background, or on the next touch.
+audioEngine.onContextCreated((context) => { installAudioWake(context, { doc: document, win: window }); });
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

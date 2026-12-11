@@ -175,6 +175,15 @@ class AudioEngine {
   private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode; colour?: AudioNode[] }>();
 
   /** Lazily create the one app AudioContext and request resume after user interaction. */
+  private readonly contextCreatedListeners = new Set<(context: AudioContext) => void>();
+
+  /** S3: called once when the AudioContext is first created (and at once if it already exists). */
+  public onContextCreated(listener: (context: AudioContext) => void): () => void {
+    this.contextCreatedListeners.add(listener);
+    if (this.ctx) listener(this.ctx);
+    return () => { this.contextCreatedListeners.delete(listener); };
+  }
+
   public async initialize(): Promise<AudioContext> {
     if (!this.ctx) {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -182,7 +191,10 @@ class AudioEngine {
         throw new Error('Web Audio API is not supported in this browser.');
       }
 
-      this.ctx = new AudioContextClass({ latencyHint: 'interactive' });
+      const created = new AudioContextClass({ latencyHint: 'interactive' });
+      this.ctx = created;
+      // S3: let the app attach lifecycle handling (resume after the background) to the new context.
+      this.contextCreatedListeners.forEach((listener) => listener(created));
       this.masterInput = this.ctx.createGain();
       // 0.8 = the old default master volume, so the character stage keeps today's colour.
       this.masterInput.gain.setValueAtTime(MASTER_CHARACTER_INPUT_TRIM, this.ctx.currentTime);

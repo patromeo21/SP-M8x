@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audioEngine';
 import { projectController } from '../project/projectController';
+import { getStorageKeep, subscribeStorageKeep } from '../storage/persistentStorage';
 
 export function MasterOutput({ savedLocally }: { savedLocally: boolean }) {
   const [volume, setVolume] = useState(projectController.getState().settings.masterVolume);
   const [peak, setPeak] = useState(0);
+  const [keep, setKeep] = useState(getStorageKeep());
+
+  useEffect(() => subscribeStorageKeep(setKeep), []);
 
   useEffect(() => {
     audioEngine.setMasterVolume(volume);
@@ -30,6 +34,11 @@ export function MasterOutput({ savedLocally }: { savedLocally: boolean }) {
         PEAK {peak > 0 ? `${(20 * Math.log10(peak)).toFixed(1)} dBFS` : '−∞'}
       </span>
       {savedLocally && <span aria-label="Saved locally" className="text-emerald-400 text-[9px]">SAVED LOCALLY</span>}
+      {keep === 'kept' && <span aria-label="Storage kept by the browser" title="The browser has agreed to keep your samples and projects." className="text-emerald-400 text-[9px]">KEPT</span>}
+      {keep === 'may-clear' && (
+        <span aria-label="Browser may clear storage" title="Safari may delete stored samples and projects after weeks without a visit. Add SP-M8x to the Home Screen to keep them."
+          className="text-amber-300 text-[9px]">MAY CLEAR</span>
+      )}
     </div>
   );
 }
