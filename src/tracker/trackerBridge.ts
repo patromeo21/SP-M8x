@@ -3,6 +3,7 @@
  * trackerBridge.ts — Connects Tracker Playhead Steps to Sampler Audio Triggers
  */
 
+import { mergeSendFx, sendFxCommands, type SendFxChange } from '../fx/sendDelay';
 import { toHex } from '../components/hex';
 import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
@@ -656,6 +657,9 @@ export class TrackerBridge {
     // T2c: no tick repeats this step (RMX let go, a step mode, or stopped): drop the repeat voices.
     if (!rmxScope?.hitTicks) this.clearRmxRepeats();
 
+    // T3b: delay commands on this step, across tracks; the first track wins per setting.
+    let stepSendFx: SendFxChange | undefined;
+
     for (let trackIdx = 0; trackIdx < pattern.tracks.length; trackIdx++) {
       const track = pattern.tracks[trackIdx];
       if (!track || !allowedTracks.has(track.id)) continue;
@@ -676,6 +680,11 @@ export class TrackerBridge {
       const fxThisLoop = nth === undefined || nthPasses(nth, pass);
       const random = seededRandom(seed, pass, track.id, effectiveStepIdx);
       const step = applyRandom(fxThisLoop ? stored : withoutFx(stored), random);
+      const sendFx = sendFxCommands([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]);
+      if (sendFx) {
+        if (stepSendFx) mergeSendFx(stepSendFx, sendFx);
+        else stepSendFx = sendFx;
+      }
       const events = Array.isArray(step.events) && !fxThisLoop
         ? step.events.map((ev) => withoutFx(ev as BridgeStepEvent))
         : step.events;
@@ -708,6 +717,7 @@ export class TrackerBridge {
       }
       this.fireStep(step, events, stepTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
     }
+    if (stepSendFx) audioEngine.scheduleSendDelayChange(stepSendFx, stepTime);
   }
 }
 

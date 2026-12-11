@@ -5,6 +5,7 @@
 import { audioEngine } from '../audio/audioEngine';
 import { projectController, type ProjectState } from '../project/projectController';
 import { DEFAULT_SEND_DELAY } from './sendDelay';
+import { trackerEngine } from '../tracker/trackerEngine';
 
 export function startSendDelaySync(): () => void {
   let lastKey = '';
@@ -20,5 +21,8 @@ export function startSendDelaySync(): () => void {
     }
   };
   apply(projectController.getState());
-  return projectController.subscribe(apply);
+  const unsubscribeProject = projectController.subscribe(apply);
+  // T3b: STOP returns the delay to the MIXER values (delay commands are performance moves).
+  const unsubscribeStop = trackerEngine.subscribeStopRequest(() => audioEngine.resetSendDelay());
+  return () => { unsubscribeProject(); unsubscribeStop(); };
 }

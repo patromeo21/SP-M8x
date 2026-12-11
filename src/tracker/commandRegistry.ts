@@ -8,7 +8,7 @@
  * stay `available: false` so the pickers never offer something that does nothing.
  */
 
-export type CommandGroup = 'Sound' | 'Mod' | 'Note' | 'Flow' | 'Variation' | 'Throws' | 'Chops';
+export type CommandGroup = 'Sound' | 'Mod' | 'Note' | 'Flow' | 'Variation' | 'Throws' | 'Chops' | 'Send';
 export type CommandScope = 'track' | 'voice';
 export type CommandMode = 'relative' | 'absolute';
 export type CommandPlace = 'phrase' | 'table' | 'both';
@@ -38,7 +38,7 @@ export interface CommandInfo {
   showsFrom0?: boolean;
 }
 
-const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Variation', 'Chops', 'Flow'];
+const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Send', 'Variation', 'Chops', 'Flow'];
 
 export const COMMANDS: readonly CommandInfo[] = [
   // Built today.
@@ -81,6 +81,13 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'LOP', name: 'Loop point', group: 'Chops', help: 'Moves the loop point inside what plays (for loop PLY modes).', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'PLY', name: 'Play mode', group: 'Chops', help: 'Direction for this hit: 0 fwd, 1 rev, 2 fwd loop, 3 rev loop.', min: 0, max: 3, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'DJC', name: 'DJ filter', group: 'Throws', help: 'DJ filter: below centre low-pass, above centre high-pass.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
+  // Stage 5 T3b: the shared delay send, song-wide (M8 Mixer & Effects commands; XDL / XDR are ours).
+  // They set the value at their row and last until changed; STOP returns to the MIXER values.
+  { code: 'VDE', name: 'Delay volume', group: 'Send', help: 'Sets the delay return volume (MIXER RETURN) for the song. STOP goes back to MIXER.', min: 0, max: 255, defaultValue: 0xC0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'XDF', name: 'Delay feedback', group: 'Send', help: 'Delay feedback: 00 one echo each side, FF long tails. STOP goes back to MIXER.', min: 0, max: 255, defaultValue: 0x60, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'XDT', name: 'Delay time', group: 'Send', valueKind: 'xy', help: 'Delay time in whole beats: X left, Y right (21 = 2 beats left, 1 right).', min: 0, max: 255, defaultValue: 0x11, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'XDL', name: 'Delay time left', group: 'Send', help: 'Left delay time like MIXER TIME L: beats, then sixteenths (0C = dotted eighth).', min: 0, max: 255, defaultValue: 0x0C, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'XDR', name: 'Delay time right', group: 'Send', help: 'Right delay time like MIXER TIME R: beats, then sixteenths (08 = eighth).', min: 0, max: 255, defaultValue: 0x08, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'XRZ', name: 'Reverb freeze', group: 'Throws', help: 'Freezes the reverb tail.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
 ];
 

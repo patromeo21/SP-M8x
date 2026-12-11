@@ -3,7 +3,7 @@
  * audioEngine.ts — Single Web Audio API authority, polyphonic voice manager, and scheduled playback
  */
 
-import { DEFAULT_SEND_DELAY, SendDelay, normalizeSendDelay, sendLevelGain, type SendDelaySettings } from '../fx/sendDelay';
+import { DEFAULT_SEND_DELAY, SendDelay, normalizeSendDelay, sendLevelGain, type SendDelaySettings, type SendFxChange } from '../fx/sendDelay';
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
 import {
@@ -126,6 +126,8 @@ export interface VoiceModulation {
   retrigger?: { every: number; ramp: number; within: number };
   /** Table EA/LA/ET/LT rows (Stage 4.4e-5): folded into the mod curves before the note starts. */
   mod?: ModRowCommand[];
+  /** Table VDE / XDF / XDT / XDL / XDR rows (Stage 5 T3b): the shared delay at that row. */
+  sendFx?: SendFxChange;
 }
 
 const normalizePadKey = (padId: string | number): string => String(padId);
@@ -168,6 +170,8 @@ class AudioEngine {
   /** Stage 5 T3: the shared delay send and each pad's DEL send (0-255). */
   private sendDelay: SendDelay | null = null;
   private sendDelaySettings: SendDelaySettings = { ...DEFAULT_SEND_DELAY };
+  /** T3b: the delay as phrase/table commands have left it; back to the MIXER values on STOP. */
+  private liveSendDelay: SendDelaySettings = { ...DEFAULT_SEND_DELAY };
   private sendDelayBpm = 120;
   private readonly padDelaySends = new Map<string, number>();
   private macroFxControls: MacroFxControls = {
@@ -266,7 +270,8 @@ class AudioEngine {
       }
       // T3: one shared delay send; its return joins MST before MST's punch-ins.
       this.sendDelay = new SendDelay(this.ctx, master.input);
-      this.sendDelay.apply(this.sendDelaySettings, this.sendDelayBpm, this.ctx.currentTime, true);
+      this.liveSendDelay = { ...this.sendDelaySettings };
+      this.sendDelay.apply(this.liveSendDelay, this.sendDelayBpm, this.ctx.currentTime, true);
       this.fxPool = new VoiceFxPool(this.ctx, [
         this.macroBuses.A.input,
         this.macroBuses.B.input,
@@ -801,6 +806,12 @@ class AudioEngine {
       this.fxPool.applyTableOpcode(slot, options.fx2, targetGainTime);
     }
     const modulation = [...(options.modulation ?? [])].sort((a, b) => a.offset - b.offset);
+    // T3b: table delay commands move the shared delay at their row (song-wide, not this voice).
+    for (const change of modulation) {
+      if (change.sendFx && Number.isFinite(change.offset) && change.offset >= 0) {
+        this.scheduleSendDelayChange(change.sendFx, targetGainTime + change.offset);
+      }
+    }
     if (options.bend) {
       const pitchChange = modulation.find((change) =>
         Number.isFinite(change.offset) && change.offset >= 0 &&
@@ -1340,9 +1351,30 @@ class AudioEngine {
 
   /** T3: the shared delay's TIME L:R, FEEDBACK and RETURN, at this tempo. */
   public setSendDelay(settings: SendDelaySettings, bpm: number): void {
+    const previous = this.sendDelaySettings;
     this.sendDelaySettings = normalizeSendDelay(settings);
     if (Number.isFinite(bpm) && bpm > 0) this.sendDelayBpm = bpm;
-    if (this.sendDelay && this.ctx) this.sendDelay.apply(this.sendDelaySettings, this.sendDelayBpm, this.ctx.currentTime);
+    // A MIXER edit moves those settings now; settings commands changed and the MIXER did not stay.
+    for (const key of ['timeL', 'timeR', 'feedback', 'ret'] as const) {
+      if (this.sendDelaySettings[key] !== previous[key]) this.liveSendDelay[key] = this.sendDelaySettings[key];
+    }
+    if (this.sendDelay && this.ctx) this.sendDelay.apply(this.liveSendDelay, this.sendDelayBpm, this.ctx.currentTime);
+  }
+
+  /** T3b: VDE / XDF / XDT / XDL / XDR from a phrase or table row, at that row's time. */
+  public scheduleSendDelayChange(change: SendFxChange, time: number): void {
+    for (const key of ['timeL', 'timeR', 'feedback', 'ret'] as const) {
+      const value = change[key];
+      if (value !== undefined && Number.isFinite(value)) this.liveSendDelay[key] = Math.max(0, Math.min(255, Math.round(value)));
+    }
+    if (!this.sendDelay || !this.ctx) return;
+    this.sendDelay.apply(this.liveSendDelay, this.sendDelayBpm, Math.max(time, this.ctx.currentTime));
+  }
+
+  /** T3b: STOP returns the delay to the MIXER values. */
+  public resetSendDelay(): void {
+    this.liveSendDelay = { ...this.sendDelaySettings };
+    if (this.sendDelay && this.ctx) this.sendDelay.apply(this.liveSendDelay, this.sendDelayBpm, this.ctx.currentTime);
   }
 
   public setPadPan(padId: string, pan: number): void {

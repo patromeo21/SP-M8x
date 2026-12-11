@@ -5,6 +5,7 @@
  * Shared by the phrase player and live pads so both read tables the same way.
  */
 
+import { sendFxCommands } from '../fx/sendDelay';
 import type { PunchInCommand, VoiceModulation } from '../audio/audioEngine';
 import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
@@ -177,12 +178,13 @@ export function tableRowToModulation(
   const sound = soundOffsets([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]]);
   const retrigger = noteCommands.find((command) => command?.code === 'RET');
   const mod = modCommands([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]], tickSeconds);
+  const sendFx = sendFxCommands([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]]);
   const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
   const volume =
     typeof row.volume === 'number' && Number.isFinite(row.volume)
       ? Math.max(0, Math.min(1, row.volume / 127))
       : undefined;
-  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill && !sound && !retrigger && mod.length === 0) {
+  if (fx === undefined && fx2 === undefined && punchIn === undefined && semitoneOffset === undefined && volume === undefined && !noteOff && !kill && !sound && !retrigger && mod.length === 0 && !sendFx) {
     return null;
   }
   const tickOffset = clampSubTickOffset(row.subTickOffset);
@@ -197,6 +199,7 @@ export function tableRowToModulation(
     ...(noteOff ? { noteOffAfter: noteOff.value * tickSeconds } : {}),
     ...(kill ? { killAfter: kill.value * tickSeconds } : {}),
     ...(sound ? { sound } : {}),
+    ...(sendFx ? { sendFx } : {}),
     ...(retrigger ? { retrigger: { every: (retrigger.value & 15) * tickSeconds, ramp: retrigger.value >> 4, within: 0 } } : {}),
     ...(mod.length > 0 ? { mod } : {}),
   };

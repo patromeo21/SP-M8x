@@ -72,6 +72,48 @@ export function normalizeSendDelay(value: SendDelaySettings): SendDelaySettings 
   return { timeL: byte(value.timeL), timeR: byte(value.timeR), feedback: byte(value.feedback), ret: byte(value.ret) };
 }
 
+/** T3b: a change some phrase or table commands make to the delay (unset keys stay as they are). */
+export type SendFxChange = Partial<SendDelaySettings>;
+
+/** The delay commands (M8 VDE, XDF, XDT; XDL / XDR are SP-M8x's fine-time additions). */
+export const SEND_FX_CODES: ReadonlySet<string> = new Set(['VDE', 'XDF', 'XDT', 'XDL', 'XDR']);
+
+/**
+ * The delay change in a row's lanes (FX1, FX2, FX3 order). FX1 wins per setting: XDL in FX1 and
+ * XDT in FX2 set the left time from XDL and only the right time from XDT. XDT XY sets whole beats
+ * (X left, Y right: "21" = 2 beats left, 1 beat right; 0 plays as one sixteenth), our reading of the
+ * M8's "large increments". XDL / XDR take the MIXER's full TIME format.
+ */
+export function sendFxCommands(cells: readonly (readonly [unknown, unknown])[]): SendFxChange | undefined {
+  const change: SendFxChange = {};
+  let found = false;
+  const set = (key: keyof SendDelaySettings, value: number) => {
+    if (change[key] !== undefined) return;
+    change[key] = byte(value);
+    found = true;
+  };
+  for (const [code, raw] of cells) {
+    if (typeof code !== 'string' || typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+    if (code === 'VDE') set('ret', raw);
+    else if (code === 'XDF') set('feedback', raw);
+    else if (code === 'XDL') set('timeL', raw);
+    else if (code === 'XDR') set('timeR', raw);
+    else if (code === 'XDT') {
+      const value = byte(raw);
+      set('timeL', (value >> 4) << 4);
+      set('timeR', (value & 0x0f) << 4);
+    }
+  }
+  return found ? change : undefined;
+}
+
+/** Adds `from` into `into` where `into` has no value yet (the first track on a step wins). */
+export function mergeSendFx(into: SendFxChange, from: SendFxChange): void {
+  for (const key of ['timeL', 'timeR', 'feedback', 'ret'] as const) {
+    if (into[key] === undefined && from[key] !== undefined) into[key] = from[key];
+  }
+}
+
 export class SendDelay {
   /** Mono send input: every pad's DEL send connects here. */
   public readonly input: GainNode;
