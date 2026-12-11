@@ -1,3 +1,4 @@
+import { SendDelayPanel } from '../fx/SendDelayPanel';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { setDisplaySubtick, useDisplaySubtick } from '../tracker/subtickReadout';
 import { SamplerWorkspace } from '../sampler/SamplerWorkspace';
@@ -641,6 +642,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <section className="workspace-secondary flex-1 p-4 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl">
             <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
             {currentTab === 'song' ? <SongArrangementView isPlaying={playing} currentStep={visibleStep} /> : (
+              <>
               <div className="mixer-tracks flex gap-4 mt-4">
                 {(projectController.getState().settings.trackVolumes ?? Array.from({ length: 8 }, () => 1)).map((volume, index) => (
                   <label key={index} className="flex flex-col gap-2 text-xs">TRACK {index + 1}
@@ -650,6 +652,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
                   </label>
                 ))}
               </div>
+              <SendDelayPanel />
+              </>
             )}
           </section>
         )}

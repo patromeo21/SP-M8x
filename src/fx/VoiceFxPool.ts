@@ -23,6 +23,8 @@ export interface VoiceFxSlot {
   dryGain: GainNode;
   wetGain: GainNode;
   trackGain: GainNode;
+  /** Stage 5 T3: the pad's DEL send into the shared delay (after track volume). 0 = no echo. */
+  sendGain: GainNode;
   busGains: [GainNode, GainNode];
   panner: StereoPannerNode;
   filter: BiquadFilterNode;
@@ -107,7 +109,7 @@ export class VoiceFxPool {
 
   private readonly context: AudioContext;
 
-  constructor(context: AudioContext, destinations: [AudioNode, AudioNode]) {
+  constructor(context: AudioContext, destinations: [AudioNode, AudioNode], sendDestination?: AudioNode) {
     this.context = context;
     this.slots = Array.from({ length: 32 }, () => {
       const voiceGain = context.createGain();
@@ -118,6 +120,7 @@ export class VoiceFxPool {
       const dryGain = context.createGain();
       const wetGain = context.createGain();
       const trackGain = context.createGain();
+      const sendGain = context.createGain();
       const busGains: [GainNode, GainNode] = [context.createGain(), context.createGain()];
       const filter = context.createBiquadFilter();
       const shaper = context.createWaveShaper();
@@ -150,6 +153,8 @@ export class VoiceFxPool {
       wetGain.connect(trackGain);
       trackGain.connect(busGains[0]).connect(destinations[0]);
       trackGain.connect(busGains[1]).connect(destinations[1]);
+      sendGain.gain.value = 0;
+      if (sendDestination) trackGain.connect(sendGain).connect(sendDestination);
       delay.connect(feedbackGain).connect(delay);
 
       return {
@@ -161,6 +166,7 @@ export class VoiceFxPool {
         dryGain,
         wetGain,
         trackGain,
+        sendGain,
         busGains,
         filter,
         delay,

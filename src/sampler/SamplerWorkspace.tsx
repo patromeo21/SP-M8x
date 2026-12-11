@@ -541,6 +541,14 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 }}
               />
             </label>
+            <label className="flex items-center gap-2 min-w-0" title="DEL send: how much of this pad goes to the shared delay (00 = none). Set the delay itself in MIXER.">
+              <span className="w-24 shrink-0 whitespace-nowrap">DEL SEND</span>
+              {/* T3: drag plays live; the project saves once when the edit ends. */}
+              <NudgeValue label="Selected pad delay send" value={selectedInstrument?.delaySend ?? 0} min={0} max={255} digits={2} defaultValue={0}
+                onChange={(value) => soundTargets.forEach((padId) => audioEngine.setPadDelaySend(padId, value))}
+                onEditEnd={(value) => soundTargets.forEach((padId) => projectController.setPadDelaySend(padId, value))}
+                onReset={() => soundTargets.forEach((padId) => { audioEngine.setPadDelaySend(padId, 0); projectController.setPadDelaySend(padId, 0); })} />
+            </label>
           </div>
         )}
         {ahdsrOpen && (

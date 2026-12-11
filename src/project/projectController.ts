@@ -3,6 +3,7 @@
  * projectController.ts — Single Source of Truth for Global State & Hybrid Persistence
  */
 
+import { DEFAULT_SEND_DELAY, isSendDelaySettings, normalizeSendDelay, type SendDelaySettings } from '../fx/sendDelay';
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
@@ -37,6 +38,7 @@ import {
   validateModSlot,
   validatePan,
   validateResonance,
+  validateDelaySend,
   migrateTableStart,
   validateTableLength,
   FREE_TABLE_BASE as POOL_FREE_TABLE_BASE,
@@ -217,6 +219,8 @@ export interface ProjectSettings {
   trackVolumes?: number[];
   padTrackDefaults?: 'bank-pairs-v1';
   fxControls?: MacroFxControls;
+  /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
+  sendDelay?: SendDelaySettings;
 }
 
 export interface ControlAll {
@@ -480,6 +484,15 @@ function migrateProject(state: ProjectState): boolean {
     throw new Error('Invalid project state.');
   }
   let changed = false;
+  const sendDelay = state.settings.sendDelay;
+  if (!isSendDelaySettings(sendDelay)) {
+    state.settings.sendDelay = { ...DEFAULT_SEND_DELAY };
+    changed = true;
+  } else {
+    const normalized = normalizeSendDelay(sendDelay);
+    if ((['timeL', 'timeR', 'feedback', 'ret'] as const).some((key) => normalized[key] !== sendDelay[key])) changed = true;
+    state.settings.sendDelay = normalized;
+  }
   const controls = state.settings.fxControls;
   const controlEffects = ['filterDrive', 'lofi', 'chorus'] as const;
   if (!isMacroFxControls(controls)) {
@@ -905,6 +918,7 @@ class ProjectController {
           lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
           chorus: [...DEFAULT_MACRO_FX_CONTROLS.chorus],
         },
+        sendDelay: { ...DEFAULT_SEND_DELAY },
       },
       sampler: { pads: initialPads, instruments, padInstruments },
       tracker: {
@@ -942,6 +956,33 @@ class ProjectController {
   public hasSaveError(): boolean { return this.saveFailed; }
   public isReadOnly(): boolean { return this.readOnly; }
   public getState(): ProjectState { return this.state; }
+  public getSendDelay(): SendDelaySettings {
+    return this.state.settings.sendDelay ?? { ...DEFAULT_SEND_DELAY };
+  }
+
+  /** T3: one shared delay setting (whole byte 0-255); not part of undo, like the CTRL knobs. */
+  public setSendDelay(key: keyof SendDelaySettings, value: number): void {
+    this.assertWritable();
+    if (!(['timeL', 'timeR', 'feedback', 'ret'] as const).includes(key)) throw new Error('Invalid delay setting.');
+    if (!Number.isInteger(value) || value < 0 || value > 255) throw new RangeError('Delay settings run 0-255.');
+    const current = this.getSendDelay();
+    if (current[key] === value) return;
+    this.state.settings.sendDelay = { ...current, [key]: value };
+    this.notify(false);
+  }
+
+  /** T3: a pad's DEL send (0-255) on its instrument; linked pads share it. */
+  public setPadDelaySend(padId: string, send: number): void {
+    this.assertWritable();
+    if (!this.state.sampler.pads[padId]) throw new Error('Invalid pad ID.');
+    validateDelaySend(send);
+    const instrument = this.getPadInstrument(padId);
+    if (instrument.delaySend === send) return;
+    instrument.delaySend = send;
+    // Sound settings are not undone (see restoreSnapshot), so this adds no undo step.
+    this.notify(false);
+  }
+
   public getMacroFxControls(): MacroFxControls {
     const controls = this.state.settings.fxControls;
     return controls ?? {

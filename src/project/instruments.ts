@@ -240,6 +240,8 @@ export interface Instrument {
   tableTic: number;
   /** The instrument's own table, created when first edited (Stage 4.4a). */
   table: InstrumentTable | null;
+  /** DEL send to the shared delay, 0-255 (M8 instrument DEL send; Stage 5 T3). 0 = no echo. */
+  delaySend: number;
 }
 
 export function isValidInstrumentId(id: unknown): id is number {
@@ -267,7 +269,14 @@ export function createInstrument(id: number, from: Partial<Omit<Instrument, 'id'
     modSlots: from.modSlots ? from.modSlots.map(validateModSlot) : Array.from({ length: MOD_SLOT_COUNT }, createModSlot),
     tableTic: from.tableTic ?? TABLE_TIC_RANGE.min,
     table: from.table ? validateInstrumentTable(from.table) : null,
+    delaySend: from.delaySend ?? 0,
   };
+}
+
+export function validateDelaySend(send: unknown): asserts send is number {
+  if (typeof send !== 'number' || !Number.isInteger(send) || send < 0 || send > 255) {
+    throw new Error('DEL send must be a whole number from 0 to 255.');
+  }
 }
 
 export function validateTableTic(tic: unknown): asserts tic is number {
@@ -362,9 +371,12 @@ export function sanitizeInstrument(raw: unknown, id: number): Instrument {
   const tableTic = value.tableTic ?? TABLE_TIC_RANGE.min;
   validateTableTic(tableTic);
   const table = value.table == null ? null : validateInstrumentTable(value.table);
+  // Instruments saved before T3 have no DEL send: 00, so old projects sound the same.
+  const delaySend = value.delaySend ?? 0;
+  validateDelaySend(delaySend);
   return {
     id, name: value.name, volume, adsr: normalizeAHDSR(value.adsr ?? createDefaultAHDSRParams()), fineTune, pan,
-    lowpassHz, highpassHz, resonance, modSlots: rawSlots.map(validateModSlot), tableTic, table,
+    lowpassHz, highpassHz, resonance, modSlots: rawSlots.map(validateModSlot), tableTic, table, delaySend,
   };
 }
 

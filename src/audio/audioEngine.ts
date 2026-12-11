@@ -3,6 +3,7 @@
  * audioEngine.ts — Single Web Audio API authority, polyphonic voice manager, and scheduled playback
  */
 
+import { DEFAULT_SEND_DELAY, SendDelay, normalizeSendDelay, sendLevelGain, type SendDelaySettings } from '../fx/sendDelay';
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
 import {
@@ -164,6 +165,11 @@ class AudioEngine {
   private overloadListeners = new Set<(message: string) => void>();
   private fxPool: VoiceFxPool | null = null;
   private macroBuses: Record<FxBus, MacroFxBus> | null = null;
+  /** Stage 5 T3: the shared delay send and each pad's DEL send (0-255). */
+  private sendDelay: SendDelay | null = null;
+  private sendDelaySettings: SendDelaySettings = { ...DEFAULT_SEND_DELAY };
+  private sendDelayBpm = 120;
+  private readonly padDelaySends = new Map<string, number>();
   private macroFxControls: MacroFxControls = {
     filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
     lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
@@ -258,10 +264,13 @@ class AudioEngine {
           }
         });
       }
+      // T3: one shared delay send; its return joins MST before MST's punch-ins.
+      this.sendDelay = new SendDelay(this.ctx, master.input);
+      this.sendDelay.apply(this.sendDelaySettings, this.sendDelayBpm, this.ctx.currentTime, true);
       this.fxPool = new VoiceFxPool(this.ctx, [
         this.macroBuses.A.input,
         this.macroBuses.B.input,
-      ]);
+      ], this.sendDelay.input);
     }
 
     const state: string = this.ctx.state;
@@ -732,6 +741,8 @@ class AudioEngine {
       targetGainTime,
     );
     this.setSlotBus(slot, trackIndex, targetGainTime);
+    holdAudioParam(slot.sendGain.gain, targetGainTime);
+    slot.sendGain.gain.setValueAtTime(sendLevelGain(this.padDelaySends.get(normalizePadKey(padId)) ?? 0), targetGainTime);
     slot.panner.pan.setValueAtTime(clamp(options.pan ?? 0, -1, 1), targetGainTime);
     const source = context.createBufferSource();
     const composedReverse = reverseIntroLoop
@@ -1310,6 +1321,30 @@ class AudioEngine {
   }
 
   /** Live pan change for a pad's sounding voices; new notes take it from the instrument. */
+  /** T3: a pad's DEL send (0-255); notes already ringing glide to it. */
+  public setPadDelaySend(padId: string, send: number): void {
+    if (!Number.isFinite(send)) throw new Error('Invalid DEL send.');
+    const key = normalizePadKey(padId);
+    const value = Math.max(0, Math.min(255, Math.round(send)));
+    if (this.padDelaySends.get(key) === value) return;
+    this.padDelaySends.set(key, value);
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return;
+    for (const voice of this.activeVoices.values()) {
+      if (voice.padId !== key || voice.slot.generationId !== voice.generationId) continue;
+      const time = Math.max(now, voice.startTime);
+      holdAudioParam(voice.slot.sendGain.gain, time);
+      voice.slot.sendGain.gain.setTargetAtTime(sendLevelGain(value), time, 0.005);
+    }
+  }
+
+  /** T3: the shared delay's TIME L:R, FEEDBACK and RETURN, at this tempo. */
+  public setSendDelay(settings: SendDelaySettings, bpm: number): void {
+    this.sendDelaySettings = normalizeSendDelay(settings);
+    if (Number.isFinite(bpm) && bpm > 0) this.sendDelayBpm = bpm;
+    if (this.sendDelay && this.ctx) this.sendDelay.apply(this.sendDelaySettings, this.sendDelayBpm, this.ctx.currentTime);
+  }
+
   public setPadPan(padId: string, pan: number): void {
     if (!Number.isFinite(pan)) throw new Error('Invalid pad pan.');
     const value = clamp(pan, -1, 1);

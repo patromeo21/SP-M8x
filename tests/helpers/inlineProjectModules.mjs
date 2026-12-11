@@ -41,5 +41,6 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../tracker/padEraseAndClear'", `'${dataUrl(padEraseAndClear)}'`)
     .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
     .replace("'../fx/fxEngine'", `'${dataUrl(fxEngine)}'`)
+    .replace("'../fx/sendDelay'", `'${dataUrl(compileSrc('fx/sendDelay.ts'))}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }
