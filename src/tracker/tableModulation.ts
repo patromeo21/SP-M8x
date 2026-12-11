@@ -64,10 +64,13 @@ const SOUND_FIELD: Record<string, [keyof SoundOffsets, number]> = {
 export function soundOffsets(cells: readonly (readonly [unknown, unknown])[]): SoundOffsets | undefined {
   const total: SoundOffsets = {};
   let found = false;
+  // M8 order (S2): the first lane holding a code wins; a repeat in a later lane is ignored, not added.
+  const seen = new Set<string>();
   for (const [rawCode, rawValue] of cells) {
     // An old FL cell plays as LPF (Stage 4.4e-6a).
     const { code, value: raw } = renameFxCell(rawCode, rawValue);
-    if (typeof code !== 'string' || !(code in SOUND_LIMITS)) continue;
+    if (typeof code !== 'string' || !(code in SOUND_LIMITS) || seen.has(code)) continue;
+    seen.add(code);
     const limit = SOUND_LIMITS[code];
     const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, Math.round(raw))) : 0;
     const [field, scale] = SOUND_FIELD[code];
@@ -90,10 +93,13 @@ export function isModCommandCode(code: unknown): boolean {
 /** The mod commands among (code, value) pairs; several for one slot in a row add up. */
 export function modCommands(cells: readonly (readonly [unknown, unknown])[], tickSeconds: number): ModRowCommand[] {
   const commands: ModRowCommand[] = [];
+  // M8 order (S2): the first lane holding a code wins.
+  const seen = new Set<string>();
   for (const [code, raw] of cells) {
-    if (typeof code !== 'string') continue;
+    if (typeof code !== 'string' || seen.has(code)) continue;
     const match = MOD_CODE.exec(code);
     if (!match) continue;
+    seen.add(code);
     const slot = Number(match[2]) - 1;
     const kind = match[1][0] === 'E' ? 'env' : 'lfo';
     const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
@@ -128,6 +134,11 @@ function normalizePunchInFxCode(raw: unknown): PunchInSlotFxCode | undefined {
   return typeof renamed === 'string' && PUNCH_IN_CODES.has(renamed) ? (renamed as PunchInSlotFxCode) : undefined;
 }
 
+/** M8 order (S2): drop a later lane's voice FX when an earlier lane already holds the same code. */
+export function firstLaneOnly(earlier: VoiceFxCommand | undefined, later: VoiceFxCommand | undefined): VoiceFxCommand | undefined {
+  return later && earlier && later.code === earlier.code ? undefined : later;
+}
+
 export function toVoiceFxCommand(rawCode: unknown, rawValue: unknown): VoiceFxCommand | undefined {
   const code = normalizeVoiceFxCode(rawCode);
   if (!code) return undefined;
@@ -156,7 +167,8 @@ export function tableRowToModulation(
   // RND (Stage 4.4e-6c) wobbles the cell to its left on each visit; without a roll source it does nothing.
   const row = random ? applyRandom(rawRow, random) : rawRow;
   const fx = toVoiceFxCommand(row.fx, row.fxValue);
-  const fx2 = toVoiceFxCommand(row.fx2, row.fx2Value);
+  // M8 order (S2): the same voice FX in FX1 and FX2 plays FX1's only.
+  const fx2 = firstLaneOnly(fx, toVoiceFxCommand(row.fx2, row.fx2Value));
   const punchIn = toPunchInCommand(row.fx3, row.fx3Value);
   // OFF and KIL in a table row end the note XX ticks after that row (Stage 4.4e-3).
   const noteCommands = [toNoteCommand(row.fx, row.fxValue), toNoteCommand(row.fx2, row.fx2Value), toNoteCommand(row.fx3, row.fx3Value)];

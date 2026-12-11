@@ -493,7 +493,7 @@ test('table OFF/KIL rows end the note; PS keeps negative slides; note values are
 
 test('sound commands add up: phrase values shift the hit, table rows carry only what they name (Stage 4.4e-4)', () => {
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'PIT', fxValue: 7, fx2: 'PIT', fx2Value: 5, fx3: 'LPF', fx3Value: -127 }, 0, 0.01);
-  assert.deepEqual(change.sound, { semitones: 12, lowpassOctaves: -4 }, 'two PITs stack; LPF -127 is 4 octaves down; nothing else is set');
+  assert.deepEqual(change.sound, { semitones: 7, lowpassOctaves: -4 }, 'two PITs: FX1 wins (M8 order, S2 2026-12-10); LPF -127 is 4 octaves down; nothing else is set');
   const originals = {
     getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
     getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
@@ -533,8 +533,8 @@ test('table DEL holds a column; table RET re-hits within its row (Stage 4.4e-4)'
 test('mod commands: EA/LA/ET/LT are saved and table rows carry them; phrase EA adds to the slot (Stage 4.4e-5)', async () => {
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'EA2', fxValue: -30, fx2: 'LT4', fx2Value: 8, fx3: 'EA2', fx3Value: 10 }, 0.1, 0.01);
   assert.deepEqual(change.mod.map((m) => ({ ...m, ...(m.restartAfter !== undefined ? { restartAfter: +m.restartAfter.toFixed(4) } : {}) })), [
-    { slot: 1, kind: 'env', amount: -30 }, { slot: 3, kind: 'lfo', restartAfter: 0.08 }, { slot: 1, kind: 'env', amount: 10 },
-  ]);
+    { slot: 1, kind: 'env', amount: -30 }, { slot: 3, kind: 'lfo', restartAfter: 0.08 },
+  ], 'EA2 in FX1 and FX3: FX1 wins (M8 order, S2 2026-12-10)');
   projectController.updatePadTableStep('D4', 1, { fx: 'EA1', fxValue: -250, fx3: 'ET1', fx3Value: 300 });
   const saved = projectController.getPadInstrumentTable('D4').steps[1];
   assert.deepEqual([saved.fx, saved.fxValue, saved.fx3, saved.fx3Value], ['EA1', -100, 'ET1', 255], 'EA clamps to ±100, ET to 0-255');

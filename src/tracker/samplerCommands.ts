@@ -21,11 +21,16 @@ export interface SamplerCommands {
 
 const clampInt = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
 
-/** The sampler commands among (code, value) pairs; the last of each code wins. */
+/**
+ * The sampler commands among (code, value) pairs, in lane order (FX1, FX2, FX3).
+ * M8 order (S2, owner decision 2026-12-09): the first lane holding a code wins; later copies are ignored.
+ */
 export function samplerCommands(cells: readonly (readonly [unknown, unknown])[]): SamplerCommands {
   const commands: SamplerCommands = {};
+  const seen = new Set<string>();
   for (const [code, raw] of cells) {
-    if (typeof code !== 'string') continue;
+    if (typeof code !== 'string' || seen.has(code)) continue;
+    seen.add(code);
     const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
     if (code === 'SLI') commands.sli = clampInt(value ?? 1, 1, 128);
     else if (code === 'STA') commands.sta = clampInt(value ?? 0, 0, 255);

@@ -1863,10 +1863,11 @@ class ProjectController {
     const typedPrimary = !previous.events?.length && previous.instrumentId !== null &&
       Boolean(previous.note) && previous.note !== '---' && previous.note !== 'OFF';
     const events: StepEvent[] = previous.events?.length ? [...previous.events] : typedPrimary && seed ? [seed] : [];
+    // M8 order (S2): FX1 wins when SLI is in more than one lane.
     const sliceOf = (item: StepEvent) =>
-      item.fx3 === 'SLI' ? item.fx3Value ?? 1 :
+      item.fx === 'SLI' ? item.fxValue ?? 1 :
       item.fx2 === 'SLI' ? item.fx2Value ?? 1 :
-      item.fx === 'SLI' ? item.fxValue ?? 1 : item.sliceIndex;
+      item.fx3 === 'SLI' ? item.fx3Value ?? 1 : item.sliceIndex;
     const same = events.findIndex((item) =>
       item !== seed && item.padId === event.padId && item.note === event.note && sliceOf(item) === sliceOf(event));
     if (same >= 0) events[same] = event;
