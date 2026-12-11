@@ -1621,6 +1621,26 @@ class ProjectController {
     if (changed) this.notify();
   }
 
+  /**
+   * S5 (owner request 2026-12-11): clearing a step clears its whole row: note, instrument, volume,
+   * SUB, TBL/X, FX1-FX3 with their values, COND and any stacked hits. One undo step.
+   */
+  public clearStepRows(patternIndex: number, stepIndices: readonly number[], trackIndex = 0): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    stepIndices.forEach((index) => this.validateStepIndex(patternIndex, index));
+    let changed = false;
+    for (const index of new Set(stepIndices)) {
+      const step = track.steps[index];
+      const empty = step.note === '---' && step.instrumentId === null &&
+        (Object.keys(step) as (keyof TrackerStepItem)[]).every((key) => key === 'note' || key === 'instrumentId' || step[key] === undefined);
+      if (empty) continue;
+      track.steps[index] = { note: '---', instrumentId: null };
+      changed = true;
+    }
+    if (changed) this.notify();
+  }
+
   public erasePadAtStep(
     patternIndex: number,
     stepIndex: number,

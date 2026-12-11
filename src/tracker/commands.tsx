@@ -29,12 +29,20 @@ export function CommandOptions({ place, column }: { place: 'phrase' | 'table'; c
 
 // The help bar shows the command in the last cell you touched.
 let helpCode: string | null = null;
+/** S5: a plain message (e.g. why a step's red "--" is silent) shown instead of a command. */
+let helpMessage: string | null = null;
 const helpListeners = new Set<() => void>();
 
 export function showCommandHelp(code: string | null | undefined): void {
   const next = code && code !== 'OFF' ? code : null;
-  if (next === helpCode) return;
+  if (next === helpCode && helpMessage === null) return;
   helpCode = next;
+  helpMessage = null;
+  helpListeners.forEach((listener) => listener());
+}
+
+export function showHelpMessage(message: string): void {
+  helpMessage = message;
   helpListeners.forEach((listener) => listener());
 }
 
@@ -51,17 +59,18 @@ export const commandHelpHandlers = { onFocusCapture: helpFromEvent, onChangeCapt
 
 export function CommandHelpLine() {
   const [code, setCode] = useState<string | null>(helpCode);
+  const [message, setMessage] = useState<string | null>(helpMessage);
   useEffect(() => {
-    const listener = () => setCode(helpCode);
+    const listener = () => { setCode(helpCode); setMessage(helpMessage); };
     helpListeners.add(listener);
     return () => { helpListeners.delete(listener); };
   }, []);
   const info = commandInfo(code);
   return (
     <span role="status" aria-label="Command help" className="text-[11px] text-zinc-400 truncate">
-      {info
+      {message ?? (info
         ? `${info.label ?? info.code} ${info.name}: ${info.help}${commandNeedsNote(info.code) ? ' Needs a note on its step.' : ''}`
-        : 'Tap an FX cell to see what its command does.'}
+        : 'Tap an FX cell to see what its command does.')}
     </span>
   );
 }

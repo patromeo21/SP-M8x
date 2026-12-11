@@ -1,4 +1,5 @@
-import { SLICE_PAGES, noteSliceNumber, padSliceNumber, sliceIfPresent, CHR_PARKED } from './sliceMapping';
+import { SLICE_PAGES, noteSliceNumber, padSliceNumber, sliceAtFrame, sliceIfPresent, CHR_PARKED } from './sliceMapping';
+import { audioEngine } from '../audio/audioEngine';
 import { sliceTag } from '../components/hex';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PadBankApi, type PadSlot } from './usePadBank';
@@ -281,6 +282,26 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   ]);
 
   const labelSliceCount = selectedSlot?.sliceMarkers && selectedSlot.sliceMarkers.length >= 2 ? selectedSlot.sliceMarkers.length - 1 : 0;
+  /** S5: with SLI on, the grid shows the selected pad's slices (number on each pad, sounding slice lit). */
+  const sliView = sliActive && effectivePlayMode === 'BANK_64' && labelSliceCount >= 1 && Boolean(selectedSlot?.buffer);
+  const [soundingSlice, setSoundingSlice] = useState<number | null>(null);
+  useEffect(() => {
+    const buffer = selectedSlot?.buffer;
+    const markers = selectedSlot?.sliceMarkers;
+    if (!sliView || !buffer || !markers || !selectedPadId) {
+      setSoundingSlice(null);
+      return undefined;
+    }
+    let frame = 0;
+    const tick = () => {
+      const position = audioEngine.getPadPlaybackPosition(selectedPadId, buffer);
+      const next = position === null ? null : sliceAtFrame(markers, Math.floor(position * buffer.sampleRate));
+      setSoundingSlice((current) => (current === next ? current : next));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [sliView, selectedPadId, selectedSlot?.buffer, selectedSlot?.sliceMarkers]);
   /** Pad corner label: the note, the SLICE NOTES slice, or the SLI slice (blank past the last). */
   const padLabel = (padId: string, idx: number): string => {
     if (effectivePlayMode === 'CHROMATIC_16') {
@@ -401,6 +422,8 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           const linkOwner = padLinks[padId] ?? null;
           const sharedBy = Object.values(padLinks).some((owner) => owner === padId);
           const hasSample = Boolean(slot?.buffer || slot?.sampleKey);
+          const padSlice = sliView ? sliceIfPresent(padSliceNumber(padId, slicePage), labelSliceCount) : null;
+          const sliceLit = padSlice !== null && padSlice === soundingSlice;
           return (
             <button key={padId} type="button"
               onPointerDown={(event) => {
@@ -434,14 +457,23 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 isMarkedForDelete ? 'border-rose-500 bg-rose-950/60 text-rose-200'
                   : isCopySource || isCopyTarget ? 'border-cyan-400 bg-cyan-950/60 text-cyan-200'
                     : isMultiPicked ? 'border-emerald-400 bg-emerald-950/50 text-emerald-100'
+                    : sliView ? (sliceLit ? 'border-cyan-300 bg-cyan-800/70 text-cyan-50'
+                      : padSlice !== null ? 'border-cyan-800 bg-cyan-950/50 text-cyan-100' : 'border-zinc-900 bg-zinc-950/40 text-zinc-700')
                     : isSelected ? 'border-amber-400 bg-zinc-800/90 text-zinc-100'
                       : hasSample ? 'border-zinc-700 bg-zinc-900/90 text-zinc-200' : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
               }`}>
               <div className="flex items-center justify-between text-[9px] font-bold">
                 <span>{padId}</span>
-                <span>{padLabel(padId, idx)}</span>
+                <span>{sliView ? '' : padLabel(padId, idx)}</span>
               </div>
-              <div className="truncate text-[9px] mt-0.5">{slot?.name || `EMPTY ${padId}`}</div>
+              {sliView ? (
+                <div className="text-[13px] font-bold mt-0.5 tabular-nums"
+                  aria-label={padSlice !== null ? `Plays slice ${sliceTag(padSlice)} of ${selectedPadId}` : `Past the last slice of ${selectedPadId}`}>
+                  {padSlice !== null ? sliceTag(padSlice) : '—'}
+                </div>
+              ) : (
+                <div className="truncate text-[9px] mt-0.5">{slot?.name || `EMPTY ${padId}`}</div>
+              )}
               {(linkOwner || sharedBy) && (
                 <div className="text-[8px] font-bold text-violet-300"
                   aria-label={linkOwner ? `${padId} shares ${linkOwner}'s sound` : `Other pads share ${padId}'s sound`}>

@@ -628,8 +628,9 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             </div>
           </div>
         )}
-        {selectedPadSlot?.buffer && selectedPadSlot.sliceMarkers && selectedPadSlot.sliceMarkers.length >= 3 && (
-          // Slice strip (Stage 4.5e): tap a slice to hear it; the sounding slice lights up.
+        {!(effectiveSliActive || selectedPadSliEnabled) &&
+          selectedPadSlot?.buffer && selectedPadSlot.sliceMarkers && selectedPadSlot.sliceMarkers.length >= 3 && (
+          // Slice strip (Stage 4.5e): tap a slice to hear it. S5: hidden with SLI on (the pads take over).
           <SliceStrip
             padId={selectedPadId}
             buffer={selectedPadSlot.buffer}

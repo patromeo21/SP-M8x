@@ -18,10 +18,10 @@ import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { defaultPatternSeed } from './variation';
-import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo } from './commands';
+import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, showHelpMessage } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
-import { plannedSlice } from '../sampler/sliceMapping';
+import { plannedSlice, silentSliceReason } from '../sampler/sliceMapping';
 import { stackEventForPad } from '../sampler/stackEvent';
 import { samplerCommands } from './samplerCommands';
 import { noteToSemitoneOffset } from './trackerBridge';
@@ -359,7 +359,8 @@ function PhraseRows({
     const step = steps[index];
     const active = step && step.instrumentId !== null && step.note !== '---' && step.note !== 'OFF';
     if (active) {
-      projectController.clearStepNotes(patternIndex, [index], trackIndex);
+      // S5: clearing a step clears its whole row (FX, TBL/X, COND and stacked hits too).
+      projectController.clearStepRows(patternIndex, [index], trackIndex);
       onFocusStepPad(index, null);
     } else {
       const padId = focusedPadId ?? instrumentIdToPadId(step?.instrumentId) ?? firstLoadedPad;
@@ -402,11 +403,11 @@ function PhraseRows({
         const stackSummary = step.events && step.events.length > 1
           ? step.events.slice(0, 2).map((ev) => instrumentIdToPadId(ev.instrumentId ?? ev.padId) ?? '?').join('/')
           : stackedPadIds.slice(0, 2).join('/');
-        const sliceForHit = (hitPadId: string | null, note: string, ev?: StepEvent, primary = false) => {
+        const sliceInputs = (hitPadId: string | null, note: string, ev?: StepEvent, primary = false) => {
           const markers = hitPadId ? slots[hitPadId]?.sliceMarkers : undefined;
           const sliceCount = markers && markers.length >= 2 ? markers.length - 1 : 0;
           const realNote = /^[A-G][-#]\d$/i.test(note.trim());
-          return plannedSlice({
+          return {
             commandSlice: samplerCommands([
               [ev?.fx ?? (primary ? step.fx : undefined), ev?.fxValue ?? (primary ? step.fxValue : undefined)],
               [ev?.fx2 ?? (primary ? step.fx2 : undefined), ev?.fx2Value ?? (primary ? step.fx2Value : undefined)],
@@ -416,8 +417,13 @@ function PhraseRows({
             sliceNotes: Boolean(hitPadId && projectController.getState().sampler.pads[hitPadId]?.sliceNotes),
             noteOffset: realNote ? noteToSemitoneOffset(note) : undefined,
             sliceCount,
-          });
+          };
         };
+        const sliceForHit = (hitPadId: string | null, note: string, ev?: StepEvent, primary = false) =>
+          plannedSlice(sliceInputs(hitPadId, note, ev, primary));
+        // S5: tapping a red "--" says why that hit is silent.
+        const explainSilent = (hitPadId: string | null, note: string, ev?: StepEvent, primary = false) =>
+          showHelpMessage(`${hitPadId ?? 'Pad'}: ${silentSliceReason(sliceInputs(hitPadId, note, ev, primary))}`);
         const slice = active ? sliceForHit(padId, step.events?.[0]?.note ?? step.note, step.events?.[0], true) : undefined;
 
         const stackEvents = isPolyStacked && Array.isArray(step.events) ? step.events : [];
@@ -438,12 +444,17 @@ function PhraseRows({
                 className={`phrase-step-toggle shrink-0 ${active ? 'is-active' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
                 {stepNumber(index)}
               </button>
-              {slice !== undefined && (
-                <span className={`text-[8px] font-bold tabular-nums shrink-0 ${slice === null ? 'text-rose-400' : 'text-amber-300'}`}
-                  aria-label={slice === null ? `Step ${index + 1} is past the last slice: silent` : `Step ${index + 1} plays slice ${slice}`}>
-                  {slice === null ? '--' : sliceTag(slice)}
+              {slice !== undefined && (slice === null ? (
+                <button type="button" className="text-[8px] font-bold tabular-nums shrink-0 text-rose-400 underline decoration-dotted"
+                  aria-label={`Step ${index + 1} is past the last slice: silent. Tap to see why.`}
+                  onClick={(event) => { event.stopPropagation(); explainSilent(padId, step.events?.[0]?.note ?? step.note, step.events?.[0], true); }}>
+                  --
+                </button>
+              ) : (
+                <span className="text-[8px] font-bold tabular-nums shrink-0 text-amber-300" aria-label={`Step ${index + 1} plays slice ${slice}`}>
+                  {sliceTag(slice)}
                 </span>
-              )}
+              ))}
             </div>
             <div className="phrase-microtiming-control flex items-center justify-between gap-0.5 min-w-0" aria-label={`Phrase subtick step ${index + 1}`}>
               <button type="button" className="px-1 shrink-0" aria-label={`Move step ${index + 1} earlier`} disabled={!padId}
@@ -610,12 +621,17 @@ function PhraseRows({
                 data-stack-step={index + 1} data-stack-pad={evPadId}>
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="font-bold text-amber-200">└{evPadId}</span>
-                  {eventSlice !== undefined && (
-                    <span className={`font-bold tabular-nums ${eventSlice === null ? 'text-rose-400' : 'text-amber-300'}`}
-                      aria-label={eventSlice === null ? `${evPadId} hit ${eventIndex + 1} is past the last slice: silent` : `${evPadId} hit ${eventIndex + 1} plays slice ${eventSlice}`}>
-                      {eventSlice === null ? '--' : sliceTag(eventSlice)}
+                  {eventSlice !== undefined && (eventSlice === null ? (
+                    <button type="button" className="font-bold tabular-nums text-rose-400 underline decoration-dotted"
+                      aria-label={`${evPadId} hit ${eventIndex + 1} is past the last slice: silent. Tap to see why.`}
+                      onClick={() => explainSilent(evPadId, ev.note, ev, eventIndex === 0)}>
+                      --
+                    </button>
+                  ) : (
+                    <span className="font-bold tabular-nums text-amber-300" aria-label={`${evPadId} hit ${eventIndex + 1} plays slice ${eventSlice}`}>
+                      {sliceTag(eventSlice)}
                     </span>
-                  )}
+                  ))}
                   <button type="button" disabled={transportBusy} aria-label={`Remove ${evPadId} from the stack on step ${index + 1}`}
                     onClick={() => { projectController.removeStepEvent(patternIndex, index, trackIndex, eventIndex); if (stackEvents.length <= 2) setOpenStack(null); }}
                     className="px-1 text-rose-300">✕</button>

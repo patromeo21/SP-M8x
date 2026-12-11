@@ -12,7 +12,7 @@ import { buildInstrumentTableModulation, noteWindowSeconds, tablePslTicks } from
 import { padTableKey, soundTableKey, recordTableRun } from '../tracker/tablePlayhead';
 import { deletePads, legacyPlaybackMode, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
-import { gridSliceMarkers, gridSliceRanges, sliceRange } from './gridSlices';
+import { gridSliceMarkers, gridSliceRanges, refitSliceMarkers, sliceRange } from './gridSlices';
 import { shouldEnableSliceNotesByDefault } from './sliceMapping';
 import type { PadPlayMode } from './chromatic';
 import type { PlyMode, TriggerMode } from '../types';
@@ -205,6 +205,11 @@ export function usePadBank(): PadBankApi {
       next.endPct = percentFromFrame(end, next.buffer.length);
       if (next.loopStartFrame !== undefined) {
         next.loopStartFrame = Math.max(start, Math.min(end - 1, next.loopStartFrame));
+      }
+      // S5: moving start/end refits the slices that play (even cuts re-cut, hand markers trimmed).
+      const rangeMoved = patch.startPct !== undefined || patch.endPct !== undefined;
+      if (rangeMoved && patch.sliceMarkers === undefined && next.sliceMarkers.length >= 2) {
+        next.sliceMarkers = refitSliceMarkers(next.sliceMarkers, start, end);
       }
     }
     putSlot(next);

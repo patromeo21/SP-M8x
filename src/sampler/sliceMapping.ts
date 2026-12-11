@@ -93,6 +93,34 @@ export function plannedSlice(input: {
   return undefined;
 }
 
+const hexSlice = (slice: number): string => Math.max(0, slice - 1).toString(16).toUpperCase().padStart(2, '0');
+const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
+const noteName = (offset: number): string => {
+  const semis = Math.round(offset) + 48; // C-4 is 48 semitones above C-0
+  return `${NOTE_NAMES[((semis % 12) + 12) % 12]}${Math.floor(semis / 12)}`;
+};
+
+/**
+ * S5 (2026-12-11): why a step's red "--" is silent, in plain words for the help bar.
+ * Same inputs and order as plannedSlice (SLI, then the recorded slice, then NOTES).
+ */
+export function silentSliceReason(input: Parameters<typeof plannedSlice>[0]): string {
+  const count = input.sliceCount;
+  const range = count >= 1 ? `${count} slice${count === 1 ? '' : 's'} (00-${hexSlice(count)})` : 'no slices';
+  if (input.commandSlice !== undefined) {
+    return `Silent: SLI ${hexSlice(input.commandSlice)} is past this pad's last slice; it has ${range}.`;
+  }
+  if (input.storedSlice !== undefined) {
+    return `Silent: this hit recorded slice ${hexSlice(input.storedSlice)}, but the pad now has ${range}.`;
+  }
+  if (input.sliceNotes && input.noteOffset !== undefined) {
+    const slice = noteSliceNumber(input.noteOffset);
+    const last = count >= 1 ? ` (C-1 to ${noteName(C_MINUS_1_OFFSET + count - 1)})` : '';
+    return `Silent: NOTES is on, so ${noteName(input.noteOffset)} plays slice ${hexSlice(slice)}; the pad has ${range}${last}. Turn NOTES off to play the whole sample.`;
+  }
+  return 'Silent: this step points past the pad\'s last slice.';
+}
+
 /** The slice (1-based) holding `frame`, or null outside the slices. */
 export function sliceAtFrame(markers: readonly number[], frame: number): number | null {
   for (let index = 0; index < markers.length - 1; index++) {
