@@ -87,6 +87,15 @@ If it conflicts with live code, the code wins; report the conflict.
 - Deleting a pad's sample gives a fresh pad (owner decision 2026-12-07): its whole sound goes to defaults, its link ends (pads linked to it keep the sound as their own copy), and its hits are removed from every pattern. Not undoable, like the sample delete itself.
 
 ## Parked, each its own bounded task
+- Reference files 01 (architecture and memory) and 02 (tracker data, DSP matrix, phases), owner files 2026-12-10: not adopted as a plan (they describe a Rust/WebAssembly rewrite with SharedArrayBuffer and a canvas-drawn UI). Do not copy: 6 ticks/step at 960 PPQ (ours 8 sub-ticks, +/-8); SLI as a pitch slide and OFF xx as a delayed note-off (ours: SLI = slice); 2 table FX columns (ours 3); 12-pad punch-in with a 4-slot serial/parallel allocator (ours: 6 buttons, fixed serial chain); separate delay and reverb send buses (ours: one shared send FX); punch-ins written straight into FX2/FX3 (ours: Dec 8 TBX plan); unbacked numbers (46+ effects in a WASM file under 120 KB, zero-dropout gates); pressure from finger contact area (iPad Safari doesn't report finger size reliably; test on device before any use). Kept as references, by stage:
+  - Stage 5 DSP step: Cassette Sim parameters (tape age, wow/flutter, saturation, hiss) for LO-FI; JUNO chorus modes I / II / I+II plus noise for CHORUS; denormal flushing, silent-bus skipping and equal-power crossfades on punch-ins once DSP moves into an AudioWorklet.
+  - Stage 5 RMX: Beat Repeat pitch decay as a possible later RMX CTRL (not in T2c).
+  - Stage 5 T4-T5: compressor sidechain pump as a reference for the DUK design.
+  - Stage 6: the PIN command shape (pad ID plus depth in one hex value) as a reference for recording TBX presets.
+  - Stage 7: Song/Chain structure and SONG / CHAIN / PHRASE / TABLE / INST / MIXER tabs.
+  - Stage 9: 70/30 tracker plus performance strip layout; OLED-style strip with active FX and CTRL 1-3; vertical macro fader bound to CTRL 1 of the last pressed punch-in; assignable 12-pad punch-ins and tape stop / back spin (already parked).
+  - Small fix outside the stages (next, before T2c): ask Safari to keep stored data (`navigator.storage.persist()`, not used today) and resume audio after the app returns from the background (today audio resumes only when a control calls `audioEngine.initialize()`).
+  - Rejected for now: the Rust rewrite, SharedArrayBuffer and cross-origin isolation headers, a whole-app canvas renderer (a possible later optimisation stage).
 - Stage 5: bus-level filter placement is open (the pad HP/LP is per-instrument since 4.2); hidden Deck A/B removal is approved as above.
 - Stage 5: custom AudioWorklet master glue compressor (detector HPF, soft knee, adaptive release, mix) replaces the built-in compressor, with PUSH / GLUE / TAPE controls (decided 2026-12-03/07).
 - Stage 5: read SP-404MKII v5.50 manual before FX work.
