@@ -610,7 +610,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
               className={`px-3 py-1 text-[10px] font-bold tracking-wider rounded uppercase border ${currentTab === tab ? 'text-[var(--accent-phrase)] border-[var(--accent-phrase)] bg-cyan-950/40' : 'text-zinc-500 border-transparent'}`}>[ {tab} ]</button>
           ))}
         </nav>
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="app-header-actions flex flex-wrap items-center gap-1">
           <button type="button" className="transport-control" aria-expanded={drawerOpen} aria-label="Toggle FX and menu drawer" onClick={() => setDrawerOpen((o) => !o)}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
           <button type="button" className="transport-control" onClick={handleUndo} disabled={!projectController.canUndo()} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">UNDO</button>
           <button type="button" className="transport-control" onClick={handleRedo} disabled={!projectController.canRedo()} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">REDO</button>

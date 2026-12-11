@@ -1025,3 +1025,22 @@ input,
     margin-left: auto;
   }
 }
+
+/* S4 (2026-12-10): the header actions (DRAWER, UNDO, REDO, CLR PAD, EXPORT .SP8, IMPORT .SP8) had no
+   style, so their labels ran together. Each one now reads as its own small button. Header only;
+   the bottom transport bar is unchanged. */
+.app-header-actions .transport-control {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid #3f3f46;
+  border-radius: 4px;
+  background: rgba(24, 24, 27, 0.7);
+  color: #d4d4d8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.app-header-actions .transport-control:active { background: #27272a; }
+.app-header-actions .transport-control:disabled { opacity: 0.4; }
