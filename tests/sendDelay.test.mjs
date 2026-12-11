@@ -133,3 +133,24 @@ test('projects: delay settings load with defaults, clamp, and edits skip undo; D
   badSend.sampler.instruments[controller.getPadInstrumentId('A1')].delaySend = 999;
   assert.throws(() => controller.importProjectJson(badSend), 'an invalid DEL send is rejected like other instrument values');
 });
+
+test('T3b: delay commands save in every FX lane of phrases and tables with full 00-FF values', async () => {
+  const { controller } = await loadController();
+  controller.updateStep(0, 0, { fx: 'XDL', fxValue: 0x0C, fx2: 'XDR', fx2Value: 0x0B, fx3: 'VDE', fx3Value: 0xC0 }, 0);
+  const step = controller.getState().tracker.patterns[0].tracks[0].steps[0];
+  assert.deepEqual([step.fx, step.fxValue, step.fx2, step.fx2Value, step.fx3, step.fx3Value], ['XDL', 0x0C, 'XDR', 0x0B, 'VDE', 0xC0], 'XDL and XDR on one step');
+  controller.updateStep(0, 1, { fx: 'XDF', fxValue: 0xF0, fx2: 'XDT', fx2Value: 0x21 }, 0);
+  const second = controller.getState().tracker.patterns[0].tracks[0].steps[1];
+  assert.equal(second.fxValue, 0xF0, 'F0 is not clamped to 7F');
+  assert.equal(second.fx2Value, 0x21);
+  const tableId = controller.createTable(0);
+  controller.updateTableStep(tableId, 0, { fx: 'XDF', fxValue: 0x10, fx2: 'XDF', fx2Value: 0xE0, fx3: 'XDR', fx3Value: 0x30 }, 0);
+  const row = controller.getTables(0).find((item) => item.id === tableId).steps[0];
+  assert.deepEqual([row.fx, row.fxValue, row.fx2, row.fx2Value, row.fx3, row.fx3Value], ['XDF', 0x10, 'XDF', 0xE0, 'XDR', 0x30], 'free table rows take them');
+  controller.updatePadTableStep('A1', 4, { fx: 'XDF', fxValue: 0x80, fx2: 'VDE', fx2Value: 0x40 });
+  const padRow = controller.getPadInstrumentTable('A1').steps[4];
+  assert.deepEqual([padRow.fx, padRow.fxValue, padRow.fx2, padRow.fx2Value], ['XDF', 0x80, 'VDE', 0x40], 'the pad\'s own table takes them');
+  const reloaded = structuredClone(controller.getState());
+  controller.importProjectJson(reloaded);
+  assert.equal(controller.getState().tracker.patterns[0].tracks[0].steps[0].fx2, 'XDR', 'a saved project with them loads');
+});
