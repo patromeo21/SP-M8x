@@ -53,6 +53,10 @@ export interface RmxScope {
   stepIndex: number;
   firstTrack: number;
   lastTrack: number;
+  /** T2c tick modes: ticks (0-7) where the grabbed step re-fires in this step; unset = once on the step. */
+  hitTicks?: readonly number[];
+  /** Seconds of fade on the previous repeat when each hit cuts it (same index as hitTicks). */
+  hitTails?: readonly number[];
 }
 
 export interface BridgeStepEvent {
@@ -231,6 +235,18 @@ export class TrackerBridge {
   private provider: PadSettingsProvider | null = null;
   private activeGateVoices = new Map<string, (time?: number) => void>();
   /** The last note each track played, for FX-only steps and note-only bends (Stage 4.7). */
+  /** T2c: voices started by the latest RMX repeat on each track, faded out by the next repeat. */
+  private readonly rmxRepeatVoices = new Map<number, string[]>();
+  /** Set while an RMX repeat fires: the voices it starts are collected here. */
+  private rmxCapture: string[] | null = null;
+  /** Set while an RMX repeat fires: the hit lands exactly on its tick (the step's SUB is ignored). */
+  private rmxOnGrid = false;
+
+  /** T2c: forget RMX repeat voices once tick repeats stop; they ring out naturally. */
+  private clearRmxRepeats(): void {
+    this.rmxRepeatVoices.forEach((voices) => { voices.length = 0; });
+  }
+
   private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; gateKey: string; legato: boolean; options: Parameters<typeof audioEngine.triggerPad>[1] }>();
 
   /**
@@ -331,7 +347,7 @@ export class TrackerBridge {
 
     const ctx = audioEngine.getContext();
     const safeDuration = Math.max(0.001, stepDuration);
-    const clampedOffset = clampSubTickOffset(event?.subTickOffset ?? step.subTickOffset);
+    const clampedOffset = this.rmxOnGrid ? 0 : clampSubTickOffset(event?.subTickOffset ?? step.subTickOffset);
     const baseTime = Number.isFinite(time) ? time : (ctx?.currentTime ?? 0);
     // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
     // pads use only their own FX. Track-scope commands never reach a voice.
@@ -528,6 +544,7 @@ export class TrackerBridge {
     };
     const voiceId = audioEngine.triggerPad(padId, triggerOptions);
     if (voiceId) {
+      this.rmxCapture?.push(voiceId);
       this.lastHits.set(trackIndex, {
         voiceId, padId, gateKey, legato: triggerMode === 'legato',
         tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions,
@@ -600,6 +617,24 @@ export class TrackerBridge {
     this.stopAllGateVoices();
   }
 
+  /** Plays a step's hits (its stacked events, or the step itself) at `time`. */
+  private fireStep(
+    step: TrackerStepItem,
+    events: readonly unknown[] | undefined,
+    time: number,
+    trackId: number,
+    duration: number,
+    boundary: boolean,
+    stepIndex: number,
+    random: () => number,
+  ): void {
+    if (Array.isArray(events) && events.length > 0) {
+      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random);
+    } else {
+      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random);
+    }
+  }
+
   scheduleStep(
     stepIndex: number,
     stepTime: number,
@@ -618,6 +653,8 @@ export class TrackerBridge {
 
     const effectiveDuration =
       typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0.125;
+    // T2c: no tick repeats this step (RMX let go, a step mode, or stopped): drop the repeat voices.
+    if (!rmxScope?.hitTicks) this.clearRmxRepeats();
 
     for (let trackIdx = 0; trackIdx < pattern.tracks.length; trackIdx++) {
       const track = pattern.tracks[trackIdx];
@@ -643,13 +680,33 @@ export class TrackerBridge {
         ? step.events.map((ev) => withoutFx(ev as BridgeStepEvent))
         : step.events;
 
-      if (Array.isArray(events) && events.length > 0) {
-        for (const ev of events) {
-          this.triggerEvent(step, stepTime, track.id, ev as BridgeStepEvent, effectiveDuration, boundary, effectiveStepIdx, random);
+      const hitTicks = inRmxRange ? rmxScope.hitTicks : undefined;
+      if (hitTicks && hitTicks.length > 0) {
+        // T2c: re-fire the grabbed step on each tick; each repeat fades the previous one out over a
+        // short tail, so at most two repeats sound per track.
+        const tickSeconds = effectiveDuration / 8;
+        let voices = this.rmxRepeatVoices.get(track.id);
+        if (!voices) {
+          voices = [];
+          this.rmxRepeatVoices.set(track.id, voices);
         }
-      } else {
-        this.triggerEvent(step, stepTime, track.id, undefined, effectiveDuration, boundary, effectiveStepIdx, random);
+        for (let hit = 0; hit < hitTicks.length; hit++) {
+          const hitTime = stepTime + hitTicks[hit] * tickSeconds;
+          const tail = rmxScope?.hitTails?.[hit] ?? 0.006;
+          for (const voiceId of voices) audioEngine.stopVoiceAt(voiceId, hitTime, tail, false, false);
+          voices.length = 0;
+          this.rmxCapture = voices;
+          this.rmxOnGrid = true;
+          try {
+            this.fireStep(step, events, hitTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
+          } finally {
+            this.rmxCapture = null;
+            this.rmxOnGrid = false;
+          }
+        }
+        continue;
       }
+      this.fireStep(step, events, stepTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
     }
   }
 }

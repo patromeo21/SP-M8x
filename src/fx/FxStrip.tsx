@@ -14,7 +14,8 @@ import {
   type MacroFxAmounts,
   type MacroFxControl,
   type MacroFxControls,
-  type RmxLength,
+  RMX_MODES,
+  type RmxMode,
 } from './fxEngine';
 
 type Trigger = MacroFx | 'rmx';
@@ -30,7 +31,16 @@ const triggers: { effect: Trigger; label: string }[] = [
   { effect: 'mute', label: 'PUNCH-MUTE' },
 ];
 const buses: FxBus[] = ['A', 'B', 'MST'];
-const lengths: RmxLength[] = [1, 2, 4];
+const rmxModeLabel = (mode: RmxMode): string => (typeof mode === 'number' ? String(mode) : mode);
+const rmxModeHelp = (mode: RmxMode): string => {
+  if (mode === 1) return '1 step loop';
+  if (mode === 2) return '2 step loop';
+  if (mode === 4) return '4 step loop';
+  if (mode === 'T4') return 'repeat every 4 ticks (2 per step)';
+  if (mode === 'T3') return 'repeat every 3 ticks (triplet roll)';
+  if (mode === 'T2') return 'repeat every 2 ticks (4 per step)';
+  return 'shuffle: ticks 0 and 5 (long-short)';
+};
 const macroEffects: MacroFx[] = ['filterDrive', 'lofi', 'chorus', 'mute'];
 const controlEffects: ControlEffect[] = ['filterDrive', 'lofi', 'chorus'];
 const controlLabels: Record<ControlEffect, [string, string, string]> = {
@@ -54,7 +64,7 @@ function controlKey(effect: ControlEffect, slot: MacroFxControl): string {
 export function FxStrip() {
   const [bus, setBus] = useState<FxBus>('MST');
   const [controlEffect, setControlEffect] = useState<ControlEffect>('filterDrive');
-  const [length, setLength] = useState<RmxLength>(1);
+  const [length, setLength] = useState<RmxMode>(1);
   const [pressed, setPressed] = useState<readonly Held[]>([]);
   const [error, setError] = useState('');
   const pointers = useRef(new Map<number, Held>());
@@ -315,17 +325,18 @@ export function FxStrip() {
           </div>
         </div>
         <div className="macro-presets" aria-label="RMX repeat length">
-          {lengths.map((value, index) => (
+          {RMX_MODES.map((value) => (
             <button
               type="button"
-              key={value}
-              aria-label={`RMX preset ${index + 1}: ${value} ${value === 1 ? 'row' : 'rows'}`}
+              key={String(value)}
+              aria-label={`RMX ${rmxModeLabel(value)}: ${rmxModeHelp(value)}`}
+              title={rmxModeHelp(value)}
               aria-pressed={length === value}
               disabled={pressed.some((held) => held.effect === 'rmx')}
-              className={length === value ? 'is-selected' : ''}
+              className={`${length === value ? 'is-selected' : ''} ${value === 'T4' ? 'rmx-group-start' : ''}`}
               onClick={() => setLength(value)}
             >
-              P{index + 1}
+              {rmxModeLabel(value)}
             </button>
           ))}
         </div>

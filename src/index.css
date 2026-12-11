@@ -1044,3 +1044,9 @@ input,
 }
 .app-header-actions .transport-control:active { background: #27272a; }
 .app-header-actions .transport-control:disabled { opacity: 0.4; }
+
+/* T2c (2026-12-10): seven RMX modes (1 2 4 | T4 T3 T2 | 5+3) wrap instead of crowding the CTRL row. */
+.macro-presets-overlay { flex-wrap: wrap; row-gap: 4px; }
+.macro-presets { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+.macro-presets button { min-width: 30px; }
+.macro-presets button.rmx-group-start { margin-left: 6px; }

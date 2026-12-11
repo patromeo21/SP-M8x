@@ -9,6 +9,17 @@ import { holdAudioParam } from './VoiceFxPool';
 export type FxBus = 'A' | 'B' | 'MST';
 export type RmxBus = FxBus;
 export type RmxLength = 1 | 2 | 4;
+/**
+ * RMX modes (T2c, owner decision 2026-12-10). 1 / 2 / 4 loop whole steps; T4 / T3 / T2 re-fire the
+ * grabbed step every 4 / 3 / 2 ticks (8 ticks per step, T3 flows across steps); 5+3 is a long-short
+ * shuffle on ticks 0 and 5. Stage 6's RET ratchet will share rmxHitTicks.
+ */
+export type RmxMode = RmxLength | 'T4' | 'T3' | 'T2' | '5+3';
+export const RMX_MODES: readonly RmxMode[] = [1, 2, 4, 'T4', 'T3', 'T2', '5+3'];
+export const RMX_TICKS_PER_STEP = 8;
+/** Tail on the repeat being cut: half the gap to the next hit, kept within 6-40 ms. */
+export const RMX_TAIL_MIN_SECONDS = 0.006;
+export const RMX_TAIL_MAX_SECONDS = 0.04;
 export type MacroFx = 'filterDrive' | 'lofi' | 'chorus' | 'mute';
 export type MacroFxAmounts = Partial<Record<MacroFx, number>>;
 export type MacroFxControl = 1 | 2 | 3;
@@ -157,7 +168,7 @@ function rampParam(param: AudioParam, value: number, time: number, duration: num
 
 export interface RmxBusState {
   bus: RmxBus;
-  length: RmxLength;
+  mode: RmxMode;
   anchor: number;
 }
 
@@ -205,6 +216,55 @@ export function sanitizePunchInOpcode(raw: unknown): PunchInOpcode {
   if (raw === 'LF') return 'LOF';
   if (raw === 'PM' || raw === 'LOF' || raw === 'BC' || raw === 'OFF') return raw;
   return 'OFF';
+}
+
+export function isRmxTickMode(mode: RmxMode): mode is 'T4' | 'T3' | 'T2' | '5+3' {
+  return typeof mode === 'string';
+}
+
+/** Steps looped by a mode: tick modes repeat the grabbed step only. */
+export function rmxLoopLength(mode: RmxMode): RmxLength {
+  return isRmxTickMode(mode) ? 1 : mode;
+}
+
+export interface RmxHits {
+  /** Ticks (0-7) inside the step where a repeat fires. */
+  readonly ticks: readonly number[];
+  /** Ticks from each hit to the one after it (which may be in the next step). */
+  readonly gaps: readonly number[];
+}
+
+// Built once; nothing is allocated while RMX plays.
+const RMX_STEP_HITS: RmxHits = { ticks: [0], gaps: [RMX_TICKS_PER_STEP] };
+const RMX_T4_HITS: RmxHits = { ticks: [0, 4], gaps: [4, 4] };
+const RMX_T2_HITS: RmxHits = { ticks: [0, 2, 4, 6], gaps: [2, 2, 2, 2] };
+const RMX_SHUFFLE_HITS: RmxHits = { ticks: [0, 5], gaps: [5, 3] };
+const RMX_T3_HITS: readonly RmxHits[] = [
+  { ticks: [0, 3, 6], gaps: [3, 3, 3] },
+  { ticks: [1, 4, 7], gaps: [3, 3, 3] },
+  { ticks: [2, 5], gaps: [3, 3] },
+];
+
+/**
+ * Where the repeats fire in a step, counted from the step RMX grabbed. For T<n> a tick t fires when
+ * (stepsSinceGrab x 8 + t) mod n = 0, so T3 flows across steps: 0 3 6 | 1 4 7 | 2 5 | 0 3 6 ...
+ */
+export function rmxHitTicks(mode: RmxMode, stepsSinceGrab: number): RmxHits {
+  if (mode === 'T4') return RMX_T4_HITS;
+  if (mode === 'T2') return RMX_T2_HITS;
+  if (mode === '5+3') return RMX_SHUFFLE_HITS;
+  if (mode === 'T3') {
+    const whole = Number.isFinite(stepsSinceGrab) ? Math.trunc(stepsSinceGrab) : 0;
+    return RMX_T3_HITS[((whole % 3) + 3) % 3];
+  }
+  return RMX_STEP_HITS;
+}
+
+/** Fade on the repeat being cut by the next one: half the gap to the hit after, 6-40 ms. */
+export function rmxTailSeconds(gapTicks: number, tickSeconds: number): number {
+  const half = (Math.max(0, gapTicks) * Math.max(0, tickSeconds)) / 2;
+  if (!Number.isFinite(half)) return RMX_TAIL_MIN_SECONDS;
+  return Math.min(RMX_TAIL_MAX_SECONDS, Math.max(RMX_TAIL_MIN_SECONDS, half));
 }
 
 export function rmxStepIndex(

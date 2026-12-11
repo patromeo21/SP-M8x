@@ -1,6 +1,6 @@
-import { trackerBridge } from './trackerBridge';
+import { trackerBridge, type RmxScope } from './trackerBridge';
 import { audioEngine } from '../audio/audioEngine';
-import { rmxStepIndex, type FxBus, type RmxLength } from '../fx/fxEngine';
+import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode, RMX_TICKS_PER_STEP, type FxBus, type RmxMode } from '../fx/fxEngine';
 import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
 import {
@@ -94,7 +94,7 @@ export class TrackerEngine {
   private onStep?: (step: number) => void;
   private onPosition?: (step: number, subtick: number) => void;
   private onStopped?: (reason?: string) => void;
-  private rmx: { bus: FxBus; length: RmxLength; anchor: number } | null = null;
+  private rmx: { bus: FxBus; mode: RmxMode; anchor: number } | null = null;
   private readonly segments: PatternSegment[] = [];
   private segmentCount = 0;
   private queuedPattern: number | null = null;
@@ -103,7 +103,11 @@ export class TrackerEngine {
   private onPattern?: (index: number) => void;
   private stopListeners = new Set<() => void>();
   private stopRequestListeners = new Set<() => void>();
-  private readonly scheduledRmxScope = { stepIndex: 0, firstTrack: 0, lastTrack: 7 };
+  private readonly scheduledRmxScope: RmxScope = {
+    stepIndex: 0, firstTrack: 0, lastTrack: 7,
+  };
+  /** Reused tail seconds for RMX tick hits (at most 4 hits per step). */
+  private readonly rmxTails = [0, 0, 0, 0];
 
   constructor(bpm = 120) {
     this.bpm = bpm;
@@ -372,12 +376,12 @@ export class TrackerEngine {
     return undefined;
   }
 
-  public startRmx(bus: FxBus, length: RmxLength): boolean {
+  public startRmx(bus: FxBus, mode: RmxMode): boolean {
     const context = audioEngine.getContext();
     if (!this.playing || !context || context.currentTime < this.startTime) return false;
-    this.rmx ??= { bus, length, anchor: 0 };
+    this.rmx ??= { bus, mode, anchor: 0 };
     this.rmx.bus = bus;
-    this.rmx.length = length;
+    this.rmx.mode = mode;
     this.rmx.anchor = this.positionAtTime(context.currentTime)?.absoluteStep ?? 0;
     return true;
   }
@@ -546,7 +550,7 @@ export class TrackerEngine {
         const pattern = projectController.getState().tracker.patterns[segment.patternIndex];
         const rmx = this.rmx;
         const rmxStep = rmx
-          ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), segment.length, rmx.length)
+          ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), segment.length, rmxLoopLength(rmx.mode))
           : null;
         const cycle = Math.floor(scheduledStep / BAR_STEPS);
         let trackMask = 0;
@@ -564,6 +568,19 @@ export class TrackerEngine {
           this.scheduledRmxScope.stepIndex = rmxStep ?? localStep % segment.length;
           this.scheduledRmxScope.firstTrack = rmx.bus === 'B' ? 4 : 0;
           this.scheduledRmxScope.lastTrack = rmx.bus === 'A' ? 3 : 7;
+          // T2c: tick modes re-fire the grabbed step inside each step (T3 flows from the grab).
+          const hits = isRmxTickMode(rmx.mode) ? rmxHitTicks(rmx.mode, scheduledStep - rmx.anchor) : undefined;
+          if (hits) {
+            const tickSeconds = duration / RMX_TICKS_PER_STEP;
+            for (let hit = 0; hit < hits.gaps.length; hit++) this.rmxTails[hit] = rmxTailSeconds(hits.gaps[hit], tickSeconds);
+          }
+          if (hits) {
+            this.scheduledRmxScope.hitTicks = hits.ticks;
+            this.scheduledRmxScope.hitTails = this.rmxTails;
+          } else {
+            delete this.scheduledRmxScope.hitTicks;
+            delete this.scheduledRmxScope.hitTails;
+          }
         }
         trackerBridge.scheduleStep(
           localStep % segment.length,
