@@ -39,6 +39,10 @@ export function MasterOutput({ savedLocally }: { savedLocally: boolean }) {
         <span aria-label="Browser may clear storage" title="Safari may delete stored samples and projects after weeks without a visit. Add SP-M8x to the Home Screen to keep them."
           className="text-amber-300 text-[9px]">MAY CLEAR</span>
       )}
+      {keep === 'unsupported' && (
+        <span aria-label="Browser cannot promise to keep storage" title="This browser can't promise to keep stored samples and projects. Export a .SP8 backup now and then."
+          className="text-zinc-500 text-[9px]">KEEP N/A</span>
+      )}
     </div>
   );
 }
