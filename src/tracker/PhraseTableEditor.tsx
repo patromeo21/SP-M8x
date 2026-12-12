@@ -467,7 +467,7 @@ function PhraseRows({
                 onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, microOffset + 1); }}>+</button>
             </div>
             <select aria-label={`Phrase table step ${index + 1}`} className={fieldClass}
-              value={typeof step.tbl === 'number' ? `l:${step.tbl}` : typeof step.tableId === 'number' ? `x:${step.tableId}` : ''} disabled={!padId}
+              value={typeof step.tbl === 'number' ? `l:${step.tbl}` : typeof step.tableId === 'number' ? `x:${step.tableId}` : ''}
               data-filled={typeof step.tbl === 'number' || typeof step.tableId === 'number' ? 'true' : undefined}
               onChange={(e) => {
                 // TBL swaps the sound's table for this hit; TBX runs a free table alongside it (Stage 4.4d-4).
@@ -479,11 +479,13 @@ function PhraseRows({
                 }, trackIndex);
               }}>
               <option value="">---</option>
-              <optgroup label="TBL · this hit uses">
+              {/* TBL needs a hit on the step; TBX (held per track, M8 alignment) works on any step. */}
+              <optgroup label="TBL · this hit uses" disabled={!padId}>
                 {listSoundTables().map((item) => <option key={`l${item.number}`} value={`l:${item.number}`}>TBL {item.label}</option>)}
                 {projectController.getTables().map((t) => <option key={`l${t.id}`} value={`l:${freeTableNumber(t.id)}`}>TBL {freeTableLabel(t.id)}</option>)}
               </optgroup>
-              <optgroup label="TBX · also runs">
+              <optgroup label="TBX · runs on this track until TBX 00">
+                <option value="x:0">TBX 00 · stop</option>
                 {projectController.getTables().map((t) => <option key={`x${t.id}`} value={`x:${t.id}`}>TBX {freeTableLabel(t.id)}</option>)}
               </optgroup>
             </select>

@@ -12,6 +12,10 @@
  *   renumbered from the sound's own slots where the sound is known. ET now restarts at its row
  *   (any value above 00) and LT XX sets where the LFO restarts in its cycle.
  *
+ * - TBX (second pass, 'm8-v2'): an aux table now stays on the track until TBX 00 (table id 0), as
+ *   on the M8. It used to run for its own hit only, so a TBX 00 goes on the next step of the phrase
+ *   when that step has no TBX of its own.
+ *
  * Cells are moved, never dropped. Things that can't be kept exactly are listed in `notes`.
  */
 
@@ -31,6 +35,7 @@ interface CellsLike {
 
 interface StepLike extends CellsLike {
   instrumentId: number | null;
+  tableId?: number | null;
   events?: (CellsLike & { instrumentId: number | null; padId: number })[];
 }
 
@@ -40,7 +45,7 @@ interface StateLike {
     padInstruments: Record<string, number>;
   };
   tracker: {
-    patterns: { tracks: { steps: StepLike[] }[] }[];
+    patterns: { length: number; tracks: { steps: StepLike[] }[] }[];
     tables?: { steps: CellsLike[] }[];
   };
 }
@@ -179,4 +184,30 @@ export function migrateToM8Commands(state: StateLike): { changed: boolean; notes
     }
   }
   return { changed, notes };
+}
+
+/**
+ * TBX held per track (M8 alignment, 'm8-v2'): keeps old projects sounding as before by stopping each
+ * old TBX on the next step (TBX 00 = table id 0) unless that step sets its own TBX.
+ */
+export function holdTbxStops(state: Pick<StateLike, 'tracker'>): boolean {
+  let changed = false;
+  for (const pattern of state.tracker.patterns) {
+    const length = Math.max(1, pattern.length);
+    for (const track of pattern.tracks) {
+      const marks: number[] = [];
+      for (let index = 0; index < Math.min(length, track.steps.length); index++) {
+        const tableId = track.steps[index]?.tableId;
+        if (typeof tableId === 'number' && tableId !== 0) marks.push(index);
+      }
+      for (const index of marks) {
+        const next = track.steps[(index + 1) % length];
+        if (next && typeof next.tableId !== 'number') {
+          next.tableId = 0;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
 }

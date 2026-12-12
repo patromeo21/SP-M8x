@@ -19,7 +19,7 @@ const bundle = await build({
       "export * as variation from './src/tracker/variation.ts';",
       "export { buildInstrumentTableModulation, modCommands } from './src/tracker/tableModulation.ts';",
       "export { modCommandsToSlots, applyModRowCommands, buildModCurves } from './src/audio/modulation.ts';",
-      "export { migrateToM8Commands } from './src/project/m8CommandMigration.ts';",
+      "export { migrateToM8Commands, holdTbxStops } from './src/project/m8CommandMigration.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -52,7 +52,7 @@ function withFakeAudio(state, body) {
     projectController.getState = () => ({
       settings: { bpm: 120, activePatternIndex: 0 },
       sampler: { pads: { A1: {}, A2: {}, A3: {} } },
-      tracker: { patterns: [state.pattern], tables: [] },
+      tracker: { patterns: [state.pattern], tables: state.tables ?? [] },
     });
     trackerBridge.setPadSettingsProvider(() => ({}));
     trackerBridge.resetVariationMemory();
@@ -216,8 +216,16 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
   };
   const steps = Array.from({ length: 16 }, () => ({}));
   steps[0] = { trig: { cycleCondition: '2:2' } };
+  const trackSteps = (id) => {
+    if (id === 2) return steps;
+    const own = Array.from({ length: 16 }, () => ({}));
+    if (id === 0) own[2] = { fx: 'HOP', fxValue: 0 };
+    if (id === 1) own[1] = { fx2: 'HOP', fx2Value: 0xFF };
+    return own;
+  };
+  const tracks = Array.from({ length: 8 }, (_, id) => ({ id, steps: trackSteps(id) }));
   globalThis.m8HopProject = {
-    getState: () => ({ settings: { activePatternIndex: 0 }, tracker: { patterns: [{ length: 16, tracks: Array.from({ length: 8 }, (_, id) => ({ id, steps: id === 2 ? steps : Array.from({ length: 16 }, () => ({})) })) }] } }),
+    getState: () => ({ settings: { activePatternIndex: 0 }, tracker: { patterns: [{ length: 16, tracks }] } }),
   };
   const compile = async (path) => ts.transpileModule(await readFile(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
@@ -238,7 +246,20 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
     context.currentTime += 0.03;
     interval();
   }
+  // A late timer (iPad busy): about 6 steps are skipped. HOP loops and HOP FF stops must survive it.
+  const before = calls.length;
+  context.currentTime += 0.75;
+  interval();
+  for (let i = 0; i < 20; i++) {
+    context.currentTime += 0.03;
+    interval();
+  }
   engine.stop();
+  const after = calls.slice(before);
+  assert.ok(after.length > 0 && after[0].step - calls[before - 1].step !== 1, 'steps were skipped');
+  assert.ok(after.every((call) => call.rows[0] < 3), 'track 1 keeps its 3-step HOP loop through the hiccup');
+  assert.ok(after.every((call) => !call.tracks.includes(1)), 'track 2 stays stopped through the hiccup');
+  assert.ok(after.every((call) => call.rows[3] === call.step), 'other tracks follow the shared step');
   const rows = (track) => calls.slice(0, 9).map((call) => call.rows[track]);
   assert.deepEqual(rows(0), [0, 1, 2, 0, 1, 2, 0, 1, 2], 'HOP 00 on row 2: a 3-step loop');
   assert.deepEqual(rows(3), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'other tracks carry on');
@@ -246,6 +267,29 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
   assert.deepEqual(calls.slice(0, 4).map((call) => call.passes[0]), [0, 0, 0, 1], 'a HOP starts the next loop');
   const track3 = calls.filter((call) => call.rows[2] === 0).map((call) => call.tracks.includes(2));
   assert.deepEqual(track3.slice(0, 2), [false, true], 'COND 2:2 plays on the track\'s second loop');
+});
+
+test('TBX is held on the track until TBX 00; PLAY starts with none', () => {
+  const table = { id: 5, trackIndex: 0, length: 1, steps: [row({ pitch: 7 })] };
+  const steps = [
+    { note: 'C-4', instrumentId: 0, tableId: 5 },
+    { note: 'C-4', instrumentId: 0 },
+    { note: '---', instrumentId: null, tableId: 0 },
+    { note: 'C-4', instrumentId: 0 },
+  ];
+  withFakeAudio({ pattern: pattern(steps), tables: [table] }, (hits) => {
+    for (let step = 0; step < 4; step++) trackerBridge.scheduleStep(step, 1 + step * 0.125, 0.125, undefined, 0, false, new Set([0]), 0);
+    const runsAux = (hit) => Boolean(hit.modulation?.some((change) => change.semitoneOffset === 7));
+    assert.deepEqual(hits.map(runsAux), [true, true, false], 'step 2 keeps the aux table; the TBX 00 on the empty step 3 stops it');
+    trackerBridge.resetVariationMemory();
+    hits.length = 0;
+    trackerBridge.scheduleStep(1, 2, 0.125, undefined, 0, false, new Set([0]), 0);
+    assert.equal(runsAux(hits[0]), false, 'after PLAY nothing is held');
+  });
+  const state = { tracker: { patterns: [{ length: 4, tracks: [{ steps: [{ tableId: 3 }, {}, { tableId: 4 }, { tableId: 2 }] }] }] } };
+  m.holdTbxStops(state);
+  assert.deepEqual(state.tracker.patterns[0].tracks[0].steps.map((step) => step.tableId), [3, 0, 4, 2],
+    'old TBX steps get a TBX 00 after them, unless the next step has its own (step 4 wraps to step 1)');
 });
 
 test('old projects convert once: RND -> RNL, CHA -> FX3 X F, NTH -> FX1 0Y, mods by slot type, ET / LT', () => {
@@ -271,7 +315,8 @@ test('old projects convert once: RND -> RNL, CHA -> FX3 X F, NTH -> FX1 0Y, mods
   const table = now.sampler.instruments[a1].table.steps;
   assert.deepEqual([table[0].fx, table[0].fxValue, table[0].fx2, table[0].fx2Value], ['ET2', 1, 'LT1', 0], 'ET4 = second envelope; ET restarts now, LT from the top');
   assert.equal(table[1].fx2, 'RNL');
-  assert.equal(now.settings.commandSet, 'm8-v1');
+  assert.equal(now.settings.commandSet, 'm8-v2');
+  assert.equal(now.tracker.patterns[0].tracks[0].steps[1].tableId ?? null, null, 'no TBX in this project: no TBX 00 added');
   const again = structuredClone(now);
   projectController.importProjectJson(again);
   assert.deepEqual(projectController.getState().tracker.patterns[0].tracks[0].steps[1].fx3Value, 1, 'converted once: loading again changes nothing');

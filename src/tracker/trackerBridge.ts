@@ -628,6 +628,9 @@ export class TrackerBridge {
   }
 
   /** Plays a step's hits (its stacked events, or the step itself) at `time`. */
+  /** TBX held per track (M8 alignment): the free table id each track's hits run beside their own. */
+  private heldTbx = new Map<number, number>();
+
   /** Phrase HOPs that played on the latest step, by track, until the transport takes them. */
   private hops = new Map<number, number>();
 
@@ -650,10 +653,11 @@ export class TrackerBridge {
     return memory;
   }
 
-  /** Forgets what RND would re-play; the transport calls this when it starts. */
+  /** Forgets what RND would re-play, pending HOPs and held TBX tables; the transport calls this on PLAY. */
   resetVariationMemory(): void {
     this.laneMemories.clear();
     this.hops.clear();
+    this.heldTbx.clear();
   }
 
   /**
@@ -758,6 +762,13 @@ export class TrackerBridge {
         step = { ...step, note: '---', instrumentId: null, events: undefined };
         events = undefined;
       }
+      // TBX (M8 alignment): an aux table is held on the track from its step until TBX 00 (table id 0)
+      // or another TBX; every hit on the track runs it. PLAY starts with none.
+      if (hit && !inRmxRange && typeof stored.tableId === 'number') {
+        if (stored.tableId === 0) this.heldTbx.delete(track.id);
+        else this.heldTbx.set(track.id, stored.tableId);
+      }
+      if (typeof step.tableId !== 'number' || step.tableId === 0) step = { ...step, tableId: this.heldTbx.get(track.id) ?? null };
       // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
       step = applyRandomLeft(applyRandomReplay(step, this.laneMemoryFor(track.id), random), random);
       const hitRandom = firstLaneRandomLeft(step);

@@ -22,6 +22,15 @@ const MAX_SEGMENTS = 64;
 const TRACK_COUNT = 8;
 const TRACK_MASKS: ReadonlySet<number>[] = [];
 
+/** A step's phrase HOP value straight from its cells (first lane holding one), or undefined. */
+function storedHop(step: { fx?: string; fxValue?: number; fx2?: string; fx2Value?: number; fx3?: string; fx3Value?: number } | undefined): number | undefined {
+  if (!step) return undefined;
+  const cells: readonly [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
+  const found = cells.find(([code]) => code === 'HOP');
+  if (!found) return undefined;
+  return typeof found[1] === 'number' && Number.isFinite(found[1]) ? Math.max(0, Math.min(255, Math.round(found[1]))) : 0;
+}
+
 
 for (let mask = 0; mask < 256; mask++) {
   const tracks = new Set<number>();
@@ -113,8 +122,9 @@ export class TrackerEngine {
   /**
    * M8 alignment: each track's own row and loop count, so a phrase HOP can move one track (HOP XX
    * jumps to row XX of the next loop, HOP FF stops the track until the transport starts again).
-   * They follow the shared position until a HOP moves them; a new phrase or a skipped step brings
-   * every track back to it.
+   * They follow the shared position until a HOP moves them; PLAY or a new phrase brings every
+   * track back to it. A late timer that skips steps moves each track on by the skipped steps
+   * instead, so HOP loops and HOP FF stops survive it.
    */
   private readonly trackRows: number[] = Array(TRACK_COUNT).fill(0);
   private readonly trackPasses: number[] = Array(TRACK_COUNT).fill(0);
@@ -518,11 +528,15 @@ export class TrackerEngine {
    * it after COND, CHA and NTH) sends the track to row XX of its next loop; HOP FF stops it until
    * the transport starts again.
    */
-  private advanceTracks(length: number): void {
+  private advanceTracks(
+    length: number,
+    /** Set for steps a late timer skipped: their HOPs are read from the cells (no CHA / NTH roll). */
+    skippedTracks?: readonly { steps: readonly { fx?: string; fxValue?: number; fx2?: string; fx2Value?: number; fx3?: string; fx3Value?: number }[] }[],
+  ): void {
     for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
-      const hop = trackerBridge.takeHop?.(trackIndex);
-      if (this.trackStopped[trackIndex]) continue;
       const row = this.trackRows[trackIndex];
+      const hop = skippedTracks ? storedHop(skippedTracks[trackIndex]?.steps[row]) : trackerBridge.takeHop?.(trackIndex);
+      if (this.trackStopped[trackIndex]) continue;
       if (hop === 0xff) {
         this.trackStopped[trackIndex] = true;
       } else if (hop !== undefined) {
@@ -591,8 +605,15 @@ export class TrackerEngine {
         const rmxStep = rmx
           ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), segment.length, rmxLoopLength(rmx.mode))
           : null;
+        const skippedSteps = scheduledStep - this.trackClockStep;
+        if (this.trackSegmentStart === segment.startStep && this.trackClockStep >= 0 && skippedSteps > 0 && skippedSteps <= 1024) {
+          // A late timer skipped steps (hiccup): move each track on by them, keeping HOPs and stops.
+          const tracks = projectController.getState().tracker.patterns[segment.patternIndex]?.tracks;
+          for (let skipped = 0; skipped < skippedSteps; skipped++) this.advanceTracks(segment.length, tracks);
+          this.trackClockStep = scheduledStep;
+        }
         if (this.trackClockStep !== scheduledStep || this.trackSegmentStart !== segment.startStep) {
-          // Start, resume, a skipped step or a new phrase: every track back on the shared position.
+          // PLAY, resume, a jump back or a new phrase: every track back on the shared position.
           for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
             this.trackRows[trackIndex] = localStep % segment.length;
             this.trackPasses[trackIndex] = Math.floor(localStep / segment.length);

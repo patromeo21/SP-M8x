@@ -8,7 +8,7 @@ import { DEFAULT_SEND_DELAY, SEND_FX_CODES, isSendDelaySettings, normalizeSendDe
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
-import { migrateToM8Commands } from './m8CommandMigration';
+import { holdTbxStops, migrateToM8Commands } from './m8CommandMigration';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -227,8 +227,11 @@ export interface ProjectSettings {
   activePatternIndex: number;
   trackVolumes?: number[];
   padTrackDefaults?: 'bank-pairs-v1';
-  /** Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load. */
-  commandSet?: 'm8-v1';
+  /**
+   * Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load.
+   * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them).
+   */
+  commandSet?: 'm8-v1' | 'm8-v2';
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
@@ -690,7 +693,12 @@ function migrateProject(state: ProjectState): boolean {
     }
     state.settings.commandSet = 'm8-v1';
     changed = true;
-  } else if (state.settings.commandSet !== 'm8-v1') {
+  }
+  if (state.settings.commandSet === 'm8-v1') {
+    holdTbxStops(state);
+    state.settings.commandSet = 'm8-v2';
+    changed = true;
+  } else if (state.settings.commandSet !== 'm8-v2') {
     throw new Error('Invalid command set marker.');
   }
   return tablesChanged || changed;
@@ -947,7 +955,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
-        commandSet: 'm8-v1',
+        commandSet: 'm8-v2',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
           lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
