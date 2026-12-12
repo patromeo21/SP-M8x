@@ -3,6 +3,7 @@
  * projectController.ts — Single Source of Truth for Global State & Hybrid Persistence
  */
 
+import { freshSidechain, isSidechainSettings, normalizeSidechain, type SidechainSettings } from '../fx/sidechain';
 import { DEFAULT_SEND_DELAY, SEND_FX_CODES, isSendDelaySettings, normalizeSendDelay, type SendDelaySettings } from '../fx/sendDelay';
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
@@ -225,6 +226,8 @@ export interface ProjectSettings {
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
+  /** Sidechain bus 1 (Stage 5 T5); missing or malformed loads the defaults (off). */
+  sidechain?: SidechainSettings;
 }
 
 export interface ControlAll {
@@ -488,6 +491,15 @@ function migrateProject(state: ProjectState): boolean {
     throw new Error('Invalid project state.');
   }
   let changed = false;
+  const sidechain = state.settings.sidechain;
+  if (!isSidechainSettings(sidechain)) {
+    state.settings.sidechain = freshSidechain();
+    changed = true;
+  } else {
+    const normalized = normalizeSidechain(sidechain);
+    if (JSON.stringify(normalized) !== JSON.stringify(sidechain)) changed = true;
+    state.settings.sidechain = normalized;
+  }
   const sendDelay = state.settings.sendDelay;
   if (!isSendDelaySettings(sendDelay)) {
     state.settings.sendDelay = { ...DEFAULT_SEND_DELAY };
@@ -923,6 +935,7 @@ class ProjectController {
           chorus: [...DEFAULT_MACRO_FX_CONTROLS.chorus],
         },
         sendDelay: { ...DEFAULT_SEND_DELAY },
+        sidechain: freshSidechain(),
       },
       sampler: { pads: initialPads, instruments, padInstruments },
       tracker: {
@@ -972,6 +985,23 @@ class ProjectController {
     const current = this.getSendDelay();
     if (current[key] === value) return;
     this.state.settings.sendDelay = { ...current, [key]: value };
+    this.notify(false);
+  }
+
+  public getSidechain(): SidechainSettings {
+    const current = this.state.settings.sidechain;
+    return current ? { ...current, targets: [...current.targets] } : freshSidechain();
+  }
+
+  /** T5: change sidechain settings (validated and clamped); not part of undo, like other sound settings. */
+  public setSidechain(changes: Partial<SidechainSettings>): void {
+    this.assertWritable();
+    const next = { ...this.getSidechain(), ...changes };
+    if (changes.targets) next.targets = [...changes.targets];
+    if (!isSidechainSettings(next)) throw new Error('Invalid sidechain settings.');
+    const normalized = normalizeSidechain(next);
+    if (JSON.stringify(normalized) === JSON.stringify(this.state.settings.sidechain)) return;
+    this.state.settings.sidechain = normalized;
     this.notify(false);
   }
 

@@ -104,6 +104,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
     .replace("'../fx/sendDelay'", `'${asModuleUrl(await compile('../src/fx/sendDelay.ts'))}'`)
+    .replace("'../fx/sidechain'", `'${asModuleUrl(await compile('../src/fx/sidechain.ts'))}'`)
     .replace("'../fx/dspMath'", `'${dspUrl}'`);
   const { audioEngine } = await import(asModuleUrl(source));
   await assert.rejects(audioEngine.initialize(), /resume blocked/);

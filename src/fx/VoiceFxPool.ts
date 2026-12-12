@@ -23,7 +23,9 @@ export interface VoiceFxSlot {
   dryGain: GainNode;
   wetGain: GainNode;
   trackGain: GainNode;
-  /** Stage 5 T3: the pad's DEL send into the shared delay (after track volume). 0 = no echo. */
+  /** Stage 5 T5: sidechain duck, after track volume and before the buses and the delay send. */
+  duckGain: GainNode;
+  /** Stage 5 T3: the pad's DEL send into the shared delay (after the duck, so echoes carry the pump). */
   sendGain: GainNode;
   busGains: [GainNode, GainNode];
   panner: StereoPannerNode;
@@ -121,6 +123,7 @@ export class VoiceFxPool {
       const wetGain = context.createGain();
       const trackGain = context.createGain();
       const sendGain = context.createGain();
+      const duckGain = context.createGain();
       const busGains: [GainNode, GainNode] = [context.createGain(), context.createGain()];
       const filter = context.createBiquadFilter();
       const shaper = context.createWaveShaper();
@@ -151,10 +154,14 @@ export class VoiceFxPool {
       panner.connect(dryGain).connect(trackGain);
       panner.connect(filter).connect(shaper).connect(delay).connect(delayOut).connect(wetGain);
       wetGain.connect(trackGain);
-      trackGain.connect(busGains[0]).connect(destinations[0]);
-      trackGain.connect(busGains[1]).connect(destinations[1]);
+      // T5: track volume -> duck -> (bus A / bus B, delay send). The send sits after the duck so
+      // the delay captures the pump (owner decision 2026-12-11).
+      duckGain.gain.value = 1;
+      trackGain.connect(duckGain);
+      duckGain.connect(busGains[0]).connect(destinations[0]);
+      duckGain.connect(busGains[1]).connect(destinations[1]);
       sendGain.gain.value = 0;
-      if (sendDestination) trackGain.connect(sendGain).connect(sendDestination);
+      if (sendDestination) duckGain.connect(sendGain).connect(sendDestination);
       delay.connect(feedbackGain).connect(delay);
 
       return {
@@ -166,6 +173,7 @@ export class VoiceFxPool {
         dryGain,
         wetGain,
         trackGain,
+        duckGain,
         sendGain,
         busGains,
         filter,

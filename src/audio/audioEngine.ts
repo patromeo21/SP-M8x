@@ -3,6 +3,10 @@
  * audioEngine.ts — Single Web Audio API authority, polyphonic voice manager, and scheduled playback
  */
 
+import {
+  duckEnd, duckValueAt, fillReleaseCurve, freshSidechain, isSidechainSource, isSidechainTarget, normalizeSidechain,
+  sidechainAmount, sidechainTiming, type DuckTrigger, type SidechainSettings, type SidechainTiming,
+} from '../fx/sidechain';
 import { DEFAULT_SEND_DELAY, SendDelay, normalizeSendDelay, sendLevelGain, type SendDelaySettings, type SendFxChange } from '../fx/sendDelay';
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
@@ -174,6 +178,11 @@ class AudioEngine {
   private liveSendDelay: SendDelaySettings = { ...DEFAULT_SEND_DELAY };
   private sendDelayBpm = 120;
   private readonly padDelaySends = new Map<string, number>();
+  /** Stage 5 T5: sidechain bus 1 (settings, recent and upcoming hits, a reused release curve). */
+  private sidechain: SidechainSettings = freshSidechain();
+  private sidechainBpm = 120;
+  private duckTriggers: (DuckTrigger & { track: number; voiceId: string | null })[] = [];
+  private readonly duckCurve = new Float32Array(32);
   private macroFxControls: MacroFxControls = {
     filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
     lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
@@ -746,6 +755,9 @@ class AudioEngine {
       targetGainTime,
     );
     this.setSlotBus(slot, trackIndex, targetGainTime);
+    // T5: a reused slot starts un-ducked; sidechainOnTrigger dips it if needed.
+    holdAudioParam(slot.duckGain.gain, targetGainTime);
+    slot.duckGain.gain.setValueAtTime(1, targetGainTime);
     holdAudioParam(slot.sendGain.gain, targetGainTime);
     slot.sendGain.gain.setValueAtTime(sendLevelGain(this.padDelaySends.get(normalizePadKey(padId)) ?? 0), targetGainTime);
     slot.panner.pan.setValueAtTime(clamp(options.pan ?? 0, -1, 1), targetGainTime);
@@ -971,6 +983,7 @@ class AudioEngine {
     if (voiceId) {
       this.voiceFilters.set(voiceId, { hpf: hpfNode, lpf: lpfNode, ...(colour ? { colour: colour.nodes } : {}) });
       const voice = this.activeVoices.get(voiceId);
+      if (voice) this.sidechainOnTrigger(voiceId, voice, volume);
       if (voice) {
         voice.envelope = ahdsrEnvelope;
         voice.live = {
@@ -1359,6 +1372,81 @@ class AudioEngine {
       if (this.sendDelaySettings[key] !== previous[key]) this.liveSendDelay[key] = this.sendDelaySettings[key];
     }
     if (this.sendDelay && this.ctx) this.sendDelay.apply(this.liveSendDelay, this.sendDelayBpm, this.ctx.currentTime);
+  }
+
+  /** T5: sidechain settings and tempo (HOLD / RELEASE / OFFSET are in ticks). */
+  public setSidechain(settings: SidechainSettings, bpm: number): void {
+    this.sidechain = normalizeSidechain(settings);
+    if (Number.isFinite(bpm) && bpm > 0) this.sidechainBpm = bpm;
+    if (this.sidechain.sourceKind === 'off') this.duckTriggers = [];
+  }
+
+  /** T5: the duck level now (1 = untouched), for the pop-up meter. */
+  public getSidechainLevel(): number {
+    const now = this.ctx?.currentTime;
+    if (now === undefined || this.duckTriggers.length === 0) return 1;
+    const timing = sidechainTiming(this.sidechain, this.sidechainBpm);
+    let level = 1;
+    for (const trigger of this.duckTriggers) level = Math.min(level, duckValueAt(trigger, timing, this.sidechain.shape, now));
+    return level;
+  }
+
+  /** T5: dip one voice's duck gain for one hit. */
+  private applyDuck(voice: ActiveVoice, trigger: DuckTrigger, timing: SidechainTiming, now: number): void {
+    const param = voice.slot.duckGain.gain;
+    const start = Math.max(trigger.time, now);
+    const floor = Math.max(0.0001, 1 - trigger.amount);
+    const bottom = start + timing.attack;
+    const releaseStart = bottom + timing.hold;
+    holdAudioParam(param, start);
+    param.linearRampToValueAtTime(floor, bottom);
+    param.setValueAtTime(floor, releaseStart);
+    try {
+      param.setValueCurveAtTime(fillReleaseCurve(this.duckCurve, floor, this.sidechain.shape), releaseStart, timing.release);
+    } catch {
+      param.linearRampToValueAtTime(1, releaseStart + timing.release);
+    }
+  }
+
+  /** T5: after a voice starts, register it as a sidechain hit or duck it if it is a target. */
+  private sidechainOnTrigger(voiceId: string, voice: ActiveVoice, velocity: number): void {
+    const settings = this.sidechain;
+    const now = this.ctx?.currentTime;
+    if (settings.sourceKind === 'off' || now === undefined) return;
+    const timing = sidechainTiming(settings, this.sidechainBpm);
+    this.duckTriggers = this.duckTriggers.filter((trigger) => duckEnd(trigger, timing) > now);
+    if (isSidechainSource(settings, voice.padId, voice.trackIndex)) {
+      const amount = sidechainAmount(settings, velocity);
+      if (amount <= 0) return;
+      const trigger = { time: Math.max(now, voice.startTime + timing.offset), amount, track: voice.trackIndex, voiceId };
+      if (this.duckTriggers.length >= 16) this.duckTriggers.shift();
+      this.duckTriggers.push(trigger);
+      for (const [id, target] of this.activeVoices) {
+        if (id === voiceId || target.slot.generationId !== target.generationId) continue;
+        if (!isSidechainTarget(settings, target.trackIndex, trigger.track)) continue;
+        if (target.stopTime !== undefined && target.stopTime <= trigger.time) continue;
+        this.applyDuck(target, trigger, timing, now);
+      }
+      return;
+    }
+    // A target note starting inside a dip starts ducked, then follows the dips still to come.
+    const param = voice.slot.duckGain.gain;
+    const start = voice.startTime;
+    let level = 1;
+    let deepest: DuckTrigger | null = null;
+    for (const trigger of this.duckTriggers) {
+      if (!isSidechainTarget(settings, voice.trackIndex, trigger.track) || trigger.time > start) continue;
+      const value = duckValueAt(trigger, timing, settings.shape, start);
+      if (value < level) { level = value; deepest = trigger; }
+    }
+    if (deepest) {
+      holdAudioParam(param, start);
+      param.setValueAtTime(level, start);
+      param.linearRampToValueAtTime(1, Math.max(start + 0.001, duckEnd(deepest, timing)));
+    }
+    for (const trigger of this.duckTriggers) {
+      if (trigger.time > start && isSidechainTarget(settings, voice.trackIndex, trigger.track)) this.applyDuck(voice, trigger, timing, now);
+    }
   }
 
   /** T3b: VDE / XDF / XDT / XDL / XDR from a phrase or table row, at that row's time. */

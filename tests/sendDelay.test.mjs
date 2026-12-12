@@ -85,13 +85,14 @@ test('the delay is a stable cross-feedback line that returns only to its destina
   assert.ok(feedbacks.length === 2 && feedbacks.every((g) => g <= 0.9), 'loop gain stays below 1');
 });
 
-test('each voice slot sends after track volume, starting silent; no send without a destination', () => {
+test('each voice slot sends after track volume and the T5 duck, starting silent; no send without a destination', () => {
   const withSend = fakeContext();
   const sendInput = { kind: 'send-input' };
   const pool = new VoiceFxPool(withSend, [{ kind: 'busA' }, { kind: 'busB' }], sendInput);
   const slot = pool.slots[0];
   assert.equal(slot.sendGain.gain.value, 0, 'old projects stay dry');
-  assert.ok(withSend.edges.some(([from, to]) => from === slot.trackGain && to === slot.sendGain));
+  assert.ok(withSend.edges.some(([from, to]) => from === slot.trackGain && to === slot.duckGain), 'track volume feeds the duck');
+  assert.ok(withSend.edges.some(([from, to]) => from === slot.duckGain && to === slot.sendGain), 'the send sits after the duck (T5: the delay captures the pump)');
   assert.ok(withSend.edges.some(([from, to]) => from === slot.sendGain && to === sendInput));
   const without = fakeContext();
   const plain = new VoiceFxPool(without, [{ kind: 'busA' }, { kind: 'busB' }]);

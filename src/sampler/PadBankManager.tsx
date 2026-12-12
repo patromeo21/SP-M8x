@@ -24,6 +24,8 @@ export interface PadBankManagerProps {
   storageReady: boolean;
   updatePad: PadBankApi['updatePad'];
   sliActive: boolean;
+  /** T5: the sidechain source pad, shown with an SC tag (null = none). */
+  sidechainSourcePad?: string | null;
   setSliActive: (active: boolean) => void;
   /** SLICE NOTES on the selected pad (Stage 4.5b): the chromatic keys play its slices, C-1 = 1. */
   sliceNotes?: boolean;
@@ -61,7 +63,7 @@ const clampPitchSemitones = (pitch: number): number =>
 export const PadBankManager: React.FC<PadBankManagerProps> = ({
   slots, activeBank, selectedPadId, padPlayMode, chromaticRootOffset,
   setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad,
-  storageReady, updatePad, sliActive, setSliActive, onClearPad, onCropPad,
+  storageReady, updatePad, sliActive, setSliActive, sidechainSourcePad = null, onClearPad, onCropPad,
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
   isEraseHeld = false, onToggleEraseHold, isTransportPlaying = false, isRecording = false,
@@ -463,7 +465,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                       : hasSample ? 'border-zinc-700 bg-zinc-900/90 text-zinc-200' : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
               }`}>
               <div className="flex items-center justify-between text-[9px] font-bold">
-                <span>{padId}</span>
+                <span>{padId}{sidechainSourcePad === padId && <span className="ml-1 text-cyan-300" aria-label={`${padId} is the sidechain source`}>SC</span>}</span>
                 <span>{sliView ? '' : padLabel(padId, idx)}</span>
               </div>
               {sliView ? (

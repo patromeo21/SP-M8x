@@ -193,6 +193,9 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   }, [soundTargetsKey]);
 
   const selectedPadSliEnabled = Boolean(selectedPad?.sliActive);
+  // T5: which pad is the sidechain source (for its SC tag).
+  const sidechain = projectController.getSidechain();
+  const sidechainSourcePad = sidechain.sourceKind === 'pad' ? sidechain.sourcePad : null;
   const selectedPadSliceNotes = Boolean(selectedPad?.sliceNotes);
   // CHR root before NOTES moved it to C-1, so turning NOTES off can put it back.
   const rootBeforeNotes = useRef<number | null>(null);
@@ -661,6 +664,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           onClearPad={handleClearPad}
           onCropPad={handleCropPad}
           sliActive={effectiveSliActive || selectedPadSliEnabled}
+          sidechainSourcePad={sidechainSourcePad}
           setSliActive={handleSetSliActive}
           sliceNotes={selectedPadSliceNotes}
           setSliceNotes={(on) => {

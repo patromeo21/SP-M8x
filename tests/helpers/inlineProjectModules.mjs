@@ -42,5 +42,6 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
     .replace("'../fx/fxEngine'", `'${dataUrl(fxEngine)}'`)
     .replace("'../fx/sendDelay'", `'${dataUrl(compileSrc('fx/sendDelay.ts'))}'`)
+    .replace("'../fx/sidechain'", `'${dataUrl(compileSrc('fx/sidechain.ts'))}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

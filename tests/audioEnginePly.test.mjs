@@ -86,6 +86,7 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
       .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
       .replace("'../fx/fxEngine'", `'${fxUrl}'`)
       .replace("'../fx/sendDelay'", `'${asModuleUrl(await compile('../src/fx/sendDelay.ts'))}'`)
+      .replace("'../fx/sidechain'", `'${asModuleUrl(await compile('../src/fx/sidechain.ts'))}'`)
       .replace("'../fx/dspMath'", `'${dspUrl}'`)
       .replace("'../types'", `'${typesUrl}'`)
       .replace("'./normalize'", `'${normalizeUrl}'`)

@@ -108,6 +108,7 @@ async function loadEngine() {
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
     .replace("'../fx/sendDelay'", `'${asModuleUrl(await compile('../src/fx/sendDelay.ts'))}'`)
+    .replace("'../fx/sidechain'", `'${asModuleUrl(await compile('../src/fx/sidechain.ts'))}'`)
     .replace("'../fx/dspMath'", `'${dspUrl}'`);
   const { audioEngine } = await import(asModuleUrl(`${source}\n// gain ownership`));
   await audioEngine.initialize().catch(() => {});

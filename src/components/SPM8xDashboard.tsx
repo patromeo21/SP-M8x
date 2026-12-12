@@ -1,3 +1,4 @@
+import { SidechainPanel } from '../fx/SidechainPanel';
 import { SendDelayPanel } from '../fx/SendDelayPanel';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { setDisplaySubtick, useDisplaySubtick } from '../tracker/subtickReadout';
@@ -66,6 +67,7 @@ function collectPatternPadIds(pattern: Pattern): string[] {
 export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'phrase', activeStep = -1 }) => {
   const [currentTab, setCurrentTab] = useState<WorkspaceTab>(initialTab);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sidechainOpen, setSidechainOpen] = useState(false);
   const [stagedCtrl, setStagedCtrl] = useState<[number, number, number]>([0, 0, 0]);
   const [confirmedCtrl, setConfirmedCtrl] = useState<[number, number, number]>(() => audioEngine.getConfirmedCtrl());
   const [tubeWarmthStaged, setTubeWarmthStaged] = useState(() => audioEngine.getTubeWarmth());
@@ -653,6 +655,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
                 ))}
               </div>
               <SendDelayPanel />
+              {/* T5: the sidechain lives in a pop-up (bus 1). */}
+              <div className="mt-3">
+                <button type="button" className="compact-block-button px-3 py-1 text-cyan-300 font-bold"
+                  title="Sidechain: a pad or track dips the target tracks." onClick={() => setSidechainOpen(true)}>SIDECHAIN</button>
+              </div>
+              {sidechainOpen && <SidechainPanel onClose={() => setSidechainOpen(false)} />}
               </>
             )}
           </section>
