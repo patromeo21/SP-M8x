@@ -31,6 +31,8 @@ export interface ModulatorChanges {
   slot?: number;
   amountChanges?: readonly { at: number; amount: number }[];
   restarts?: readonly number[];
+  /** LT (M8 alignment): where in its cycle (0-1) an LFO restarts, one per restart; absent = the top. */
+  restartPhases?: readonly number[];
 }
 
 /** One AHD modulator in seconds. amount is -1..+1. */
@@ -150,13 +152,17 @@ export function amountAt(mod: AnyResolvedModulator, t: number): number {
   return amount;
 }
 
-/** Seconds since the last ET/LT restart at or before t, or null when it never restarted. */
-function sinceRestart(mod: AnyResolvedModulator, t: number): number | null {
+/** Seconds since the last ET/LT restart at or before t and the cycle phase it restarted at, or null. */
+function sinceRestart(mod: AnyResolvedModulator, t: number): { since: number; phase: number } | null {
   let latest: number | null = null;
-  for (const at of mod.restarts ?? []) {
-    if (at <= t + 1e-9 && (latest === null || at > latest)) latest = at;
-  }
-  return latest === null ? null : Math.max(0, t - latest);
+  let phase = 0;
+  (mod.restarts ?? []).forEach((at, index) => {
+    if (at <= t + 1e-9 && (latest === null || at >= latest)) {
+      latest = at;
+      phase = mod.restartPhases?.[index] ?? 0;
+    }
+  });
+  return latest === null ? null : { since: Math.max(0, t - latest), phase };
 }
 
 function hasAmount(mod: AnyResolvedModulator): boolean {
@@ -243,6 +249,29 @@ export interface ModRowCommand {
   amount?: number;
   /** ET/LT: restart this many seconds after the row. */
   restartAfter?: number;
+  /** LT: where in its cycle (0-1) the LFO restarts. */
+  phase?: number;
+}
+
+/**
+ * EA/LA/ET/LT name the sound's nth envelope or LFO slot (M8 alignment): turns that count into the
+ * MOD slot number among `mods` (one per active slot, in slot order). Commands with no such slot drop.
+ */
+export function modCommandsToSlots<T extends { slot: number; kind: 'env' | 'lfo' }>(
+  commands: readonly T[],
+  mods: readonly { slot?: number; kind?: string }[],
+): T[] {
+  const byKind = { env: [] as number[], lfo: [] as number[] };
+  for (const mod of mods) {
+    if (mod.slot === undefined) continue;
+    byKind[mod.kind === 'lfo' ? 'lfo' : 'env'].push(mod.slot);
+  }
+  const mapped: T[] = [];
+  for (const command of commands) {
+    const slot = byKind[command.kind][command.slot];
+    if (slot !== undefined) mapped.push({ ...command, slot });
+  }
+  return mapped;
 }
 
 /**
@@ -263,6 +292,7 @@ export function applyModRowCommands(
     const kind = isLfo(mod) ? 'lfo' : 'env';
     const amountChanges: { at: number; amount: number }[] = [];
     const restarts: number[] = [];
+    const restartPhases: number[] = [];
     for (const row of ordered) {
       const mine = (row.mod ?? []).filter((command) => command.slot === mod.slot && command.kind === kind);
       const amounts = mine.filter((command) => command.amount !== undefined && Number.isFinite(command.amount));
@@ -273,6 +303,7 @@ export function applyModRowCommands(
       for (const command of mine) {
         if (command.restartAfter !== undefined && Number.isFinite(command.restartAfter)) {
           restarts.push(row.offset + Math.max(0, command.restartAfter));
+          restartPhases.push(command.phase !== undefined && Number.isFinite(command.phase) ? Math.max(0, Math.min(1, command.phase)) : 0);
         }
       }
     }
@@ -281,6 +312,7 @@ export function applyModRowCommands(
       ...mod,
       ...(amountChanges.length > 0 ? { amountChanges } : {}),
       ...(restarts.length > 0 ? { restarts } : {}),
+      ...(restartPhases.some((phase) => phase > 0) ? { restartPhases } : {}),
     };
   });
 }
@@ -340,9 +372,9 @@ function modValue(mod: AnyResolvedModulator, t: number, noteStart: number): numb
   if (isLfo(mod)) {
     if (restarted === null) return lfoValue(mod, t, noteStart);
     const trigger = mod.trigger === 'once' ? 'once' : 'retrig';
-    return lfoValue({ ...mod, trigger }, restarted, noteStart);
+    return lfoValue({ ...mod, trigger }, restarted.since + restarted.phase * mod.period, noteStart);
   }
-  return ahdValue(restarted ?? t, mod.attack, mod.hold, mod.decay, mod.sustain ?? 0);
+  return ahdValue(restarted?.since ?? t, mod.attack, mod.hold, mod.decay, mod.sustain ?? 0);
 }
 
 function valueAt(

@@ -14,6 +14,7 @@ import {
   MAX_LFO_WINDOW_SECONDS,
   applyModRowCommands,
   buildModCurves,
+  modCommandsToSlots,
   buildModReleaseCurves,
   resonanceToQ,
   type AnyResolvedModulator,
@@ -127,7 +128,7 @@ export interface VoiceModulation {
   /** Sound commands from a table row, added to the voice's base (Stage 4.4e-4). They last until changed. */
   sound?: SoundOffsets;
   /** Table RET (Stage 4.4e-4): re-hit every `every` s within `within` s; ramp 1-7 quieter, 9-15 louder. */
-  retrigger?: { every: number; ramp: number; within: number };
+  retrigger?: { every: number; ramp: number; within: number; count?: number };
   /** Table EA/LA/ET/LT rows (Stage 4.4e-5): folded into the mod curves before the note starts. */
   mod?: ModRowCommand[];
   /** Table VDE / XDF / XDT / XDL / XDR rows (Stage 5 T3b): the shared delay at that row. */
@@ -953,7 +954,12 @@ class AudioEngine {
     const lfoWindow = source.loop || options.gated
       ? MAX_LFO_WINDOW_SECONDS
       : Math.min(MAX_LFO_WINDOW_SECONDS, duration / Math.max(0.01, baseRate));
-    const modulators = options.modulators ? applyModRowCommands(options.modulators, modulation) : undefined;
+    // Table EA/LA/ET/LT name the sound's nth envelope / LFO (M8 alignment): find their MOD slots first.
+    const modulators = options.modulators
+      ? applyModRowCommands(options.modulators, modulation.map((change) => (change.mod
+        ? { ...change, mod: modCommandsToSlots(change.mod, options.modulators ?? []) }
+        : change)))
+      : undefined;
     const modRelease = this.scheduleModulators(modulators, clamp(options.pan ?? 0, -1, 1), targetGainTime, lfoWindow, {
       volume: slot.modGain.gain,
       pitch: source.detune,
@@ -1004,7 +1010,9 @@ class AudioEngine {
         const retrigger = change.retrigger;
         if (!retrigger || !(retrigger.every > 0) || !Number.isFinite(change.offset)) continue;
         const ramp = retrigger.ramp === 0 || retrigger.ramp === 8 ? 1 : retrigger.ramp < 8 ? 1 - retrigger.ramp / 16 : 1 + (retrigger.ramp - 8) / 16;
-        for (let hit = 1; hit < 64 && hit * retrigger.every < retrigger.within - 1e-9; hit++) {
+        // count 1: the M8 single retrig (RET X0), one re-hit X ticks in.
+        const hits = Math.min(63, retrigger.count ?? 63);
+        for (let hit = 1; hit <= hits && hit * retrigger.every < retrigger.within - 1e-9; hit++) {
           const at = change.offset + hit * retrigger.every;
           retriggerVolume = clamp(retriggerVolume * ramp, 0, 1);
           this.killVoiceAt(lastVoice, targetGainTime + at);

@@ -95,7 +95,8 @@ export function plannedSlice(input: {
 
 const hexSlice = (slice: number): string => Math.max(0, slice - 1).toString(16).toUpperCase().padStart(2, '0');
 const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
-const noteName = (offset: number): string => {
+/** A semitone offset from C-4 as an M8 note name (C-4 = 0). */
+export const noteName = (offset: number): string => {
   const semis = Math.round(offset) + 48; // C-4 is 48 semitones above C-0
   return `${NOTE_NAMES[((semis % 12) + 12) % 12]}${Math.floor(semis / 12)}`;
 };

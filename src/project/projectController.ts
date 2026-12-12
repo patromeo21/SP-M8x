@@ -8,6 +8,7 @@ import { DEFAULT_SEND_DELAY, SEND_FX_CODES, isSendDelaySettings, normalizeSendDe
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
+import { migrateToM8Commands } from './m8CommandMigration';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -83,10 +84,13 @@ const isSoundCommand = (code: unknown): code is SoundCommandCode => typeof code 
 export type ModCommandCode = `${'EA' | 'LA' | 'ET' | 'LT'}${1 | 2 | 3 | 4}`;
 const isModCommand = (code: unknown): code is ModCommandCode => typeof code === 'string' && /^(EA|LA|ET|LT)[1-4]$/.test(code);
 const modCommandRange = (code: ModCommandCode): readonly [number, number] => (code[1] === 'A' ? [-100, 100] : [0, 255]);
-/** Variation commands (Stage 4.4e-6c), allowed in any FX cell, values 0-255. */
-export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'SED';
+/** Variation commands (Stage 4.4e-6c; RNL added in the M8 alignment), allowed in any FX cell, values 0-255. */
+export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'RNL' | 'SED';
 const isVariationCommand = (code: unknown): code is VariationCommandCode =>
-  code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'SED';
+  code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
+/** Phrase HOP (M8 alignment): after its step the track jumps to row XX of the next loop; FF stops it. */
+export type FlowCellCode = 'HOP';
+const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP';
 /** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
 export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
 const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
@@ -100,7 +104,7 @@ const isSendCommand = (code: unknown): code is SendCommandCode => typeof code ==
 const anyCellCode = (code: unknown): boolean =>
   typeof code === 'string' &&
   (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code) || isVariationCommand(code) ||
-    isSamplerCommand(code) || isSendCommand(code));
+    isSamplerCommand(code) || isSendCommand(code) || isFlowCell(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 /** Phrase lengths in steps; 48 (3 bars) added in Stage 4.4e-6d. */
 export type PhraseLength = 16 | 32 | 48 | 64;
@@ -127,9 +131,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -169,11 +173,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode;
+  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode;
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -223,6 +227,8 @@ export interface ProjectSettings {
   activePatternIndex: number;
   trackVolumes?: number[];
   padTrackDefaults?: 'bank-pairs-v1';
+  /** Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load. */
+  commandSet?: 'm8-v1';
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
@@ -323,7 +329,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
       ? modCommandRange(code)
       : isSamplerCommand(code)
       ? SAMPLER_COMMAND_RANGES[code]
-      : (typeof code === 'string' && NOTE_COMMAND_CODES.has(code)) || isVariationCommand(code) || isSendCommand(code)
+      : (typeof code === 'string' && NOTE_COMMAND_CODES.has(code)) || isVariationCommand(code) || isSendCommand(code) || isFlowCell(code)
       ? [0, 255]
       : code === undefined || code === null
         ? [-127, 255]
@@ -331,7 +337,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode;
+type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
 
 function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | AnyCellCode | '' | undefined {
   if (code === undefined) return undefined;
@@ -675,7 +681,19 @@ function migrateProject(state: ProjectState): boolean {
     }
   }
   patterns.push(...continuations);
-  return normalizeTablePages(state) || changed;
+  const tablesChanged = normalizeTablePages(state);
+  // M8 alignment (2026-12-12): saved commands take their M8 forms once.
+  if (state.settings.commandSet === undefined) {
+    const { notes } = migrateToM8Commands(state);
+    if (notes.nthCapped + notes.etDelayDropped + notes.modUnmatched > 0) {
+      console.info('[SP-M8x] Commands moved to M8 forms:', notes);
+    }
+    state.settings.commandSet = 'm8-v1';
+    changed = true;
+  } else if (state.settings.commandSet !== 'm8-v1') {
+    throw new Error('Invalid command set marker.');
+  }
+  return tablesChanged || changed;
 }
 
 function normalizeTablePages(state: ProjectState): boolean {
@@ -929,6 +947,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
+        commandSet: 'm8-v1',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
           lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],

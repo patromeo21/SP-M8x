@@ -565,7 +565,7 @@ function PhraseRows({
                 }}>
                 <CommandOptions place="phrase" column={1} />
               </select>
-              {fx1 !== 'OFF' && <CommandValue code={fx1} value={step.fxValue} label={`Phrase FX1 step ${index + 1}`}
+              {fx1 !== 'OFF' && <CommandValue place="phrase" code={fx1} value={step.fxValue} label={`Phrase FX1 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fxValue: value }, trackIndex)} />}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
@@ -576,7 +576,7 @@ function PhraseRows({
                 }}>
                 <CommandOptions place="phrase" column={2} />
               </select>
-              {fx2 !== 'OFF' && <CommandValue code={fx2} value={step.fx2Value} label={`Phrase FX2 step ${index + 1}`}
+              {fx2 !== 'OFF' && <CommandValue place="phrase" code={fx2} value={step.fx2Value} label={`Phrase FX2 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fx2Value: value }, trackIndex)} />}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
@@ -587,7 +587,7 @@ function PhraseRows({
                 }}>
                 <CommandOptions place="phrase" column={3} />
               </select>
-              {fx3 !== 'OFF' && <CommandValue code={fx3} value={step.fx3Value} label={`Phrase FX3 step ${index + 1}`}
+              {fx3 !== 'OFF' && <CommandValue place="phrase" code={fx3} value={step.fx3Value} label={`Phrase FX3 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fx3Value: value }, trackIndex)} />}
             </div>
             <select aria-label={`Phrase condition step ${index + 1}`} className={fieldClass}
@@ -667,7 +667,7 @@ function PhraseRows({
                       }}>
                       <CommandOptions place="phrase" column={cell.column} />
                     </select>
-                    {cell.code !== 'OFF' && <CommandValue code={cell.code} value={cell.value} label={`FX${cell.column} of ${evPadId} on step ${index + 1}`}
+                    {cell.code !== 'OFF' && <CommandValue place="phrase" code={cell.code} value={cell.value} label={`FX${cell.column} of ${evPadId} on step ${index + 1}`}
                       onChange={(value) => update({ [cell.valueKey]: value })} />}
                   </div>
                 ))}

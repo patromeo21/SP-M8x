@@ -36,6 +36,10 @@ export interface CommandInfo {
   available: boolean;
   /** The value counts from 1 but shows M8-style from 00 (2026-12-08: SLI 00 = the first slice). */
   showsFrom0?: boolean;
+  /** In a phrase the value has its own range (M8 alignment: phrase HOP 00-FF, the table's rows 1-512). */
+  phraseRange?: readonly [number, number];
+  /** Kept so old saves still show and play, but not offered in the pickers (M8 alignment: EA3/EA4...). */
+  legacy?: boolean;
 }
 
 const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Send', 'Variation', 'Chops', 'Flow'];
@@ -48,7 +52,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'LOF', name: 'Lo-fi', group: 'Throws', help: 'Lo-fi on this hit (was LF): darker, driven and grittier as the value rises.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
   { code: 'BC', name: 'Bit crush', group: 'Throws', help: 'Bit crush on this hit: from light grit to 4-bit crunch at 127.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
   { code: 'TIC', name: 'Table tick', group: 'Flow', help: 'Ticks per row. In an FX column: that column only. In FLOW: every column (1-254).', min: 1, max: 254, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3, 'flow'], available: true },
-  { code: 'HOP', name: 'Hop', group: 'Flow', help: 'Sends this column to a row, a set number of times per note (0 = always).', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true },
+  { code: 'HOP', name: 'Hop', group: 'Flow', help: 'Table: column to a row, N times (0 = always). Phrase: next loop from row XX; FF stops.', min: 1, max: 512, phraseRange: [0, 255], defaultValue: 1, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'THO', name: 'Table hop', group: 'Flow', help: 'Sends every column of the table to a row.', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: ['flow'], available: true },
   { code: 'TBL', name: 'Table', group: 'Flow', help: 'This hit uses another table instead of the sound\'s own.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: ['tblx'], available: true },
   { code: 'TBX', name: 'Aux table', group: 'Flow', help: 'A free table runs beside the sound\'s own table for this hit.', min: 128, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: ['tblx'], available: true },
@@ -63,16 +67,19 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'NOFF', label: 'OFF', name: 'Note off', group: 'Note', help: 'Releases the hit after XX ticks; the sound\'s REL fades it (8 ticks = 1 step).', min: 0, max: 255, defaultValue: 8, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'KIL', name: 'Kill', group: 'Note', help: 'Cuts the hit dead after XX ticks (8 ticks = 1 step).', min: 0, max: 255, defaultValue: 4, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'DEL', name: 'Delay hit', group: 'Note', help: 'Phrase: starts the hit XX ticks late. Table: holds the column XX more ticks.', min: 0, max: 255, defaultValue: 2, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
-  { code: 'RET', name: 'Retrigger', group: 'Note', valueKind: 'xy', help: 'Re-hits every Y ticks until the next step (table: the row). X: 1-7 quieter, 9-F louder.', min: 0, max: 255, defaultValue: 2, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
-  // Mod commands (Stage 4.4e-5): EA/LA amounts in phrase or table, ET/LT restarts in tables.
-  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `EA${n}`, name: `Env ${n} amount`, group: 'Mod', help: `Adds to MOD${n}'s envelope amount (-100 to +100 %). Does nothing if MOD${n} is an LFO.`, min: -100, max: 100, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: true })),
-  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `LA${n}`, name: `LFO ${n} amount`, group: 'Mod', help: `Adds to MOD${n}'s LFO amount (-100 to +100 %). Does nothing if MOD${n} is an envelope.`, min: -100, max: 100, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: true })),
-  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `ET${n}`, name: `Env ${n} restart`, group: 'Mod', help: `Restarts MOD${n}'s envelope XX ticks after this row, like a re-pluck (8 ticks = 1 step).`, min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true })),
-  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `LT${n}`, name: `LFO ${n} restart`, group: 'Mod', help: `Restarts MOD${n}'s LFO from the top XX ticks after this row (8 ticks = 1 step).`, min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true })),
+  { code: 'RET', name: 'Retrigger', group: 'Note', valueKind: 'xy', help: 'Re-hits every Y ticks to the next step (table: row). X 1-7 down, 9-F up. Y 0: once at X.', min: 0, max: 255, defaultValue: 2, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  // Mod commands (Stage 4.4e-5; M8 form since the M8 alignment, 2026-12-12): EA1/EA2 act on the
+  // sound's first / second envelope-type MOD slot, LA1/LA2 on its first / second LFO slot, whichever
+  // MOD numbers those are. 3 and 4 stay for old saves only.
+  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `EA${n}`, name: `Env ${n} amount`, group: 'Mod', help: `Adds to the sound's ${ordinal(n)} envelope MOD amount (-100 to +100 %).`, min: -100, max: 100, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: true, ...(n > 2 ? { legacy: true } : {}) })),
+  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `LA${n}`, name: `LFO ${n} amount`, group: 'Mod', help: `Adds to the sound's ${ordinal(n)} LFO MOD amount (-100 to +100 %).`, min: -100, max: 100, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2, 3], available: true, ...(n > 2 ? { legacy: true } : {}) })),
+  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `ET${n}`, name: `Env ${n} retrigger`, group: 'Mod', help: `Restarts the sound's ${ordinal(n)} envelope MOD at this row (any value above 00).`, min: 0, max: 255, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true, ...(n > 2 ? { legacy: true } : {}) })),
+  ...[1, 2, 3, 4].map((n): CommandInfo => ({ code: `LT${n}`, name: `LFO ${n} retrigger`, group: 'Mod', help: `Restarts the sound's ${ordinal(n)} LFO MOD here; XX = where in its cycle (80 = halfway).`, min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true, ...(n > 2 ? { legacy: true } : {}) })),
   { code: 'PSL', name: 'Portamento', group: 'Note', help: 'Note-only step: glide there over XX ticks. Row 1 of a sound table: that pad always glides.', min: 0, max: 255, defaultValue: 8, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
-  { code: 'CHA', name: 'Chance', group: 'Variation', help: 'Chance the step plays at all: 00 never, 80 about half, FF always.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
-  { code: 'NTH', name: 'Every Nth', group: 'Variation', help: 'The note always plays; this step\'s FX fire only every XXth loop.', min: 0, max: 255, defaultValue: 2, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
-  { code: 'RND', name: 'Random', group: 'Variation', help: 'Wobbles the value of the command to its left by up to ±XX.', min: 0, max: 255, defaultValue: 16, scope: 'voice', mode: 'absolute', place: 'both', columns: [2, 3], available: true },
+  { code: 'CHA', name: 'Chance', group: 'Variation', valueKind: 'xy', help: 'Phrase: X = hit and lanes left, Y = lanes right (0 never, F always). Table: XX, left.', min: 0, max: 255, defaultValue: 0x8F, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'NTH', name: 'Nth loop', group: 'Variation', valueKind: 'xy', help: 'X: hit and lanes left, Y: lanes right. N = every (N+1)th loop (3 = 4, 8, 12); 0 = all.', min: 0, max: 255, defaultValue: 0x03, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
+  { code: 'RND', name: 'Random', group: 'Variation', valueKind: 'xy', help: 'Replays this lane\'s last command, randomised (X its left digit, Y its right digit).', min: 0, max: 255, defaultValue: 0x04, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'RNL', name: 'Random left', group: 'Variation', valueKind: 'xy', help: 'Randomises the command to its left (X, Y digits). FX1: X pad, Y note (table: pitch, vol).', min: 0, max: 255, defaultValue: 0x04, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'SED', name: 'Seed', group: 'Variation', help: 'Sets this track\'s random seed, so its rolls repeat the same way.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   // Sampler commands (Stage 4.5c): phrase steps only, they set how the hit starts.
   { code: 'SLI', showsFrom0: true, name: 'Slice', group: 'Chops', help: 'Plays slice XX of the pad for this hit (00 = the first slice; silent past the last slice).', min: 1, max: 128, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
@@ -91,10 +98,19 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'XRZ', name: 'Reverb freeze', group: 'Throws', help: 'Freezes the reverb tail.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
 ];
 
+function ordinal(n: number): string {
+  return n === 1 ? 'first' : n === 2 ? 'second' : n === 3 ? 'third' : 'fourth';
+}
+
 const BY_CODE = new Map(COMMANDS.map((command) => [command.code, command]));
 
 export function commandInfo(code: string | undefined | null): CommandInfo | undefined {
   return code ? BY_CODE.get(code) : undefined;
+}
+
+/** The value range a cell shows: a phrase cell uses the command's phrase range when it has one. */
+export function commandRange(info: CommandInfo, place: 'phrase' | 'table'): readonly [number, number] {
+  return place === 'phrase' && info.phraseRange ? info.phraseRange : [info.min, info.max];
 }
 
 /** The commands a cell may offer today, grouped in help order. */
@@ -103,6 +119,7 @@ export function commandsFor(place: 'phrase' | 'table', column: CommandColumn): {
     group,
     commands: COMMANDS.filter((command) =>
       command.available &&
+      !command.legacy &&
       command.group === group &&
       (command.place === 'both' || command.place === place) &&
       command.columns.includes(column)),

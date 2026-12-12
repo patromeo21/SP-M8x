@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { NudgeValue } from '../components/NudgeValue';
-import { commandInfo, commandNeedsNote, commandsFor, type CommandColumn } from './commandRegistry';
+import { commandInfo, commandNeedsNote, commandRange, commandsFor, type CommandColumn } from './commandRegistry';
 
 export * from './commandRegistry';
 
@@ -79,11 +79,13 @@ export function CommandHelpLine() {
  * The value boxes for a command (Stage 4.4e-3): one number in the command's range, or X and Y
  * boxes (0-15 each) for XY commands such as RET.
  */
-export function CommandValue({ code, value, label, onChange }: {
+export function CommandValue({ code, value, label, onChange, place = 'table' }: {
   code: string;
   value: number | undefined;
   label: string;
   onChange: (value: number) => void;
+  /** Phrase cells use a command's phrase range where it has one (phrase HOP 00-FF). */
+  place?: 'phrase' | 'table';
 }) {
   const info = commandInfo(code);
   if (!info) return null;
@@ -102,8 +104,10 @@ export function CommandValue({ code, value, label, onChange }: {
       </span>
     );
   }
+  const [min, max] = commandRange(info, place);
   return (
-    <NudgeValue label={label} value={current} min={info.min} max={info.max} defaultValue={info.defaultValue}
-      signed={info.min < 0} displayOffset={info.showsFrom0 ? -1 : 0} onChange={onChange} />
+    <NudgeValue label={label} value={Math.max(min, Math.min(max, current))} min={min} max={max}
+      defaultValue={Math.max(min, Math.min(max, info.defaultValue))}
+      signed={min < 0} displayOffset={info.showsFrom0 ? -1 : 0} onChange={onChange} />
   );
 }

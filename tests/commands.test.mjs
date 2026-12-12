@@ -17,17 +17,19 @@ const codes = (place, column) => commandsFor(place, column).flatMap((group) => g
 test('pickers only offer commands that work today, in the cells that can run them (Stage 4.4e-1)', () => {
   const sound = ['VOL', 'PIT', 'FIN', 'PAN', 'LPF', 'HPF', 'RES'];
   const note = ['NOFF', 'KIL', 'DEL', 'RET', 'PSL']; // PSL on since Stage 4.7
-  const slots = [1, 2, 3, 4];
+  // M8 alignment (owner decision 2026-12-12): EA/LA/ET/LT 1-2 like the M8; 3-4 load from old saves only.
+  const slots = [1, 2];
   const chops = ['SLI', 'STA', 'LEN', 'LOP', 'PLY'];
   const send = ['VDE', 'XDF', 'XDT', 'XDL', 'XDR'];
   assert.ok(!codes('table', 1).includes('STA'), 'sampler commands are phrase-only (Stage 4.5c)');
   const modAmounts = [...slots.map((n) => `EA${n}`), ...slots.map((n) => `LA${n}`)];
   const modRestarts = [...slots.map((n) => `ET${n}`), ...slots.map((n) => `LT${n}`)];
-  assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', ...send, 'CHA', 'NTH', 'SED', ...chops]);
-  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'PM', 'LOF', 'BC', ...send, 'CHA', 'NTH', 'RND', 'SED', ...chops]);
-  assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', ...send, 'RND', 'TIC', 'HOP']);
-  assert.ok(!codes('phrase', 1).includes('RND'), 'RND needs a cell to its left (Stage 4.4e-6c)');
-  assert.ok(!codes('table', 2).includes('CHA'), 'CHA, NTH and SED are phrase-only');
+  // M8 alignment: RND re-plays its own lane (any lane), RNL is the old RND, phrase HOP, table CHA.
+  assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', ...send, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'HOP']);
+  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'PM', 'LOF', 'BC', ...send, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'HOP']);
+  assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', ...send, 'CHA', 'RND', 'RNL', 'TIC', 'HOP']);
+  assert.ok(!codes('table', 2).includes('NTH') && !codes('table', 2).includes('SED'), 'NTH and SED are phrase-only');
+  assert.ok(!codes('phrase', 1).includes('EA3'), 'EA3/EA4 are kept for old saves but not offered');
   assert.ok(!COMMANDS.some((command) => ['FL', 'DL', 'PS', 'LF'].includes(command.code)), 'old names are gone (Stage 4.4e-6a)');
   assert.ok(!codes('phrase', 1).includes('ET1'), 'mod restarts are table-only (Stage 4.4e-5)');
   assert.deepEqual(codes('table', 'flow'), ['TIC', 'THO']);

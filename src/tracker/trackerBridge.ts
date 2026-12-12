@@ -37,16 +37,20 @@ import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
-  applyRandom,
-  cellValue,
-  chancePasses,
+  applyRandomLeft,
+  applyRandomReplay,
   defaultPatternSeed,
-  nthPasses,
+  firstLaneRandomLeft,
+  gatedLanes,
+  phraseGates,
   seededRandom,
   seededUnit,
   trackSeed,
-  withoutFx,
+  withoutLanes,
+  type LaneMemory,
 } from './variation';
+import { modCommandsToSlots } from '../audio/modulation';
+import { noteName } from '../sampler/sliceMapping';
 
 export type PadPlaybackMode = 'one-shot' | 'gate' | 'loop' | string;
 
@@ -300,11 +304,14 @@ export class TrackerBridge {
     audioEngine.changeVoiceAt(last.voiceId, when, change);
     // RET XY re-hits the ringing note until the next step (Y ticks apart); KIL / OFF end it.
     const retrigger = toNoteCommand('RET', cellValue('RET'));
-    if (cellValue('RET') !== undefined && retrigger && last.options) {
-      const every = (retrigger.value & 15) || 2;
+    if (cellValue('RET') !== undefined && retrigger && last.options && retrigger.value !== 0) {
+      // Y = 0 (M8 single retrig): one re-hit X ticks after the step.
+      const every = retrigger.value & 15;
+      const single = every === 0;
+      const gap = single ? retrigger.value >> 4 : every;
       let previous = last.voiceId;
-      for (let hit = 0; hit < 64 && hit * every * tickSeconds < stepDuration - 1e-9; hit++) {
-        const at = when + hit * every * tickSeconds;
+      for (let hit = single ? 1 : 0; hit < (single ? 2 : 64) && hit * gap * tickSeconds < stepDuration - 1e-9; hit++) {
+        const at = when + hit * gap * tickSeconds;
         audioEngine.killVoiceAt(previous, at);
         const again = audioEngine.triggerPad(last.padId, { ...last.options, scheduledTime: at });
         if (!again) break;
@@ -540,7 +547,9 @@ export class TrackerBridge {
       lowpassHz: Math.max(80, Math.min(20000, instrument.lowpassHz * 2 ** (phraseSound?.lowpassOctaves ?? 0))),
       highpassHz: Math.max(20, Math.min(8000, instrument.highpassHz * 2 ** (phraseSound?.highpassOctaves ?? 0))),
       resonance: Math.max(0, Math.min(1, instrument.resonance + (phraseSound?.resonance ?? 0))),
-      modulators: resolveModulators(instrument, projectController.getState().settings.bpm, undefined, phraseMod),
+      // EA/LA name the sound's nth envelope / LFO slot (M8 alignment).
+      modulators: resolveModulators(instrument, projectController.getState().settings.bpm, undefined, modCommandsToSlots(phraseMod,
+        instrument.modSlots.map((slot, index) => (slot.type === 'off' ? {} : { slot: index, kind: slot.type === 'lfo' ? 'lfo' : 'env' })))),
       chokeGroup: padData?.chokeGroup ?? null,
     };
     const voiceId = audioEngine.triggerPad(padId, triggerOptions);
@@ -619,6 +628,56 @@ export class TrackerBridge {
   }
 
   /** Plays a step's hits (its stacked events, or the step itself) at `time`. */
+  /** Phrase HOPs that played on the latest step, by track, until the transport takes them. */
+  private hops = new Map<number, number>();
+
+  /** The HOP value a track's latest step played (FF = stop), once; undefined = no HOP. */
+  takeHop(trackId: number): number | undefined {
+    const hop = this.hops.get(trackId);
+    this.hops.delete(trackId);
+    return hop;
+  }
+
+  /** RND (M8 alignment): the last command each lane of a track played; cleared when the transport starts. */
+  private laneMemories = new Map<number, LaneMemory>();
+
+  private laneMemoryFor(trackId: number): LaneMemory {
+    let memory = this.laneMemories.get(trackId);
+    if (!memory) {
+      memory = [];
+      this.laneMemories.set(trackId, memory);
+    }
+    return memory;
+  }
+
+  /** Forgets what RND would re-play; the transport calls this when it starts. */
+  resetVariationMemory(): void {
+    this.laneMemories.clear();
+    this.hops.clear();
+  }
+
+  /**
+   * RNL in FX1 randomises the hit: Y moves the note by up to +/-Y semitones, X picks a pad up to
+   * X away in the same bank (only pads with a sample; stacked hits keep their own pad).
+   */
+  private randomisedHit<T extends { note?: string; instrumentId?: unknown }>(cells: T, xy: number, random: () => number, movePad: boolean): T {
+    const x = xy >> 4;
+    const y = xy & 15;
+    let next = cells;
+    if (y > 0 && typeof cells.note === 'string' && /^[A-G][-#]\d$/i.test(cells.note.trim())) {
+      const offset = Math.max(-48, Math.min(59, noteToSemitoneOffset(cells.note) + Math.round((random() * 2 - 1) * y)));
+      next = { ...next, note: noteName(offset) };
+    }
+    const id = cells.instrumentId;
+    if (movePad && x > 0 && typeof id === 'number' && Number.isInteger(id)) {
+      const bank = Math.floor(id / 16) * 16;
+      const candidate = bank + ((((id - bank) + Math.round((random() * 2 - 1) * x)) % 16) + 16) % 16;
+      const padId = instrumentIdToPadId(candidate);
+      if (padId && audioEngine.getPadBuffer(padId)) next = { ...next, instrumentId: candidate };
+    }
+    return next;
+  }
+
   private fireStep(
     step: TrackerStepItem,
     events: readonly unknown[] | undefined,
@@ -646,6 +705,9 @@ export class TrackerBridge {
     allowedTracks: ReadonlySet<number>,
     /** Which loop of the phrase this is, from 0 (Stage 4.4e-6c: CHA, NTH, RND). */
     pass = 0,
+    /** M8 alignment: each track's own row and loop (phrase HOP moves them); unset = stepIndex / pass. */
+    trackRows?: readonly number[],
+    trackPasses?: readonly number[],
   ): void {
     const state = projectController.getState();
     const pattern =
@@ -666,28 +728,48 @@ export class TrackerBridge {
 
       const inRmxRange =
         rmxScope !== undefined && track.id >= rmxScope.firstTrack && track.id <= rmxScope.lastTrack;
-      const effectiveStepIdx = inRmxRange ? rmxScope.stepIndex : stepIndex;
+      const effectiveStepIdx = inRmxRange ? rmxScope.stepIndex : trackRows?.[track.id] ?? stepIndex;
+      const trackPass = trackPasses?.[track.id] ?? pass;
       const steps = track.steps;
       if (!steps || steps.length === 0) continue;
       const stored = steps[effectiveStepIdx % steps.length];
       if (!stored) continue;
 
-      // Variation (Stage 4.4e-6c): seeded per track, rolled per loop and step.
+      // Variation (Stage 4.4e-6c; M8 forms since the M8 alignment): seeded per track, rolled per loop and step.
       const seed = trackSeed(steps, pattern.seed ?? defaultPatternSeed(state.tracker.patterns.indexOf(pattern)), track.id);
-      const chance = cellValue(stored, 'CHA');
-      if (chance !== undefined && !chancePasses(chance, seededUnit(seed, pass, track.id, effectiveStepIdx, 1))) continue;
-      const nth = cellValue(stored, 'NTH');
-      const fxThisLoop = nth === undefined || nthPasses(nth, pass);
-      const random = seededRandom(seed, pass, track.id, effectiveStepIdx);
-      const step = applyRandom(fxThisLoop ? stored : withoutFx(stored), random);
+      const random = seededRandom(seed, trackPass, track.id, effectiveStepIdx);
+      // CHA / NTH: X lets the hit and the lanes to the left through, Y the lanes to the right.
+      const gates = phraseGates(stored, trackPass, (salt) => seededUnit(seed, trackPass, track.id, effectiveStepIdx, salt));
+      const { hit, lanes } = gatedLanes(gates);
+      let step: TrackerStepItem = withoutLanes(stored, lanes);
+      // Phrase HOP (M8 alignment): tell the transport where this track goes next, if its lane played.
+      if (!inRmxRange) {
+        const hopLane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('HOP');
+        if (hopLane >= 0 && lanes[hopLane]) {
+          const raw = [stored.fxValue, stored.fx2Value, stored.fx3Value][hopLane];
+          this.hops.set(track.id, typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0);
+        }
+      }
+      let events: unknown[] | undefined = Array.isArray(step.events)
+        ? step.events.map((ev) => applyRandomLeft(withoutLanes(ev as BridgeStepEvent, lanes), random))
+        : step.events;
+      if (!hit) {
+        // The hit sits this loop out; lanes to the right still act on the ringing note.
+        step = { ...step, note: '---', instrumentId: null, events: undefined };
+        events = undefined;
+      }
+      // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
+      step = applyRandomLeft(applyRandomReplay(step, this.laneMemoryFor(track.id), random), random);
+      const hitRandom = firstLaneRandomLeft(step);
+      if (hitRandom !== undefined && hit) {
+        step = this.randomisedHit(step, hitRandom, random, true);
+        events = events?.map((ev) => this.randomisedHit(ev as BridgeStepEvent, hitRandom, random, false));
+      }
       const sendFx = sendFxCommands([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]);
       if (sendFx) {
         if (stepSendFx) mergeSendFx(stepSendFx, sendFx);
         else stepSendFx = sendFx;
       }
-      const events = Array.isArray(step.events) && !fxThisLoop
-        ? step.events.map((ev) => withoutFx(ev as BridgeStepEvent))
-        : step.events;
 
       const hitTicks = inRmxRange ? rmxScope.hitTicks : undefined;
       if (hitTicks && hitTicks.length > 0) {

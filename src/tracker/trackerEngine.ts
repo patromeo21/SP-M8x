@@ -19,7 +19,9 @@ const BAR_STEPS = 16;
 const SUBTICKS_PER_STEP = 8;
 const SUBTICKS_PER_BAR = BAR_STEPS * SUBTICKS_PER_STEP;
 const MAX_SEGMENTS = 64;
+const TRACK_COUNT = 8;
 const TRACK_MASKS: ReadonlySet<number>[] = [];
+
 
 for (let mask = 0; mask < 256; mask++) {
   const tracks = new Set<number>();
@@ -108,6 +110,17 @@ export class TrackerEngine {
   };
   /** Reused tail seconds for RMX tick hits (at most 4 hits per step). */
   private readonly rmxTails = [0, 0, 0, 0];
+  /**
+   * M8 alignment: each track's own row and loop count, so a phrase HOP can move one track (HOP XX
+   * jumps to row XX of the next loop, HOP FF stops the track until the transport starts again).
+   * They follow the shared position until a HOP moves them; a new phrase or a skipped step brings
+   * every track back to it.
+   */
+  private readonly trackRows: number[] = Array(TRACK_COUNT).fill(0);
+  private readonly trackPasses: number[] = Array(TRACK_COUNT).fill(0);
+  private readonly trackStopped: boolean[] = Array(TRACK_COUNT).fill(false);
+  private trackClockStep = -1;
+  private trackSegmentStart = -1;
 
   constructor(bpm = 120) {
     this.bpm = bpm;
@@ -146,6 +159,8 @@ export class TrackerEngine {
     this.countInNextClick = 0;
     this.pausedDuringCountIn = false;
     this.nextStep = 0;
+    this.trackClockStep = -1;
+    trackerBridge.resetVariationMemory?.();
     const state = projectController.getState();
     const index = state.settings.activePatternIndex;
     const firstSegment = this.segments[0];
@@ -498,6 +513,30 @@ export class TrackerEngine {
     this.frameId = null;
   }
 
+  /**
+   * Moves each track to its next row (M8 alignment). A phrase HOP that played (the bridge reports
+   * it after COND, CHA and NTH) sends the track to row XX of its next loop; HOP FF stops it until
+   * the transport starts again.
+   */
+  private advanceTracks(length: number): void {
+    for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+      const hop = trackerBridge.takeHop?.(trackIndex);
+      if (this.trackStopped[trackIndex]) continue;
+      const row = this.trackRows[trackIndex];
+      if (hop === 0xff) {
+        this.trackStopped[trackIndex] = true;
+      } else if (hop !== undefined) {
+        this.trackRows[trackIndex] = hop % length;
+        this.trackPasses[trackIndex]++;
+      } else if (row + 1 >= length) {
+        this.trackRows[trackIndex] = 0;
+        this.trackPasses[trackIndex]++;
+      } else {
+        this.trackRows[trackIndex] = row + 1;
+      }
+    }
+  }
+
   private tick(): void {
     const context = audioEngine.getContext();
     if (!context || context.state !== 'running') {
@@ -552,17 +591,27 @@ export class TrackerEngine {
         const rmxStep = rmx
           ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), segment.length, rmxLoopLength(rmx.mode))
           : null;
-        const cycle = Math.floor(scheduledStep / BAR_STEPS);
+        if (this.trackClockStep !== scheduledStep || this.trackSegmentStart !== segment.startStep) {
+          // Start, resume, a skipped step or a new phrase: every track back on the shared position.
+          for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+            this.trackRows[trackIndex] = localStep % segment.length;
+            this.trackPasses[trackIndex] = Math.floor(localStep / segment.length);
+            this.trackStopped[trackIndex] = false;
+          }
+          this.trackSegmentStart = segment.startStep;
+        }
         let trackMask = 0;
         for (let trackIndex = 0; trackIndex < pattern.tracks.length; trackIndex++) {
           const track = pattern.tracks[trackIndex];
+          if (this.trackStopped[track.id]) continue;
           const inRmxRange =
             rmx !== null &&
             rmxStep !== null &&
             track.id >= (rmx.bus === 'B' ? 4 : 0) &&
             track.id <= (rmx.bus === 'A' ? 3 : 7);
-          const trackStep = inRmxRange ? rmxStep : localStep % segment.length;
-          if (passesTrig(track.steps[trackStep]?.trig, cycle, this.fillActive)) trackMask |= 1 << track.id;
+          const trackStep = inRmxRange ? rmxStep : this.trackRows[track.id];
+          // COND counts the track's own phrase loops (M8 alignment; it counted bars before).
+          if (passesTrig(track.steps[trackStep]?.trig, this.trackPasses[track.id], this.fillActive)) trackMask |= 1 << track.id;
         }
         if (rmx) {
           this.scheduledRmxScope.stepIndex = rmxStep ?? localStep % segment.length;
@@ -591,7 +640,11 @@ export class TrackerEngine {
           boundary,
           TRACK_MASKS[trackMask],
           Math.floor(localStep / segment.length),
+          this.trackRows,
+          this.trackPasses,
         );
+        this.advanceTracks(segment.length);
+        this.trackClockStep = scheduledStep + 1;
         if (this.metronomeEnabled) {
           const stepInBar = scheduledStep % BAR_STEPS;
           const matchingPulses = metronomePulses.filter((pulse) => pulse.step === stepInBar);

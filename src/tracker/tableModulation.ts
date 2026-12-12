@@ -11,7 +11,7 @@ import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation'
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { instrumentTableLength, type Instrument } from '../project/instruments';
 import { renameFxCell } from '../project/fxRenames';
-import { applyRandom } from './variation';
+import { applyRandomLeft, applyRandomReplay, chancePasses, type LaneMemory } from './variation';
 import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
 
 export const SUBTICKS_PER_STEP = 8;
@@ -82,8 +82,10 @@ export function soundOffsets(cells: readonly (readonly [unknown, unknown])[]): S
 }
 
 /**
- * Mod commands (Stage 4.4e-5): EA1-4 / LA1-4 add -100..100 % to an envelope / LFO slot's amount;
- * ET1-4 / LT1-4 restart that envelope / LFO XX ticks after the row (table only).
+ * Mod commands (Stage 4.4e-5, M8 form since the M8 alignment): EA/LA add -100..100 % to the sound's
+ * nth envelope / LFO slot (`slot` here counts slots of that kind, 0 = the first); ET restarts the
+ * envelope at its row (any value above 00); LT restarts the LFO at its row, XX setting where in its
+ * cycle it starts (80 = halfway). The player turns `slot` into the MOD slot number.
  */
 const MOD_CODE = /^(EA|LA|ET|LT)([1-4])$/;
 
@@ -92,7 +94,7 @@ export function isModCommandCode(code: unknown): boolean {
 }
 
 /** The mod commands among (code, value) pairs; several for one slot in a row add up. */
-export function modCommands(cells: readonly (readonly [unknown, unknown])[], tickSeconds: number): ModRowCommand[] {
+export function modCommands(cells: readonly (readonly [unknown, unknown])[], _tickSeconds: number): ModRowCommand[] {
   const commands: ModRowCommand[] = [];
   // M8 order (S2): the first lane holding a code wins.
   const seen = new Set<string>();
@@ -105,7 +107,8 @@ export function modCommands(cells: readonly (readonly [unknown, unknown])[], tic
     const kind = match[1][0] === 'E' ? 'env' : 'lfo';
     const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
     if (match[1][1] === 'A') commands.push({ slot, kind, amount: Math.max(-100, Math.min(100, value)) });
-    else commands.push({ slot, kind, restartAfter: Math.max(0, Math.min(255, value)) * tickSeconds });
+    else if (kind === 'lfo') commands.push({ slot, kind, restartAfter: 0, phase: Math.max(0, Math.min(255, value)) / 256 });
+    else if (value > 0) commands.push({ slot, kind, restartAfter: 0 });
   }
   return commands;
 }
@@ -165,8 +168,8 @@ export function tableRowToModulation(
   random?: () => number,
 ): VoiceModulation | null {
   if (!rawRow) return null;
-  // RND (Stage 4.4e-6c) wobbles the cell to its left on each visit; without a roll source it does nothing.
-  const row = random ? applyRandom(rawRow, random) : rawRow;
+  // RNL (M8 alignment; was RND) randomises the cell to its left on each visit; without rolls it does nothing.
+  const row = random ? applyRandomLeft(rawRow, random) : rawRow;
   const fx = toVoiceFxCommand(row.fx, row.fxValue);
   // M8 order (S2): the same voice FX in FX1 and FX2 plays FX1's only.
   const fx2 = firstLaneOnly(fx, toVoiceFxCommand(row.fx2, row.fx2Value));
@@ -176,7 +179,9 @@ export function tableRowToModulation(
   const noteOff = noteCommands.find((command) => command?.code === 'NOFF');
   const kill = noteCommands.find((command) => command?.code === 'KIL');
   const sound = soundOffsets([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]]);
-  const retrigger = noteCommands.find((command) => command?.code === 'RET');
+  const found = noteCommands.find((command) => command?.code === 'RET');
+  // RET 00 does nothing (no wait and no rate).
+  const retrigger = found && found.value !== 0 ? found : undefined;
   const mod = modCommands([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]], tickSeconds);
   const sendFx = sendFxCommands([[row.fx, row.fxValue], [row.fx2, row.fx2Value], [row.fx3, row.fx3Value]]);
   const semitoneOffset = typeof row.pitch === 'number' && Number.isFinite(row.pitch) ? row.pitch : undefined;
@@ -200,9 +205,20 @@ export function tableRowToModulation(
     ...(kill ? { killAfter: kill.value * tickSeconds } : {}),
     ...(sound ? { sound } : {}),
     ...(sendFx ? { sendFx } : {}),
-    ...(retrigger ? { retrigger: { every: (retrigger.value & 15) * tickSeconds, ramp: retrigger.value >> 4, within: 0 } } : {}),
+    ...(retrigger ? { retrigger: retriggerRow(retrigger.value, tickSeconds) } : {}),
     ...(mod.length > 0 ? { mod } : {}),
   };
+}
+
+/**
+ * Table RET XY: re-hit every Y ticks inside the row, X ramping the volume; Y = 0 is the M8's single
+ * retrig, one re-hit X ticks into the row.
+ */
+function retriggerRow(value: number, tickSeconds: number): { every: number; ramp: number; within: number; count?: number } {
+  const every = value & 15;
+  return every === 0
+    ? { every: (value >> 4) * tickSeconds, ramp: 0, within: 0, count: 1 }
+    : { every: every * tickSeconds, ramp: value >> 4, within: 0 };
 }
 
 /** How long a note can need table changes: its play length, or the cap for loops and held gates. */
@@ -274,6 +290,32 @@ function columnPart(step: TableStep | undefined, column: ColumnKey): TableStep |
 
 const clampTic = (raw: number): number => Math.max(1, Math.min(254, Math.floor(raw)));
 
+const FX_KEYS = [['fx', 'fxValue'], ['fx2', 'fx2Value'], ['fx3', 'fx3Value']] as const;
+
+/** Table CHA XX in an FX column to the right of `column` (0 = pitch/volume, 1-3 = FX1-FX3). */
+function chanceToTheRight(step: TableStep | undefined, column: number): number | undefined {
+  if (!step) return undefined;
+  for (let lane = Math.max(0, column); lane < 3; lane++) {
+    const [codeKey, valueKey] = FX_KEYS[lane];
+    if (step[codeKey] !== 'CHA') continue;
+    const value = step[valueKey];
+    return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(255, Math.round(value))) : 128;
+  }
+  return undefined;
+}
+
+/** Table RNL in FX1: moves the row's pitch by up to +/-X semitones and its volume by up to +/-Y x 8. */
+function randomisedPitchVolume(step: TableStep, random: () => number): TableStep {
+  const xy = typeof step.fxValue === 'number' && Number.isFinite(step.fxValue) ? Math.max(0, Math.min(255, Math.round(step.fxValue))) : 0;
+  const x = xy >> 4;
+  const y = xy & 15;
+  return {
+    ...step,
+    pitch: typeof step.pitch === 'number' ? Math.max(-48, Math.min(48, step.pitch + Math.round((random() * 2 - 1) * x))) : step.pitch,
+    volume: typeof step.volume === 'number' ? Math.max(0, Math.min(127, step.volume + Math.round((random() * 2 - 1) * y) * 8)) : step.volume,
+  };
+}
+
 /**
  * TRIG tables (Stage 4.4d-3): four playheads start at row 0 on the note - one for pitch and
  * volume (it also reads the FLOW column) and one per FX column. The FLOW column's TIC sets every
@@ -292,6 +334,9 @@ export function buildTrigTableChanges(
 ): VoiceModulation[] {
   const wrap = (row: number) => ((row % length) + length) % length;
   const heads = COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic) }));
+  // RND (M8 alignment): each FX column remembers the last command it played.
+  const memories: LaneMemory[] = COLUMNS.map(() => []);
+  const replayRolls = random ?? (() => 0.5);
   const hopsLeft = COLUMNS.map(() => new Map<number, number>());
   const changes: VoiceModulation[] = [];
   const maxTicks = windowSeconds / tickSeconds;
@@ -304,9 +349,18 @@ export function buildTrigTableChanges(
       if (head.tick !== now) return;
       onVisit?.({ column: index, row: head.row, tick: now });
       const step = steps[head.row];
-      // RND rolls on the whole row, so an RND in FX2 still reaches FX1's playhead (Stage 4.4e-6c).
-      const rolls = random && ((column === 'fx1' && step?.fx2 === 'RND') || (column === 'fx2' && step?.fx3 === 'RND'));
-      const part = columnPart(rolls && step && random ? applyRandom(step, random) : step, column);
+      // RNL rolls on the whole row, so an RNL in FX2 still reaches FX1's playhead; RNL in FX1
+      // randomises the pitch and volume column (X pitch, Y volume).
+      let source = step;
+      if (random && step) {
+        if ((column === 'fx1' && step.fx2 === 'RNL') || (column === 'fx2' && step.fx3 === 'RNL')) source = applyRandomLeft(step, random);
+        else if (column === 'nv' && step.fx === 'RNL') source = randomisedPitchVolume(step, random);
+      }
+      // CHA XX to the right of this column: chance this column plays the row (no rolls: it plays).
+      const chance = chanceToTheRight(step, index);
+      const skipped = chance !== undefined && random !== undefined && !chancePasses(chance, random());
+      let part = skipped ? undefined : columnPart(source, column);
+      if (part && column !== 'nv') part = applyRandomReplay(part, memories[index], replayRolls);
       const change = tableRowToModulation(part, now * tickSeconds, tickSeconds);
       // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
       if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;

@@ -533,7 +533,8 @@ test('table DEL holds a column; table RET re-hits within its row (Stage 4.4e-4)'
 test('mod commands: EA/LA/ET/LT are saved and table rows carry them; phrase EA adds to the slot (Stage 4.4e-5)', async () => {
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'EA2', fxValue: -30, fx2: 'LT4', fx2Value: 8, fx3: 'EA2', fx3Value: 10 }, 0.1, 0.01);
   assert.deepEqual(change.mod.map((m) => ({ ...m, ...(m.restartAfter !== undefined ? { restartAfter: +m.restartAfter.toFixed(4) } : {}) })), [
-    { slot: 1, kind: 'env', amount: -30 }, { slot: 3, kind: 'lfo', restartAfter: 0.08 },
+    // M8 alignment (2026-12-12): LT restarts at its row; XX is the start point in the cycle (08 = 1/32).
+    { slot: 1, kind: 'env', amount: -30 }, { slot: 3, kind: 'lfo', restartAfter: 0, phase: 0.03125 },
   ], 'EA2 in FX1 and FX3: FX1 wins (M8 order, S2 2026-12-10)');
   projectController.updatePadTableStep('D4', 1, { fx: 'EA1', fxValue: -250, fx3: 'ET1', fx3Value: 300 });
   const saved = projectController.getPadInstrumentTable('D4').steps[1];
@@ -598,15 +599,16 @@ test('old FX names take their new names: DL->ECH, PS->BND, LF->LOF, FL->LPF (Sta
 });
 
 test('variation rolls are seeded: repeatable, varied per loop, and kept in range (Stage 4.4e-6c)', () => {
-  const { seededUnit, chancePasses, nthPasses, applyRandom, withoutFx, trackSeed, defaultPatternSeed } = variation;
+  // M8 alignment (2026-12-12): NTH counts like the M8, RND's old job is RNL with XY digits, lanes gate by side.
+  const { seededUnit, chancePasses, nthFires, applyRandomLeft, withoutLanes, trackSeed, defaultPatternSeed } = variation;
   assert.equal(seededUnit(7, 3, 1, 5), seededUnit(7, 3, 1, 5), 'same inputs, same roll');
   assert.notEqual(seededUnit(7, 3, 1, 5), seededUnit(7, 4, 1, 5), 'the next loop rolls differently');
   assert.deepEqual([chancePasses(0, 0), chancePasses(255, 0.9999), chancePasses(128, 0.49), chancePasses(128, 0.51)], [false, true, true, false]);
-  assert.deepEqual([0, 1, 2, 3, 4].map((pass) => nthPasses(2, pass)), [true, false, true, false, true]);
-  assert.ok(nthPasses(0, 3) && nthPasses(1, 3), '00 and 01 mean every loop');
-  assert.deepEqual(applyRandom({ fx: 'PIT', fxValue: 40, fx2: 'RND', fx2Value: 30 }, () => 1), { fx: 'PIT', fxValue: 48, fx2: 'RND', fx2Value: 30 }, 'kept inside PIT ±48');
-  assert.deepEqual(applyRandom({ fx: 'RND', fxValue: 30 }, () => 1), { fx: 'RND', fxValue: 30 }, 'RND in FX1 has nothing to its left');
-  assert.deepEqual(withoutFx({ note: 'C-4', fx: 'ECH', fxValue: 4, fx2: 'NTH', fx2Value: 2, fx3: 'VOL', fx3Value: 9 }), { note: 'C-4', fx2: 'NTH', fx2Value: 2 });
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map((pass) => nthFires(3, pass)), [false, false, false, true, false, false, false, true]);
+  assert.ok(nthFires(0, 0) && nthFires(0, 3), '0 means every loop');
+  assert.deepEqual(applyRandomLeft({ fx: 'PIT', fxValue: 40, fx2: 'RNL', fx2Value: 0x30 }, () => 1), { fx: 'PIT', fxValue: 48, fx2: 'RNL', fx2Value: 0x30 }, 'kept inside PIT ±48');
+  assert.deepEqual(applyRandomLeft({ fx: 'RNL', fxValue: 0x30 }, () => 1), { fx: 'RNL', fxValue: 0x30 }, 'RNL in FX1 moves the hit, not a cell');
+  assert.deepEqual(withoutLanes({ note: 'C-4', fx: 'ECH', fxValue: 4, fx2: 'NTH', fx2Value: 2, fx3: 'VOL', fx3Value: 9 }, [false, true, false]), { note: 'C-4', fx2: 'NTH', fx2Value: 2 });
   assert.notEqual(trackSeed([], 5, 0), trackSeed([], 5, 1), 'each track rolls on its own');
   assert.equal(trackSeed([{ fx2: 'SED', fx2Value: 9 }], 5, 0), trackSeed([{ fx: 'SED', fxValue: 9 }], 77, 3), 'SED fixes the seed whatever the phrase');
   assert.notEqual(defaultPatternSeed(0), defaultPatternSeed(1));
@@ -618,10 +620,12 @@ test('CHA, NTH and RND act on phrase steps, loop by loop; RE-ROLL changes the ro
     getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
   };
   const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  // M8 alignment (2026-12-12): CHA X F gates the hit about half the time; NTH 01 in FX1 lets FX to
+  // its right through every 2nd loop (skipping the first); RNL 08 is the old RND 8.
   const steps = [
-    { note: 'C-4', instrumentId: 0, fx: 'CHA', fxValue: 128 },
-    { note: 'C-4', instrumentId: 0, fx: 'ECH', fxValue: 40, fx2: 'NTH', fx2Value: 2 },
-    { note: 'C-4', instrumentId: 0, fx: 'PIT', fxValue: 10, fx2: 'RND', fx2Value: 8 },
+    { note: 'C-4', instrumentId: 0, fx3: 'CHA', fx3Value: 0x8F },
+    { note: 'C-4', instrumentId: 0, fx: 'NTH', fxValue: 0x01, fx2: 'ECH', fx2Value: 40 },
+    { note: 'C-4', instrumentId: 0, fx: 'PIT', fxValue: 10, fx2: 'RNL', fx2Value: 8 },
   ];
   const pattern = { id: 0, name: 'P', length: 16, seed: 1234, tracks: [{ id: 0, steps }] };
   let hits = [];
@@ -641,7 +645,7 @@ test('CHA, NTH and RND act on phrase steps, loop by loop; RE-ROLL changes the ro
     const played = chance.filter(Boolean).length;
     assert.ok(played > 16 && played < 48, `CHA 80 plays about half the loops (${played}/64)`);
     assert.deepEqual(run(0, 64).map(Boolean), chance, 'the same run plays the same way every time');
-    assert.deepEqual(run(1, 4).map((hit) => hit.fx?.code ?? null), ['DL', null, 'DL', null], 'NTH 2: the note always plays, ECH every 2nd loop');
+    assert.deepEqual(run(1, 4).map((hit) => hit.fx2?.code ?? null), [null, 'DL', null, 'DL'], 'NTH 01: the note always plays, ECH on loops 2 and 4');
     const pitches = run(2, 16).map((hit) => hit.semitoneOffset);
     assert.ok(pitches.every((p) => p >= 2 && p <= 18), 'PIT 10 wobbles by up to ±8');
     assert.ok(new Set(pitches).size > 3, 'and differs loop to loop');
@@ -665,11 +669,12 @@ test('RE-ROLL and SED are saved and validated (Stage 4.4e-6c)', () => {
   assert.deepEqual([step.fx, step.fxValue, step.fx2, step.fx2Value, step.fx3, step.fx3Value], ['SED', 255, 'RND', 12, 'CHA', 64]);
 });
 
-test('table RND wobbles the cell to its left on each visit; no rolls, no wobble (Stage 4.4e-6c)', () => {
-  const steps = [row(null, null, { fx: 'PIT', fxValue: 0, fx2: 'RND', fx2Value: 12 })];
+test('table RNL (was RND) wobbles the cell to its left on each visit; no rolls, no wobble (Stage 4.4e-6c)', () => {
+  // M8 alignment (2026-12-12): the old RND is RNL; Y 12 wobbles the right digit (two rolls per visit: X, then Y).
+  const steps = [row(null, null, { fx: 'PIT', fxValue: 0, fx2: 'RNL', fx2Value: 12 })];
   const table = { tableTic: 1, table: { start: 'trig', length: 1, steps } };
   let n = 0;
-  const random = () => [0, 1, 0.5][n++ % 3];
+  const random = () => [0.5, 0, 0.5, 1, 0.5, 0.5][n++ % 6];
   const rolled = buildInstrumentTableModulation(table, 0.01, 0.03, random).filter((c) => c.sound).map((c) => c.sound.semitones);
   assert.deepEqual(rolled, [-12, 12, 0], 'each visit rolls again');
   const still = buildInstrumentTableModulation(table, 0.01, 0.03).filter((c) => c.sound).map((c) => c.sound.semitones);
