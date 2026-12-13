@@ -3,6 +3,7 @@
  * Dragging plays live; the project saves once when the edit ends.
  */
 import React, { useEffect, useState } from 'react';
+import { percentUnit } from '../components/units';
 import { audioEngine } from '../audio/audioEngine';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
@@ -42,7 +43,7 @@ export function SendDelayPanel() {
             onChange={(value) => preview(key, value)}
             onEditEnd={(value) => commit(key, value)}
             onReset={() => { preview(key, DEFAULT_SEND_DELAY[key]); commit(key, DEFAULT_SEND_DELAY[key]); }} />
-          {(key === 'timeL' || key === 'timeR') && <span className="text-zinc-500">{formatBeats(settings[key])}</span>}
+          <span className="text-zinc-500">{key === 'timeL' || key === 'timeR' ? formatBeats(settings[key]) : percentUnit(settings[key], 255)}</span>
         </label>
       ))}
     </section>

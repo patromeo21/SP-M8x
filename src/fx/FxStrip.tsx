@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { audioEngine } from '../audio/audioEngine';
+import { percentUnit } from '../components/units';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
 import { trackerEngine } from '../tracker/trackerEngine';
@@ -319,6 +320,7 @@ export function FxStrip() {
                     onEditEnd={() => finishControlChange(controlEffect, slot)}
                     onReset={() => resetControl(controlEffect, slot)}
                   />
+                  <span className="text-zinc-500">{percentUnit(Math.round(value * 255), 255)}</span>
                 </label>
               );
             })}

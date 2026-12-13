@@ -30,7 +30,8 @@ export function clampSubTickOffset(raw: unknown): number {
 /** BND (was PS) slides run -24..24 semitones; every other throw 0..127 (Stage 4.4e-3 fixes negative slides). */
 const clampFxValue = (raw: unknown, code?: string): number | undefined => {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
-  const [min, max] = code === 'PS' || code === 'BND' ? [-24, 24] : [0, 127];
+  // 00-FF stretch (2026-12-13): throws (ECH, PM, LOF, BC) are typed 00-FF; the sound side reads FF as full.
+  const [min, max] = code === 'PS' || code === 'BND' ? [-24, 24] : [0, 255];
   return Math.max(min, Math.min(max, Math.round(raw)));
 };
 

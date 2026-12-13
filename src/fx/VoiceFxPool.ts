@@ -63,9 +63,10 @@ export function sanitizeVoiceFxCode(raw: unknown): VoiceFxCode {
   return 'OFF';
 }
 
-function normalizeOpcodeValue(rawValue: number | undefined): number {
+/** 0..1 from an opcode value: ECH (DL) is 00-FF since the 00-FF stretch (2026-12-13); old FL stays 0-127. */
+function normalizeOpcodeValue(rawValue: number | undefined, full = 127): number {
   if (!Number.isFinite(rawValue)) return 0.5;
-  return Math.max(0, Math.min(127, rawValue ?? 0)) / 127;
+  return Math.max(0, Math.min(full, rawValue ?? 0)) / full;
 }
 
 export function applyVoiceFilter(
@@ -262,7 +263,7 @@ export class VoiceFxPool {
       return;
     }
 
-    const norm = normalizeOpcodeValue(command.value);
+    const norm = normalizeOpcodeValue(command.value, safeCode === 'DL' ? 255 : 127);
 
     if (safeCode === 'FL') {
       slot.delayDirty = true;

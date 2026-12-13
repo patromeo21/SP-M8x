@@ -46,11 +46,11 @@ const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 
 
 export const COMMANDS: readonly CommandInfo[] = [
   // Built today.
-  { code: 'ECH', name: 'Echo throw', group: 'Throws', help: 'Echo on this hit (was DL): the value sets echo time and feedback (0-127).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
+  { code: 'ECH', name: 'Echo throw', group: 'Throws', help: 'Echo on this hit (was DL): the value sets echo time and feedback (00-FF).', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
   { code: 'BND', name: 'Bend', group: 'Note', help: 'Bends this hit up or down by -24 to +24 semitones (was PS).', min: -24, max: 24, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2], available: true },
-  { code: 'PM', name: 'Punch mute', group: 'Throws', help: 'Mutes this hit (punch-in).', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'LOF', name: 'Lo-fi', group: 'Throws', help: 'Lo-fi on this hit (was LF): darker, driven and grittier as the value rises.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'BC', name: 'Bit crush', group: 'Throws', help: 'Bit crush on this hit: from light grit to 4-bit crunch at 127.', min: 0, max: 127, defaultValue: 64, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
+  { code: 'PM', name: 'Punch mute', group: 'Throws', help: 'Mutes this hit (punch-in).', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
+  { code: 'LOF', name: 'Lo-fi', group: 'Throws', help: 'Lo-fi on this hit (was LF): darker, driven and grittier up to FF.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
+  { code: 'BC', name: 'Bit crush', group: 'Throws', help: 'Bit crush on this hit: from light grit to 4-bit crunch at FF.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
   { code: 'TIC', name: 'Table tick', group: 'Flow', help: 'Ticks per row. In an FX column: that column only. In FLOW: every column (1-254).', min: 1, max: 254, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3, 'flow'], available: true },
   { code: 'HOP', name: 'Hop', group: 'Flow', help: 'Table: column to a row, N times (0 = always). Phrase: next loop from row XX; FF stops.', min: 1, max: 512, phraseRange: [0, 255], defaultValue: 1, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'THO', name: 'Table hop', group: 'Flow', help: 'Sends every column of the table to a row.', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: ['flow'], available: true },

@@ -936,8 +936,9 @@ class AudioEngine {
         if (punchIn.code === 'OFF') {
           state.lof = 0;
           state.bc = 0;
-        } else if (punchIn.code === 'LOF') state.lof = punchIn.value ?? 64;
-        else if (punchIn.code === 'BC') state.bc = punchIn.value ?? 64;
+        // LOF / BC are typed 00-FF since the 00-FF stretch (2026-12-13); the colour block reads 0-127.
+        } else if (punchIn.code === 'LOF') state.lof = ((punchIn.value ?? 128) * 127) / 255;
+        else if (punchIn.code === 'BC') state.bc = ((punchIn.value ?? 128) * 127) / 255;
         else return;
         colour?.set(state.lof, state.bc, time);
       };

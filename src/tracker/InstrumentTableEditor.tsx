@@ -7,6 +7,7 @@
  */
 
 import { NudgeValue } from '../components/NudgeValue';
+import { stepsUnit } from '../components/units';
 import { toHex, toSignedHex } from '../components/hex';
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
@@ -138,6 +139,7 @@ function FxCell({ slot, index, step, edit, lit = false }: {
           <NudgeValue label={`${label} ${flow.code === 'TIC' ? 'ticks per row' : 'hop to row'}`}
             value={flow.value} min={1} max={flowMax} defaultValue={1} displayOffset={flow.code === 'HOP' ? -1 : 0}
             onChange={(value) => edit(index, { [FLOW_KEY[slot]]: { ...flow, value } } as Partial<TableStep>)} />
+          {flow.code === 'TIC' && <span className="text-zinc-500">{stepsUnit(flow.value)}/row</span>}
           {flow.code === 'HOP' && (
             <NudgeValue label={`${label} hop count (00 = always)`}
               value={flow.count ?? 0} min={0} max={MAX_HOP_COUNT} defaultValue={0}

@@ -6,6 +6,7 @@
  */
 
 import React from 'react';
+import { stepsUnit } from '../components/units';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
 import {
@@ -60,7 +61,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   };
   const tickSlider = (index: number, slot: ModSlot, key: 'attackTicks' | 'holdTicks' | 'decayTicks' | 'releaseTicks', label: string) => (
     <label className="flex flex-col gap-1">
-      <span className="flex items-center justify-between gap-1">{label} {slot[key]}t
+      <span className="flex items-center justify-between gap-1">{label} {stepsUnit(slot[key])}
         <NudgeValue label={`Mod ${index + 1} ${label.toLowerCase()}`} value={slot[key]} min={0} max={MAX_MOD_TICKS}
           defaultValue={DEFAULT_SLOT[key]} disabled={slot.type === 'off'} onChange={(value) => update(index, { [key]: value })} /></span>
       <input
@@ -83,7 +84,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   const tableSettings = (
     <div className="grid grid-cols-5 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
       <label className="flex flex-col gap-1">
-        <span className="flex items-center justify-between gap-1">TIC {rowMilliseconds}ms/row
+        <span className="flex items-center justify-between gap-1">TIC {stepsUnit(instrument.tableTic)}/row · {rowMilliseconds}ms
           <NudgeValue label="Table tick rate" value={instrument.tableTic} min={TABLE_TIC_RANGE.min} max={TABLE_TIC_RANGE.max}
             defaultValue={TABLE_TIC_RANGE.min} onChange={(value) => projectController.setPadTableTic(padId, value)} /></span>
         <input
@@ -174,7 +175,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="flex items-center justify-between gap-1">RATE {slot.lfoPeriodTicks}t
+                <span className="flex items-center justify-between gap-1">RATE {stepsUnit(slot.lfoPeriodTicks)}
                   <NudgeValue label={`Mod ${index + 1} LFO cycle`} value={slot.lfoPeriodTicks} min={MIN_LFO_PERIOD_TICKS} max={MAX_MOD_TICKS}
                     defaultValue={DEFAULT_SLOT.lfoPeriodTicks} onChange={(value) => update(index, { lfoPeriodTicks: value })} /></span>
                 <input

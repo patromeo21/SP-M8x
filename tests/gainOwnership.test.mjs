@@ -453,14 +453,15 @@ test('LOF and BC colour the hit instead of dipping it; only hits that use them g
     const plain = audioEngine.triggerPad('A1');
     assert.equal(audioEngine.voiceFilters.get(plain).colour, undefined, 'a plain hit costs nothing extra');
     const id = audioEngine.triggerPad('A1', {
-      punchIn: { code: 'BC', value: 127 },
-      modulation: [{ offset: 0.1, punchIn: { code: 'LOF', value: 127 } }, { offset: 0.2, punchIn: { code: 'OFF' } }],
+      // 00-FF stretch (owner decision 2026-12-13): FF is the old full value (was 127).
+      punchIn: { code: 'BC', value: 255 },
+      modulation: [{ offset: 0.1, punchIn: { code: 'LOF', value: 255 } }, { offset: 0.2, punchIn: { code: 'OFF' } }],
     });
     const [darken, drive, , trim, crushPre, , crushPost] = audioEngine.voiceFilters.get(id).colour;
     const voice = audioEngine.activeVoices.get(id);
     assert.ok(voice.slot.eventGain.gain.events.every((event) => event[0] !== 'set' || event[1] === 1), 'BC no longer dips the volume');
     const at = (param, time) => param.events.filter((event) => Math.abs(event[2] - time) < 1e-9).at(-1)?.[1];
-    assert.equal(at(crushPre.gain, t), 1 / 256, 'BC 127 at the hit: 4-bit crunch');
+    assert.equal(at(crushPre.gain, t), 1 / 256, 'BC FF at the hit: 4-bit crunch');
     assert.equal(at(crushPost.gain, t), 256, 'the post-gain puts the level back');
     assert.equal(at(darken.frequency, t + 0.1), 2500, 'the LOF row darkens to 2.5 kHz');
     assert.equal(at(drive.gain, t + 0.1), 4);

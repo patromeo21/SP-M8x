@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { percentUnit } from '../components/units';
 import { BANKS, type PadBankApi, type PadSlot } from './usePadBank';
 import { chopToBankReplacingSingleSource } from './chopToBank';
 import { encodePcm16Wav } from './encodeWav';
@@ -551,6 +552,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
                 onChange={(value) => soundTargets.forEach((padId) => audioEngine.setPadDelaySend(padId, value))}
                 onEditEnd={(value) => soundTargets.forEach((padId) => projectController.setPadDelaySend(padId, value))}
                 onReset={() => soundTargets.forEach((padId) => { audioEngine.setPadDelaySend(padId, 0); projectController.setPadDelaySend(padId, 0); })} />
+              <span className="text-zinc-500">{percentUnit(selectedInstrument?.delaySend ?? 0, 255)}</span>
             </label>
           </div>
         )}

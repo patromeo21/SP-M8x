@@ -316,7 +316,7 @@ function validateVolume(volume: number): void {
 }
 
 /**
- * FX values by command (Stage 4.4e-3): BND (was PS) -24..24, note commands 0..255, others 0..127.
+ * FX values by command (Stage 4.4e-3): BND (was PS) -24..24, note commands and throws 0..255, others 0..127.
  * With no code known (a value-only edit) the widest range is kept and playback clamps per command.
  */
 function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined {
@@ -332,7 +332,9 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
       ? modCommandRange(code)
       : isSamplerCommand(code)
       ? SAMPLER_COMMAND_RANGES[code]
-      : (typeof code === 'string' && NOTE_COMMAND_CODES.has(code)) || isVariationCommand(code) || isSendCommand(code) || isFlowCell(code)
+      // Throws (ECH, PM, LOF, BC) are 00-FF since the 00-FF stretch (2026-12-13).
+      : (typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || VOICE_SLOT_CODES.has(code) || PUNCH_IN_SLOT_CODES.has(code))) ||
+        isVariationCommand(code) || isSendCommand(code) || isFlowCell(code)
       ? [0, 255]
       : code === undefined || code === null
         ? [-127, 255]
