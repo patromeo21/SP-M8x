@@ -8,7 +8,7 @@
  * stay `available: false` so the pickers never offer something that does nothing.
  */
 
-export type CommandGroup = 'Sound' | 'Mod' | 'Note' | 'Flow' | 'Variation' | 'Throws' | 'Chops' | 'Send';
+export type CommandGroup = 'Sound' | 'Mod' | 'Note' | 'Flow' | 'Variation' | 'Throws' | 'Chops' | 'Send' | 'Mixer';
 export type CommandScope = 'track' | 'voice';
 export type CommandMode = 'relative' | 'absolute';
 export type CommandPlace = 'phrase' | 'table' | 'both';
@@ -42,7 +42,7 @@ export interface CommandInfo {
   legacy?: boolean;
 }
 
-const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Send', 'Variation', 'Chops', 'Flow'];
+const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 'Send', 'Mixer', 'Variation', 'Chops', 'Flow'];
 
 export const COMMANDS: readonly CommandInfo[] = [
   // Built today.
@@ -87,7 +87,6 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'LEN', name: 'Length', group: 'Chops', help: 'How much of the hit plays from the start point: FF = all.', min: 1, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'LOP', name: 'Loop point', group: 'Chops', help: 'Moves the loop point inside what plays (for loop PLY modes).', min: 0, max: 255, defaultValue: 0, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'PLY', name: 'Play mode', group: 'Chops', help: 'Direction for this hit: 0 fwd, 1 rev, 2 fwd loop, 3 rev loop.', min: 0, max: 3, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
-  { code: 'DJC', name: 'DJ filter', group: 'Throws', help: 'DJ filter: below centre low-pass, above centre high-pass.', min: 0, max: 255, defaultValue: 128, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
   // Stage 5 T3b: the shared delay send, song-wide (M8 Mixer & Effects commands; XDL / XDR are ours).
   // They set the value at their row and last until changed; STOP returns to the MIXER values.
   { code: 'VDE', name: 'Delay volume', group: 'Send', help: 'Sets the delay return volume (MIXER RETURN) for the song. STOP goes back to MIXER.', min: 0, max: 255, defaultValue: 0xC0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
@@ -95,6 +94,11 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'XDT', name: 'Delay time', group: 'Send', valueKind: 'xy', help: 'Delay time in whole beats: X left, Y right (21 = 2 beats left, 1 right).', min: 0, max: 255, defaultValue: 0x11, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'XDL', name: 'Delay time left', group: 'Send', help: 'Left delay time like MIXER TIME L: beats, then sixteenths (0C = dotted eighth).', min: 0, max: 255, defaultValue: 0x0C, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'XDR', name: 'Delay time right', group: 'Send', help: 'Right delay time like MIXER TIME R: beats, then sixteenths (08 = eighth).', min: 0, max: 255, defaultValue: 0x08, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  // MIXER commands (2026-12-13, M8 Mixer & Effects): song-wide, last until changed; STOP returns to MIXER.
+  { code: 'DJC', name: 'DJ filter cut', group: 'Mixer', help: 'MST DJ filter: 80 off, below low-pass side, above high-pass side. STOP: MIXER.', min: 0, max: 255, defaultValue: 0x80, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'DJR', name: 'DJ filter res', group: 'Mixer', help: 'DJ filter resonance (CTRL RES), 00-FF. STOP goes back to the saved value.', min: 0, max: 255, defaultValue: 0x40, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  { code: 'DJT', name: 'DJ filter type', group: 'Mixer', help: 'DJ filter type: 00 LP/HP, 01 LP/band-stop, 02 band-stop/HP. STOP: saved type.', min: 0, max: 2, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): CommandInfo => ({ code: `VT${n}`, name: `Track ${n} volume`, group: 'Mixer', help: `Sets track ${n}'s MIXER volume (FF = full). STOP goes back to the MIXER fader.`, min: 0, max: 255, defaultValue: 0xFF, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true })),
   { code: 'XRZ', name: 'Reverb freeze', group: 'Throws', help: 'Freezes the reverb tail.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: false },
 ];
 

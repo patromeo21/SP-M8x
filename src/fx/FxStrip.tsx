@@ -7,6 +7,9 @@ import { trackerEngine } from '../tracker/trackerEngine';
 import {
   createMacroFxFrameScheduler,
   DEFAULT_MACRO_FX_CONTROLS,
+  DJ_FILTER_TYPE_LABELS,
+  djFilterGlide,
+  djFilterType,
   latestMacroFxPointer,
   mapMacroFxAmount,
   moveMacroFxPointers,
@@ -19,17 +22,19 @@ import {
   type RmxMode,
 } from './fxEngine';
 
-type Trigger = MacroFx | 'rmx';
+type Trigger = MacroFx | 'rmx' | 'tape';
 type ControlEffect = Exclude<MacroFx, 'mute'>;
 type Held = { bus: FxBus; effect: Trigger; amount: number; order: number; ready: boolean };
 type PendingControl = { effect: ControlEffect; slot: MacroFxControl; value: number };
 
 const triggers: { effect: Trigger; label: string }[] = [
-  { effect: 'filterDrive', label: 'FILTER+DRIVE' },
+  { effect: 'filterDrive', label: 'DJ FILTER' },
   { effect: 'rmx', label: 'RMX' },
   { effect: 'lofi', label: 'LO-FI' },
   { effect: 'chorus', label: 'CHORUS' },
   { effect: 'mute', label: 'PUNCH-MUTE' },
+  // Live-only (2026-12-13): finger left of centre = tape stop (slower to the left), right = back spin.
+  { effect: 'tape', label: 'TAPE STOP' },
 ];
 const buses: FxBus[] = ['A', 'B', 'MST'];
 const rmxModeLabel = (mode: RmxMode): string => (typeof mode === 'number' ? String(mode) : mode);
@@ -45,7 +50,7 @@ const rmxModeHelp = (mode: RmxMode): string => {
 const macroEffects: MacroFx[] = ['filterDrive', 'lofi', 'chorus', 'mute'];
 const controlEffects: ControlEffect[] = ['filterDrive', 'lofi', 'chorus'];
 const controlLabels: Record<ControlEffect, [string, string, string]> = {
-  filterDrive: ['RES', 'CHAR', 'LP↔HP'],
+  filterDrive: ['RES', 'GLIDE', 'TYPE'],
   lofi: ['BITS', 'RATE*', 'TONE'],
   chorus: ['RATE', 'MIX', 'WIDTH'],
 };
@@ -56,6 +61,13 @@ function copyControls(controls: MacroFxControls): MacroFxControls {
     lofi: [...controls.lofi],
     chorus: [...controls.chorus],
   };
+}
+
+/** CTRL readout: DJ FILTER GLIDE in seconds and TYPE by name; the rest in %. */
+function controlReadout(effect: ControlEffect, slot: MacroFxControl, value: number): string {
+  if (effect === 'filterDrive' && slot === 2) return `${djFilterGlide(value).toFixed(2)} s`;
+  if (effect === 'filterDrive' && slot === 3) return DJ_FILTER_TYPE_LABELS[djFilterType(value)];
+  return percentUnit(Math.round(value * 255), 255);
 }
 
 function controlKey(effect: ControlEffect, slot: MacroFxControl): string {
@@ -131,7 +143,12 @@ export function FxStrip() {
     cancelFrame();
     pointers.current.clear();
     trackerEngine.stopRmx();
-    if (audioEngine.getContext()) buses.forEach((target) => audioEngine.setMacroFx(target, {}, 0.05));
+    if (audioEngine.getContext()) {
+      buses.forEach((target) => {
+        audioEngine.setMacroFx(target, {}, 0.05);
+        audioEngine.releaseTapeStop(target);
+      });
+    }
     if (updateState) setPressed([]);
     triggers.forEach(({ effect }) => setFill(effect));
   };
@@ -256,6 +273,7 @@ export function FxStrip() {
     if (!held) return;
     pointers.current.delete(pointerId);
     if (held.effect === 'rmx') trackerEngine.stopRmx();
+    if (held.effect === 'tape' && audioEngine.getContext()) audioEngine.releaseTapeStop(held.bus);
     refreshPressed();
     scheduleApply(0.05);
   };
@@ -269,7 +287,8 @@ export function FxStrip() {
   };
 
   const updateAmount = (event: ReactPointerEvent<HTMLButtonElement>, held: Held) => {
-    if (held.effect === 'rmx' || held.effect === 'mute') return;
+    // RMX, MUTE and TAPE STOP keep what the press chose; the others follow the finger.
+    if (held.effect === 'rmx' || held.effect === 'mute' || held.effect === 'tape') return;
     const bounds = event.currentTarget.getBoundingClientRect();
     held.amount = mapMacroFxAmount(event.clientX, bounds.left, bounds.width);
     held.order = ++nextOrder.current;
@@ -291,7 +310,7 @@ export function FxStrip() {
                 className={controlEffect === effect ? 'is-selected' : ''}
                 onClick={() => selectControlEffect(effect)}
               >
-                {effect === 'filterDrive' ? 'F+D' : effect === 'lofi' ? 'LO-FI' : 'CHORUS'}
+                {effect === 'filterDrive' ? 'DJF' : effect === 'lofi' ? 'LO-FI' : 'CHORUS'}
               </button>
             ))}
           </div>
@@ -320,7 +339,7 @@ export function FxStrip() {
                     onEditEnd={() => finishControlChange(controlEffect, slot)}
                     onReset={() => resetControl(controlEffect, slot)}
                   />
-                  <span className="text-zinc-500">{percentUnit(Math.round(value * 255), 255)}</span>
+                  <span className="text-zinc-500">{controlReadout(controlEffect, slot, value)}</span>
                 </label>
               );
             })}
@@ -377,6 +396,7 @@ export function FxStrip() {
               }
               if (pointers.current.has(event.pointerId)) return;
               if (effect === 'rmx' && [...pointers.current.values()].some((held) => held.effect === 'rmx')) return;
+              if (effect === 'tape' && [...pointers.current.values()].some((held) => held.effect === 'tape')) return;
 
               if (effect === 'rmx' && !trackerEngine.startRmx(bus, length)) {
                 setError('START PLAYBACK BEFORE RMX');
@@ -397,6 +417,7 @@ export function FxStrip() {
               refreshPressed();
               setError('');
               scheduleApply(0.01);
+              if (effect === 'tape' && held.ready) audioEngine.engageTapeStop(held.bus, held.amount / 255);
 
               if (effect === 'rmx') return;
               const currentGeneration = generation.current;
@@ -405,7 +426,9 @@ export function FxStrip() {
                   currentGeneration !== generation.current ||
                   pointers.current.get(pointerId) !== held
                 ) return;
+                const engageTape = effect === 'tape' && !held.ready;
                 held.ready = true;
+                if (engageTape) audioEngine.engageTapeStop(held.bus, held.amount / 255);
                 refreshPressed();
                 scheduleApply(0.01);
               }).catch((failure: unknown) => {

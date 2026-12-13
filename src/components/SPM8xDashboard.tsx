@@ -1,6 +1,7 @@
 import { SidechainPanel } from '../fx/SidechainPanel';
 import { silentMode } from '../audio/silentMode';
 import { SendDelayPanel } from '../fx/SendDelayPanel';
+import { DjFilterPanel, MixerTrackFaders } from '../fx/MixerPanels';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { setDisplaySubtick, useDisplaySubtick } from '../tracker/subtickReadout';
 import { SamplerWorkspace } from '../sampler/SamplerWorkspace';
@@ -652,16 +653,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
             {currentTab === 'song' ? <SongArrangementView isPlaying={playing} currentStep={visibleStep} /> : (
               <>
-              <div className="mixer-tracks flex gap-4 mt-4">
-                {(projectController.getState().settings.trackVolumes ?? Array.from({ length: 8 }, () => 1)).map((volume, index) => (
-                  <label key={index} className="flex flex-col gap-2 text-xs">TRACK {index + 1}
-                    <input aria-label={`Track ${index + 1} volume`} type="range" min="0" max="1" step="0.01" value={volume}
-                      onChange={(event) => { const value = Number(event.target.value); projectController.setTrackVolume(index, value); audioEngine.setTrackVolume(index, value); }} />
-                    <span>{Math.round(volume * 100)}%</span>
-                  </label>
-                ))}
-              </div>
+              <MixerTrackFaders />
               <SendDelayPanel />
+              <DjFilterPanel />
               {/* T5: the sidechain lives in a pop-up (bus 1). */}
               <div className="mt-3">
                 <button type="button" className="compact-block-button px-3 py-1 text-cyan-300 font-bold"

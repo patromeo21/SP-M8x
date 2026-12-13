@@ -181,3 +181,62 @@ export class SendDelay {
     }
   }
 }
+
+/**
+ * MIXER commands (2026-12-13), song-wide like the delay commands: DJC / DJR / DJT set the DJ filter's
+ * cutoff (80 = off), resonance and type (00 LP/HP, 01 LP/BS, 02 BS/HP) on MST; VT1-VT8 set a track's
+ * MIXER volume (FF = full). They last until changed; STOP returns to the MIXER values.
+ */
+export interface MixerFxChange {
+  djCut?: number;
+  djRes?: number;
+  djType?: number;
+  /** Track index (0-7) to volume byte 00-FF. */
+  tracks?: Partial<Record<number, number>>;
+}
+
+export const MIXER_FX_CODES: ReadonlySet<string> = new Set([
+  'DJC', 'DJR', 'DJT', 'VT1', 'VT2', 'VT3', 'VT4', 'VT5', 'VT6', 'VT7', 'VT8',
+]);
+
+/** DJT values past 02 play as 02. */
+export function djTypeByte(value: number): 0 | 1 | 2 {
+  const v = byte(value);
+  return v === 0 ? 0 : v === 1 ? 1 : 2;
+}
+
+/** The MIXER change in a row's lanes (FX1, FX2, FX3 order); FX1 wins per setting. */
+export function mixerFxCommands(cells: readonly (readonly [unknown, unknown])[]): MixerFxChange | undefined {
+  const change: MixerFxChange = {};
+  let found = false;
+  for (const [code, raw] of cells) {
+    if (typeof code !== 'string' || typeof raw !== 'number' || !Number.isFinite(raw) || !MIXER_FX_CODES.has(code)) continue;
+    const value = byte(raw);
+    if (code === 'DJC') {
+      if (change.djCut === undefined) { change.djCut = value; found = true; }
+    } else if (code === 'DJR') {
+      if (change.djRes === undefined) { change.djRes = value; found = true; }
+    } else if (code === 'DJT') {
+      if (change.djType === undefined) { change.djType = djTypeByte(value); found = true; }
+    } else {
+      const track = Number(code.slice(2)) - 1;
+      const tracks = change.tracks ?? (change.tracks = {});
+      if (tracks[track] === undefined) { tracks[track] = value; found = true; }
+    }
+  }
+  return found ? change : undefined;
+}
+
+/** Adds `from` into `into` where `into` has no value yet (the first track on a step wins). */
+export function mergeMixerFx(into: MixerFxChange, from: MixerFxChange): void {
+  if (into.djCut === undefined && from.djCut !== undefined) into.djCut = from.djCut;
+  if (into.djRes === undefined && from.djRes !== undefined) into.djRes = from.djRes;
+  if (into.djType === undefined && from.djType !== undefined) into.djType = from.djType;
+  if (from.tracks) {
+    const tracks = into.tracks ?? (into.tracks = {});
+    for (const [key, value] of Object.entries(from.tracks)) {
+      const track = Number(key);
+      if (tracks[track] === undefined && value !== undefined) tracks[track] = value;
+    }
+  }
+}

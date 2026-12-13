@@ -6,7 +6,8 @@ import { inlineProjectModules } from './helpers/inlineProjectModules.mjs';
 
 const STORAGE_KEY = 'SP_M8X_PROJECT_STATE_V1';
 const DEFAULTS = {
-  filterDrive: [0.25, 0.5, 0],
+  // DJ FILTER (2026-12-13): RES, GLIDE, TYPE; GLIDE defaults to 0 (was drive CHAR 0.5).
+  filterDrive: [0.25, 0, 0],
   lofi: [0.5, 0.5, 0.5],
   chorus: [0.5, 0.5, 0.5],
 };

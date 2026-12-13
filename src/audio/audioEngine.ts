@@ -7,7 +7,7 @@ import {
   duckEnd, duckValueAt, fillReleaseCurve, freshSidechain, isSidechainSource, isSidechainTarget, normalizeSidechain,
   sidechainAmount, sidechainTiming, type DuckTrigger, type SidechainSettings, type SidechainTiming,
 } from '../fx/sidechain';
-import { DEFAULT_SEND_DELAY, SendDelay, normalizeSendDelay, sendLevelGain, type SendDelaySettings, type SendFxChange } from '../fx/sendDelay';
+import { DEFAULT_SEND_DELAY, SendDelay, normalizeSendDelay, sendLevelGain, type MixerFxChange, type SendDelaySettings, type SendFxChange } from '../fx/sendDelay';
 import { audioCache } from './audioCache';
 import { sanitizeNormalizeGain } from './normalize';
 import {
@@ -133,6 +133,8 @@ export interface VoiceModulation {
   mod?: ModRowCommand[];
   /** Table VDE / XDF / XDT / XDL / XDR rows (Stage 5 T3b): the shared delay at that row. */
   sendFx?: SendFxChange;
+  /** Table DJC / DJR / DJT / VT1-VT8 rows (2026-12-13): the MIXER at that row. */
+  mixerFx?: MixerFxChange;
 }
 
 const normalizePadKey = (padId: string | number): string => String(padId);
@@ -191,7 +193,13 @@ class AudioEngine {
   };
   private slotOwners = new Map<VoiceFxSlot, string>();
   private nextSlotIndex = 0;
+  /** Track volumes as playing now (VT commands move them); `mixerTrackVolumes` are the MIXER faders. */
   private trackVolumes = Array.from({ length: 8 }, () => 1);
+  private mixerTrackVolumes = Array.from({ length: 8 }, () => 1);
+  private readonly liveTrackVolumeListeners = new Set<(volumes: readonly number[]) => void>();
+  /** MIXER DJ filter CUT and where DJC commands have left it (80 = off). */
+  private djFilterCut = 0x80;
+  private liveDjFilterCut = 0x80;
   private voiceFilters = new Map<string, { hpf: BiquadFilterNode; lpf: BiquadFilterNode; colour?: AudioNode[] }>();
 
   /** Lazily create the one app AudioContext and request resume after user interaction. */
@@ -271,6 +279,7 @@ class AudioEngine {
         MST: master,
       };
       this.macroBuses = macroBuses;
+      master.setFilterRest(this.liveDjFilterCut);
       for (const effect of ['filterDrive', 'lofi', 'chorus'] as const) {
         this.macroFxControls[effect].forEach((value, index) => {
           for (const bus of Object.values(macroBuses)) {
@@ -824,6 +833,9 @@ class AudioEngine {
       if (change.sendFx && Number.isFinite(change.offset) && change.offset >= 0) {
         this.scheduleSendDelayChange(change.sendFx, targetGainTime + change.offset);
       }
+      if (change.mixerFx && Number.isFinite(change.offset) && change.offset >= 0) {
+        this.scheduleMixerChange(change.mixerFx, targetGainTime + change.offset);
+      }
     }
     if (options.bend) {
       const pitchChange = modulation.find((change) =>
@@ -1273,17 +1285,102 @@ class AudioEngine {
       throw new Error('Invalid track volume.');
     }
     const value = clamp(volume, 0, 1);
+    // A MIXER fader move sets the track now, over any VT command in force.
+    this.mixerTrackVolumes[trackIndex] = value;
+    this.applyTrackVolume(trackIndex, value, this.ctx?.currentTime);
+    this.emitLiveTrackVolumes();
+  }
+
+  private applyTrackVolume(trackIndex: number, value: number, at: number | undefined): void {
     this.trackVolumes[trackIndex] = value;
     const now = this.ctx?.currentTime;
-    if (now === undefined) return;
+    if (now === undefined || at === undefined) return;
     for (const voice of this.activeVoices.values()) {
       if (voice.trackIndex !== trackIndex || voice.slot.generationId !== voice.generationId) {
         continue;
       }
-      const time = Math.max(now, voice.startTime);
+      const time = Math.max(now, at, voice.startTime);
       holdAudioParam(voice.slot.trackGain.gain, time);
       voice.slot.trackGain.gain.setTargetAtTime(value, time, 0.005);
     }
+  }
+
+  /** Track volumes as they play now (MIXER faders moved by VT commands). */
+  public getLiveTrackVolumes(): readonly number[] {
+    return [...this.trackVolumes];
+  }
+
+  public subscribeLiveTrackVolumes(listener: (volumes: readonly number[]) => void): () => void {
+    this.liveTrackVolumeListeners.add(listener);
+    return () => { this.liveTrackVolumeListeners.delete(listener); };
+  }
+
+  private emitLiveTrackVolumes(): void {
+    if (this.liveTrackVolumeListeners.size === 0) return;
+    const volumes = [...this.trackVolumes];
+    for (const listener of this.liveTrackVolumeListeners) listener(volumes);
+  }
+
+  /** MIXER DJ filter CUT (00-FF, 80 = off): where MST's DJ filter rests. An edit moves it now. */
+  public setDjFilterCut(position: number): void {
+    if (!Number.isFinite(position)) throw new RangeError('DJ filter CUT must be finite.');
+    this.djFilterCut = Math.max(0, Math.min(255, Math.round(position)));
+    this.liveDjFilterCut = this.djFilterCut;
+    this.macroBuses?.MST.setFilterRest(this.liveDjFilterCut);
+  }
+
+  public getLiveDjFilterCut(): number {
+    return this.liveDjFilterCut;
+  }
+
+  /**
+   * MIXER commands from a phrase or table row, at that row's time (2026-12-13): DJC moves MST's DJ
+   * filter, DJR / DJT the DJ filter's RES / TYPE on every bus (not saved), VTn track n's volume.
+   */
+  public scheduleMixerChange(change: MixerFxChange, time: number): void {
+    const now = this.ctx?.currentTime;
+    const at = now === undefined ? time : Math.max(time, now);
+    if (change.djCut !== undefined && Number.isFinite(change.djCut)) {
+      this.liveDjFilterCut = Math.max(0, Math.min(255, Math.round(change.djCut)));
+      if (now !== undefined) this.macroBuses?.MST.setFilterRest(this.liveDjFilterCut, at);
+    }
+    for (const bus of Object.values(this.macroBuses ?? {})) {
+      if (now === undefined) break;
+      if (change.djRes !== undefined && Number.isFinite(change.djRes)) bus.setControl('filterDrive', 1, change.djRes / 255, at);
+      if (change.djType !== undefined && Number.isFinite(change.djType)) bus.setControl('filterDrive', 3, Math.min(2, change.djType) / 2, at);
+    }
+    if (change.tracks) {
+      for (const [key, value] of Object.entries(change.tracks)) {
+        const track = Number(key);
+        if (!Number.isInteger(track) || track < 0 || track >= 8 || value === undefined || !Number.isFinite(value)) continue;
+        this.applyTrackVolume(track, Math.max(0, Math.min(255, value)) / 255, at);
+      }
+      this.emitLiveTrackVolumes();
+    }
+  }
+
+  /** STOP: the DJ filter and track volumes go back to the MIXER and saved CTRL values. */
+  public resetMixerCommands(): void {
+    this.liveDjFilterCut = this.djFilterCut;
+    this.macroBuses?.MST.setFilterRest(this.liveDjFilterCut);
+    for (const bus of Object.values(this.macroBuses ?? {})) {
+      bus.setControl('filterDrive', 1, this.macroFxControls.filterDrive[0]);
+      bus.setControl('filterDrive', 3, this.macroFxControls.filterDrive[2]);
+    }
+    const now = this.ctx?.currentTime;
+    this.mixerTrackVolumes.forEach((value, track) => this.applyTrackVolume(track, value, now));
+    this.emitLiveTrackVolumes();
+  }
+
+  /** TAPE STOP / BACK SPIN punch-in (live-only, 2026-12-13): intensity < 0.5 tape stop, above back spin. */
+  public engageTapeStop(bus: FxBus, intensity: number): void {
+    if (!this.macroBuses) throw new Error('Audio engine is not initialized.');
+    this.macroBuses[bus].engageLiveFx('tapeStop', intensity);
+  }
+
+  public releaseTapeStop(bus: FxBus): void {
+    const target = this.macroBuses?.[bus];
+    if (target?.getActiveLiveFx() === 'tapeStop') target.releaseLiveFx();
   }
 
   public setPadVolume(padId: string, volume: number): void {
