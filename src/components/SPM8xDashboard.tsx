@@ -1,4 +1,5 @@
 import { SidechainPanel } from '../fx/SidechainPanel';
+import { silentMode } from '../audio/silentMode';
 import { SendDelayPanel } from '../fx/SendDelayPanel';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { setDisplaySubtick, useDisplaySubtick } from '../tracker/subtickReadout';
@@ -68,6 +69,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [currentTab, setCurrentTab] = useState<WorkspaceTab>(initialTab);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidechainOpen, setSidechainOpen] = useState(false);
+  // Stage 5: Silent setting (PLAY = heard on Silent, MIX = other apps keep playing), per device.
+  const [silent, setSilent] = useState(silentMode.getMode());
+  useEffect(() => silentMode.subscribe(setSilent), []);
   const [stagedCtrl, setStagedCtrl] = useState<[number, number, number]>([0, 0, 0]);
   const [confirmedCtrl, setConfirmedCtrl] = useState<[number, number, number]>(() => audioEngine.getConfirmedCtrl());
   const [tubeWarmthStaged, setTubeWarmthStaged] = useState(() => audioEngine.getTubeWarmth());
@@ -618,6 +622,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <button type="button" className="transport-control" onClick={handleUndo} disabled={!projectController.canUndo()} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">UNDO</button>
           <button type="button" className="transport-control" onClick={handleRedo} disabled={!projectController.canRedo()} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">REDO</button>
           <button type="button" className="transport-control" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD</button>
+          <button type="button" className="transport-control" aria-pressed={silent === 'play'}
+            title={silent === 'play' ? 'Heard on Silent; other apps pause' : 'Other apps keep playing; Silent mutes SP-M8x'}
+            onClick={() => silentMode.setMode(silent === 'play' ? 'mix' : 'play')}>SILENT: {silent === 'play' ? 'PLAY' : 'MIX'}</button>
           <button type="button" className="transport-control" onClick={() => void exportBundle()} disabled={bundleBusy || !padBank.storageReady}>EXPORT .SP8</button>
           <button type="button" className="transport-control" onClick={() => bundleInputRef.current?.click()} disabled={bundleBusy || !padBank.storageReady}>IMPORT .SP8</button>
           <input ref={bundleInputRef} className="hidden" type="file" accept=".sp8,application/json" aria-label="Import SP8 project bundle"
