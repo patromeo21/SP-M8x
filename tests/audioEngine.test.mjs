@@ -156,9 +156,10 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   assert.deepEqual(audioEngine.activeVoices.get(ids[31]).slot.busGains.map((gain) => gain.gain.value), [0, 1]);
   assert.equal(audioEngine.activeVoices.get(ids[0]).slot.busGains[0].connections[0], audioEngine.macroBuses.A.input);
   assert.equal(audioEngine.activeVoices.get(ids[31]).slot.busGains[1].connections[0], audioEngine.macroBuses.B.input);
-  audioEngine.setMacroFx('A', { filterDrive: 255 });
-  assert.ok(audioEngine.macroBuses.A.filterLow.frequency.events.some((event) => event[0] === 'exponential' && event[1] === 200));
-  assert.equal(audioEngine.macroBuses.B.filterLow.frequency.events.some((event) => event[0] === 'exponential' && event[1] === 200), false,
+  // DJ FILTER (2026-12-13): a throw to 00 is full low-pass at 50 Hz (was F+D 255 at 200 Hz).
+  audioEngine.setMacroFx('A', { filterDrive: 0 });
+  assert.ok(audioEngine.macroBuses.A.filterLow.frequency.events.some((event) => event[0] === 'exponential' && Math.abs(event[1] - 50) < 1e-6));
+  assert.equal(audioEngine.macroBuses.B.filterLow.frequency.events.some((event) => event[0] === 'exponential' && Math.abs(event[1] - 50) < 1e-6), false,
     'A/B filter is a single stage on the selected bus');
   assert.equal(context.sources[0].playbackRate.value, 2);
   assert.equal(context.gains.length, initialGains);

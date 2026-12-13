@@ -1,6 +1,7 @@
 /**
  * Stage 5 T3: keeps the audio engine's shared delay and each pad's DEL send in step with the
  * project (load, import, edits, tempo). The engine skips values that did not change.
+ * Also the MIXER DJ filter CUT (2026-12-13); STOP returns delay, DJ filter and VT volumes to MIXER.
  */
 import { audioEngine } from '../audio/audioEngine';
 import { projectController, type ProjectState } from '../project/projectController';
@@ -9,7 +10,13 @@ import { trackerEngine } from '../tracker/trackerEngine';
 
 export function startSendDelaySync(): () => void {
   let lastKey = '';
+  let lastCut: number | null = null;
   const apply = (state: ProjectState) => {
+    const cut = state.settings.djFilterCut ?? 0x80;
+    if (cut !== lastCut) {
+      lastCut = cut;
+      audioEngine.setDjFilterCut(cut);
+    }
     const settings = state.settings.sendDelay ?? DEFAULT_SEND_DELAY;
     const key = `${settings.timeL}:${settings.timeR}:${settings.feedback}:${settings.ret}@${state.settings.bpm}`;
     if (key !== lastKey) {
@@ -23,6 +30,9 @@ export function startSendDelaySync(): () => void {
   apply(projectController.getState());
   const unsubscribeProject = projectController.subscribe(apply);
   // T3b: STOP returns the delay to the MIXER values (delay commands are performance moves).
-  const unsubscribeStop = trackerEngine.subscribeStopRequest(() => audioEngine.resetSendDelay());
+  const unsubscribeStop = trackerEngine.subscribeStopRequest(() => {
+    audioEngine.resetSendDelay();
+    audioEngine.resetMixerCommands();
+  });
   return () => { unsubscribeProject(); unsubscribeStop(); };
 }

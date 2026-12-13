@@ -3,7 +3,7 @@
  * trackerBridge.ts — Connects Tracker Playhead Steps to Sampler Audio Triggers
  */
 
-import { mergeSendFx, sendFxCommands, type SendFxChange } from '../fx/sendDelay';
+import { mergeMixerFx, mergeSendFx, mixerFxCommands, sendFxCommands, type MixerFxChange, type SendFxChange } from '../fx/sendDelay';
 import { toHex } from '../components/hex';
 import { audioEngine, type VoiceModulation } from '../audio/audioEngine';
 import { instrumentIdToPadId } from '../sampler/padIds';
@@ -725,6 +725,7 @@ export class TrackerBridge {
 
     // T3b: delay commands on this step, across tracks; the first track wins per setting.
     let stepSendFx: SendFxChange | undefined;
+    let stepMixerFx: MixerFxChange | undefined;
 
     for (let trackIdx = 0; trackIdx < pattern.tracks.length; trackIdx++) {
       const track = pattern.tracks[trackIdx];
@@ -781,6 +782,11 @@ export class TrackerBridge {
         if (stepSendFx) mergeSendFx(stepSendFx, sendFx);
         else stepSendFx = sendFx;
       }
+      const mixerFx = mixerFxCommands([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]);
+      if (mixerFx) {
+        if (stepMixerFx) mergeMixerFx(stepMixerFx, mixerFx);
+        else stepMixerFx = mixerFx;
+      }
 
       const hitTicks = inRmxRange ? rmxScope.hitTicks : undefined;
       if (hitTicks && hitTicks.length > 0) {
@@ -811,6 +817,7 @@ export class TrackerBridge {
       this.fireStep(step, events, stepTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
     }
     if (stepSendFx) audioEngine.scheduleSendDelayChange(stepSendFx, stepTime);
+    if (stepMixerFx) audioEngine.scheduleMixerChange(stepMixerFx, stepTime);
   }
 }
 

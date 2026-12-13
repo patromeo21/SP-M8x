@@ -54,27 +54,31 @@ const loadFxModule = async () => {
   return import(moduleUrl(source));
 };
 
-test('macro FX curves, drive trim and touch mapping are bounded and calibrated', async () => {
+test('macro FX curves, DJ filter mapping and touch mapping are bounded and calibrated', async () => {
   const {
     createMacroFxFrameScheduler,
     latestMacroFxPointer,
     mapMacroFxAmount,
-    macroDriveK,
-    macroDriveTrim,
-    macroFilterCutoff,
+    djFilterCutoff,
+    djFilterGlide,
+    djFilterType,
     macroFilterQ,
     macroLofiBits,
     moveMacroFxPointers,
   } = await loadFxModule();
 
-  assert.equal(macroFilterCutoff(0, 0), 20000);
-  assert.equal(macroFilterCutoff(255, 0), 200);
-  assert.equal(macroFilterCutoff(0, 1), 20);
-  assert.equal(macroFilterCutoff(255, 1), 2000);
+  // DJ FILTER (2026-12-13; drive parked for the DSP stage): 80 off, 00 low-pass at 50 Hz, FF high-pass at 8 kHz.
+  assert.deepEqual(djFilterCutoff(0x80), { side: 'off', hz: 20000 });
+  assert.equal(djFilterCutoff(0).side, 'low');
+  assert.ok(Math.abs(djFilterCutoff(0).hz - 50) < 1e-9);
+  assert.equal(djFilterCutoff(255).side, 'high');
+  assert.ok(Math.abs(djFilterCutoff(255).hz - 8000) < 1e-9);
+  assert.ok(djFilterCutoff(0x7F).hz > 19000 && djFilterCutoff(0x81).hz < 21, 'next to 80 the filter is all but open');
+  assert.deepEqual([0, 0.25, 0.5, 0.75, 1].map(djFilterType), [0, 1, 1, 2, 2]);
+  assert.equal(djFilterGlide(0), 0);
+  assert.equal(djFilterGlide(1), 1);
   assert.equal(macroFilterQ(0), 0.7);
   assert.equal(macroFilterQ(1), 6);
-  assert.equal(macroDriveK(0, 0.5), 0.5);
-  assert.equal(macroDriveK(255, 0.5), 15);
   assert.deepEqual([0, 0.25, 0.5, 0.75, 1].map(macroLofiBits), [4, 6, 8, 8, 12]);
   assert.equal(mapMacroFxAmount(40, 40, 100), 0);
   assert.equal(mapMacroFxAmount(90, 40, 100), 128);
@@ -109,20 +113,6 @@ test('macro FX curves, drive trim and touch mapping are bounded and calibrated',
   assert.deepEqual(cancelledFrames, [2]);
   assert.deepEqual(appliedDurations, [0.05], 'cancelled frame does not write stale state');
 
-  const peak = 10 ** (-12 / 20);
-  const dryRms = peak / Math.SQRT2;
-  for (let amount = 0; amount <= 255; amount += 5) {
-    const k = macroDriveK(amount, 0.5);
-    let sum = 0;
-    for (let i = 0; i < 4096; i++) {
-      const sample = peak * Math.sin((2 * Math.PI * i) / 4096);
-      const shaped = Math.tanh(k * sample) * macroDriveTrim(k);
-      sum += shaped * shaped;
-    }
-    const outputRms = Math.sqrt(sum / 4096);
-    const differenceDb = 20 * Math.log10(outputRms / dryRms);
-    assert.ok(Math.abs(differenceDb) <= 0.5, `drive RMS mismatch ${differenceDb.toFixed(3)} dB at amount ${amount}`);
-  }
 });
 
 test('macro FX graph is serial, neutral by default and connection-stable during playback', async () => {
@@ -134,13 +124,11 @@ test('macro FX graph is serial, neutral by default and connection-stable during 
 
   assert.equal(bus.filterWetGain.gain.value, 0);
   assert.equal(bus.filterHighGain.gain.value, 0);
-  assert.equal(bus.driveWetGain.gain.value, 0);
   assert.deepEqual(bus.lofiWetGains.map((gain) => gain.gain.value), [0, 0]);
   assert.deepEqual(bus.chorusWetGains.map((gain) => gain.gain.value), [0, 0]);
   assert.equal(bus.liveDelayWet.gain.value, 0);
   assert.equal(bus.subsonicWet.gain.value, 0);
   assert.equal(bus.filterDryGain.gain.value, 1);
-  assert.equal(bus.driveDryGain.gain.value, 1);
   assert.equal(bus.lofiDryGain.gain.value, 1);
   assert.equal(bus.chorusDryGain.gain.value, 1);
   assert.equal(bus.liveLayerGain.gain.value, 1);
@@ -151,19 +139,16 @@ test('macro FX graph is serial, neutral by default and connection-stable during 
   assert.equal(bus.filterLow.frequency.value, 20000);
   assert.equal(bus.filterLowGain.gain.value, 1);
   assert.equal(bus.filterHighGain.gain.value, 0);
-  assert.equal(bus.driveDryGain.gain.value, 1);
-  assert.equal(bus.driveWetGain.gain.value, 0);
   assert.equal(bus.lofiDryGain.gain.value, 1);
   assert.deepEqual(bus.lofiWetGains.map((gain) => gain.gain.value), [0, 0]);
   assert.equal(bus.chorusDryGain.gain.value, 1);
   assert.deepEqual(bus.chorusWetGains.map((gain) => gain.gain.value), [0, 0]);
   assert.equal(bus.liveLayerGain.gain.value, 1);
   assert.equal(bus.muteGain.gain.value, 1);
-  assert.equal(bus.driveShaper.oversample, '2x');
 
-  assert.ok(bus.filterSum.connections.includes(bus.driveDryGain));
-  assert.ok(bus.filterSum.connections.includes(bus.drivePreGain));
-  assert.ok(bus.driveSum.connections.includes(bus.lofiDryGain));
+  // Drive parked for the DSP stage (2026-12-13): the DJ filter feeds LO-FI directly.
+  assert.ok(bus.filterSum.connections.includes(bus.lofiDryGain));
+  assert.ok(bus.lofiShapers.every((shaper) => bus.filterSum.connections.includes(shaper)));
   assert.ok(bus.lofiSum.connections.includes(bus.chorusDryGain));
   assert.ok(bus.lofiSum.connections.includes(bus.chorusDelays[0]));
   assert.ok(bus.chorusSum.connections.includes(bus.liveLayerGain));
@@ -184,8 +169,6 @@ test('macro FX graph is serial, neutral by default and connection-stable during 
 
   assert.deepEqual(bus.filterDryGain.gain.events.at(-1), ['linear', 1, context.currentTime + 0.05]);
   assert.deepEqual(bus.filterWetGain.gain.events.at(-1), ['linear', 0, context.currentTime + 0.05]);
-  assert.deepEqual(bus.driveDryGain.gain.events.at(-1), ['linear', 1, context.currentTime + 0.05]);
-  assert.deepEqual(bus.driveWetGain.gain.events.at(-1), ['linear', 0, context.currentTime + 0.05]);
   assert.deepEqual(bus.lofiDryGain.gain.events.at(-1), ['linear', 1, context.currentTime + 0.05]);
   assert.deepEqual(bus.chorusDryGain.gain.events.at(-1), ['linear', 1, context.currentTime + 0.05]);
   assert.deepEqual(bus.muteGain.gain.events.at(-1), ['linear', 1, context.currentTime + 0.05]);
@@ -205,13 +188,14 @@ test('macro FX graph is serial, neutral by default and connection-stable during 
 });
 
 test('live-only delay parameter formulas remain available in the serial bus', async () => {
+  // SDL (syncDelay) dropped 2026-12-13 (the MIXER delay covers it); the DJFX looper keeps the live delay.
   const { MacroFxBus } = await loadFxModule();
   const context = new AudioContextMock();
   const bus = new MacroFxBus(context, context.createGain());
-  bus.engageLiveFx('syncDelay', 0.5);
-  assert.equal(bus.liveDelay.delayTime.events.at(-1)[1], 0.3125);
-  assert.ok(Math.abs(bus.liveDelayFeedback.gain.events.at(-1)[1] - 0.46) < 1e-12);
-  assert.equal(bus.liveDelayWet.gain.events.at(-1)[1], 0.525);
+  bus.engageLiveFx('djfxLooper', 0.5);
+  assert.equal(bus.liveDelay.delayTime.events.at(-1)[1], 0.16);
+  assert.ok(Math.abs(bus.liveDelayFeedback.gain.events.at(-1)[1] - 0.635) < 1e-12);
+  assert.ok(Math.abs(bus.liveDelayWet.gain.events.at(-1)[1] - 0.725) < 1e-12);
   bus.releaseLiveFx();
   assert.equal(bus.getActiveLiveFx(), null);
 });

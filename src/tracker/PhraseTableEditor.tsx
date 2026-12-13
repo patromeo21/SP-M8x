@@ -18,6 +18,7 @@ import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { defaultPatternSeed } from './variation';
+import { NudgeValue } from '../components/NudgeValue';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, showHelpMessage } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
@@ -39,7 +40,7 @@ const QUICK_SPANS = [2, 4, 8, 16, 32, 64] as const;
 const PHRASE_GRID_TEMPLATE: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns:
-    '52px minmax(84px, 1fr) minmax(68px, 0.9fr) minmax(64px, 0.85fr) minmax(76px, 0.95fr) minmax(86px, 1fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr)',
+    '52px 44px minmax(52px, 0.6fr) minmax(52px, 0.6fr) minmax(64px, 0.85fr) minmax(76px, 0.95fr) minmax(86px, 1fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr)',
   columnGap: '4px',
   alignItems: 'center',
 };
@@ -271,8 +272,9 @@ export function PhraseTableEditor({
                     aria-label={focusedPhraseStepIndex === null ? 'New free table' : `New free table in the TBX of step ${focusedPhraseStepIndex + 1}`}
                     onClick={() => {
                       const id = projectController.createTable(trackIndex);
-                      if (focusedPhraseStepIndex !== null && focusedStep && focusedStep.instrumentId !== null) {
-                        projectController.updateStep(patternIndex, focusedPhraseStepIndex, { tableId: id, tbl: null }, trackIndex);
+                      // TBX has its own column, so the step keeps any TBL it has.
+                      if (focusedPhraseStepIndex !== null && focusedStep) {
+                        projectController.updateStep(patternIndex, focusedPhraseStepIndex, { tableId: id }, trackIndex);
                       }
                       setTableView(id);
                     }}>＋</button>
@@ -383,7 +385,7 @@ function PhraseRows({
   return (
     <div className="phrase-grid-scroll phrase-sequencer-list flex-1 min-h-0" aria-label="Vertical phrase steps">
       <div className="phrase-grid-header phrase-sequencer-grid" style={PHRASE_GRID_TEMPLATE}>
-        <span>STEP</span><span>SUB</span><span>TBL/X</span><span>NOTE</span><span>INST / POLY</span>
+        <span>STEP</span><span>SUB</span><span>TBL</span><span>TBX</span><span>NOTE</span><span>INST / POLY</span>
         <span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>COND</span>
       </div>
       {steps.slice(page * 16, page * 16 + 16).map((step, row) => {
@@ -456,38 +458,40 @@ function PhraseRows({
                 </span>
               ))}
             </div>
-            <div className="phrase-microtiming-control flex items-center justify-between gap-0.5 min-w-0" aria-label={`Phrase subtick step ${index + 1}`}>
-              <button type="button" className="px-1 shrink-0" aria-label={`Move step ${index + 1} earlier`} disabled={!padId}
-                onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, microOffset - 1); }}>−</button>
-              <button type="button" className="phrase-micro-zero px-1 tabular-nums min-w-0 truncate" aria-label={`Reset step ${index + 1} subtick to zero`} disabled={!padId}
-                onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, 0); }}>
-                {toSignedHex(microOffset, 1)}
-              </button>
-              <button type="button" className="px-1 shrink-0" aria-label={`Move step ${index + 1} later`} disabled={!padId}
-                onClick={(e) => { e.stopPropagation(); applyMicroOffset(index, microOffset + 1); }}>+</button>
+            {/* SUB (2026-12-13): drag up / down on the value and release to set it (no − / +); double-tap
+                resets to 0, long-press types it. Stage 6's MTT column uses the same box in 1/48 steps. */}
+            <div className="phrase-microtiming-control flex items-center justify-center min-w-0" aria-label={`Phrase subtick step ${index + 1}`}
+              onClick={(e) => e.stopPropagation()}>
+              <NudgeValue label={`Step ${index + 1} subtick`} value={microOffset} min={-8} max={8} defaultValue={0} digits={1} signed
+                disabled={!padId}
+                // The step saves once, on release, so a drag is one undo step.
+                onChange={() => undefined}
+                onEditEnd={(value) => applyMicroOffset(index, value)} />
             </div>
-            <select aria-label={`Phrase table step ${index + 1}`} className={fieldClass}
-              value={typeof step.tbl === 'number' ? `l:${step.tbl}` : typeof step.tableId === 'number' ? `x:${step.tableId}` : ''}
-              data-filled={typeof step.tbl === 'number' || typeof step.tableId === 'number' ? 'true' : undefined}
-              onChange={(e) => {
-                // TBL swaps the sound's table for this hit; TBX runs a free table alongside it (Stage 4.4d-4).
-                const [kind, raw] = e.target.value.split(':');
-                const value = Number(raw);
-                projectController.updateStep(patternIndex, index, {
-                  tbl: kind === 'l' ? value : null,
-                  tableId: kind === 'x' ? value : null,
-                }, trackIndex);
-              }}>
+            {/* TBL (this hit uses another table) and TBX (a free table held on the track until TBX 00)
+                have their own columns since 2026-12-13, so a step can hold both. */}
+            <select aria-label={`Phrase TBL step ${index + 1}`} className={fieldClass}
+              value={typeof step.tbl === 'number' ? String(step.tbl) : ''}
+              data-filled={typeof step.tbl === 'number' ? 'true' : undefined}
+              disabled={!padId && typeof step.tbl !== 'number'}
+              title="TBL: this hit uses another table instead of its sound's own (needs a hit)."
+              onChange={(e) => projectController.updateStep(patternIndex, index, {
+                tbl: e.target.value === '' ? null : Number(e.target.value),
+              }, trackIndex)}>
               <option value="">---</option>
-              {/* TBL needs a hit on the step; TBX (held per track, M8 alignment) works on any step. */}
-              <optgroup label="TBL · this hit uses" disabled={!padId}>
-                {listSoundTables().map((item) => <option key={`l${item.number}`} value={`l:${item.number}`}>TBL {item.label}</option>)}
-                {projectController.getTables().map((t) => <option key={`l${t.id}`} value={`l:${freeTableNumber(t.id)}`}>TBL {freeTableLabel(t.id)}</option>)}
-              </optgroup>
-              <optgroup label="TBX · runs on this track until TBX 00">
-                <option value="x:0">TBX 00 · stop</option>
-                {projectController.getTables().map((t) => <option key={`x${t.id}`} value={`x:${t.id}`}>TBX {freeTableLabel(t.id)}</option>)}
-              </optgroup>
+              {listSoundTables().map((item) => <option key={`l${item.number}`} value={String(item.number)}>{item.label}</option>)}
+              {projectController.getTables().map((t) => <option key={`l${t.id}`} value={String(freeTableNumber(t.id))}>{freeTableLabel(t.id)}</option>)}
+            </select>
+            <select aria-label={`Phrase TBX step ${index + 1}`} className={fieldClass}
+              value={typeof step.tableId === 'number' ? String(step.tableId) : ''}
+              data-filled={typeof step.tableId === 'number' ? 'true' : undefined}
+              title="TBX: a free table runs on this track's hits from here until TBX 00 (any step)."
+              onChange={(e) => projectController.updateStep(patternIndex, index, {
+                tableId: e.target.value === '' ? null : Number(e.target.value),
+              }, trackIndex)}>
+              <option value="">---</option>
+              <option value="0">00 · stop</option>
+              {projectController.getTables().map((t) => <option key={`x${t.id}`} value={String(t.id)}>{freeTableLabel(t.id)}</option>)}
             </select>
             <select aria-label={`Phrase note step ${index + 1}`} className={fieldClass} value={step.note || '---'}
               data-filled={step.note && step.note !== '---' ? 'true' : undefined}

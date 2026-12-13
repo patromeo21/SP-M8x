@@ -4,7 +4,7 @@
  */
 
 import { freshSidechain, isSidechainSettings, normalizeSidechain, type SidechainSettings } from '../fx/sidechain';
-import { DEFAULT_SEND_DELAY, SEND_FX_CODES, isSendDelaySettings, normalizeSendDelay, type SendDelaySettings } from '../fx/sendDelay';
+import { DEFAULT_SEND_DELAY, MIXER_FX_CODES, SEND_FX_CODES, isSendDelaySettings, normalizeSendDelay, type SendDelaySettings } from '../fx/sendDelay';
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
@@ -100,11 +100,14 @@ const isSamplerCommand = (code: unknown): code is SamplerCommandCode => typeof c
 /** T3b: the shared delay's commands (VDE, XDF, XDT, XDL, XDR), whole bytes 00-FF. */
 export type SendCommandCode = 'VDE' | 'XDF' | 'XDT' | 'XDL' | 'XDR';
 const isSendCommand = (code: unknown): code is SendCommandCode => typeof code === 'string' && SEND_FX_CODES.has(code);
+/** MIXER commands (2026-12-13): DJ filter DJC / DJR / DJT and track volumes VT1-VT8, whole bytes 00-FF. */
+export type MixerCommandCode = 'DJC' | 'DJR' | 'DJT' | `VT${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`;
+const isMixerCommand = (code: unknown): code is MixerCommandCode => typeof code === 'string' && MIXER_FX_CODES.has(code);
 /** Codes any FX cell may hold besides its own column's codes. */
 const anyCellCode = (code: unknown): boolean =>
   typeof code === 'string' &&
   (NOTE_COMMAND_CODES.has(code) || isSoundCommand(code) || isModCommand(code) || isVariationCommand(code) ||
-    isSamplerCommand(code) || isSendCommand(code) || isFlowCell(code));
+    isSamplerCommand(code) || isSendCommand(code) || isMixerCommand(code) || isFlowCell(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 /** Phrase lengths in steps; 48 (3 bars) added in Stage 4.4e-6d. */
 export type PhraseLength = 16 | 32 | 48 | 64;
@@ -131,9 +134,9 @@ export interface TrackerStepItem {
   instrumentId: number | null;
   fx?: string;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode | '';
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | MixerCommandCode | FlowCellCode | '';
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode | '';
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | MixerCommandCode | FlowCellCode | '';
   fx3Value?: number;
   subTickOffset?: number;
   velocity?: number;
@@ -173,11 +176,11 @@ export interface TableStep {
   pitch: number | null;
   volume: number | null;
   reset?: boolean;
-  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
+  fx?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | MixerCommandCode | FlowCellCode;
   fxValue?: number;
-  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
+  fx2?: VoiceSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | MixerCommandCode | FlowCellCode;
   fx2Value?: number;
-  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
+  fx3?: PunchInSlotFxCode | NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | MixerCommandCode | FlowCellCode;
   fx3Value?: number;
   subTickOffset?: number;
   flow?: TableFlow;
@@ -235,6 +238,8 @@ export interface ProjectSettings {
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
+  /** MIXER DJ filter CUT (2026-12-13): where MST's DJ filter rests, 00-FF, 80 = off. Missing = 80. */
+  djFilterCut?: number;
   /** Sidechain bus 1 (Stage 5 T5); missing or malformed loads the defaults (off). */
   sidechain?: SidechainSettings;
 }
@@ -334,7 +339,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
       ? SAMPLER_COMMAND_RANGES[code]
       // Throws (ECH, PM, LOF, BC) are 00-FF since the 00-FF stretch (2026-12-13).
       : (typeof code === 'string' && (NOTE_COMMAND_CODES.has(code) || VOICE_SLOT_CODES.has(code) || PUNCH_IN_SLOT_CODES.has(code))) ||
-        isVariationCommand(code) || isSendCommand(code) || isFlowCell(code)
+        isVariationCommand(code) || isSendCommand(code) || isMixerCommand(code) || isFlowCell(code)
       ? [0, 255]
       : code === undefined || code === null
         ? [-127, 255]
@@ -342,7 +347,7 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | FlowCellCode;
+type AnyCellCode = NoteCommandCode | SoundCommandCode | ModCommandCode | VariationCommandCode | SamplerCommandCode | SendCommandCode | MixerCommandCode | FlowCellCode;
 
 function sanitizeVoiceSlotCode(code: unknown): VoiceSlotFxCode | AnyCellCode | '' | undefined {
   if (code === undefined) return undefined;
@@ -519,6 +524,11 @@ function migrateProject(state: ProjectState): boolean {
     const normalized = normalizeSendDelay(sendDelay);
     if ((['timeL', 'timeR', 'feedback', 'ret'] as const).some((key) => normalized[key] !== sendDelay[key])) changed = true;
     state.settings.sendDelay = normalized;
+  }
+  const djFilterCut = state.settings.djFilterCut;
+  if (djFilterCut !== undefined && (!Number.isInteger(djFilterCut) || djFilterCut < 0 || djFilterCut > 255)) {
+    delete state.settings.djFilterCut;
+    changed = true;
   }
   const controls = state.settings.fxControls;
   const controlEffects = ['filterDrive', 'lofi', 'chorus'] as const;
@@ -1014,6 +1024,19 @@ class ProjectController {
     const current = this.getSendDelay();
     if (current[key] === value) return;
     this.state.settings.sendDelay = { ...current, [key]: value };
+    this.notify(false);
+  }
+
+  public getDjFilterCut(): number {
+    return this.state.settings.djFilterCut ?? 0x80;
+  }
+
+  /** MIXER DJ filter CUT (00-FF, 80 = off); not part of undo, like the delay settings. */
+  public setDjFilterCut(value: number): void {
+    this.assertWritable();
+    if (!Number.isInteger(value) || value < 0 || value > 255) throw new RangeError('DJ filter CUT runs 0-255.');
+    if (this.getDjFilterCut() === value) return;
+    this.state.settings.djFilterCut = value;
     this.notify(false);
   }
 
