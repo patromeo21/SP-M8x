@@ -29,6 +29,14 @@ export interface NudgeValueProps {
   displayOffset?: number;
   /** Show the − / + buttons. Off by default: drag on the number instead (owner decision 2026-12-08). */
   showSteps?: boolean;
+  /** Own display text (e.g. MTT's wrapped hex), used in place of the signed / unsigned hex. */
+  format?: (value: number) => string;
+  /** Own reading of typed text, paired with `format`; null leaves the value alone. */
+  parse?: (text: string) => number | null;
+  /** Extra classes for the number (e.g. MTT's early / late colours). */
+  valueClassName?: string;
+  /** Drag one value per step even on a wide range (fine nudges such as MTT). */
+  fineDrag?: boolean;
 }
 
 const HOLD_DELAY_MS = 380;
@@ -36,13 +44,14 @@ const HOLD_REPEAT_MS = 70;
 const LONG_PRESS_MS = 500;
 const DOUBLE_TAP_MS = 300;
 
-export function NudgeValue({ value, min, max, defaultValue, label, onChange, onEditEnd, onReset, signed, digits, disabled, displayOffset = 0, showSteps = false }: NudgeValueProps) {
+export function NudgeValue({ value, min, max, defaultValue, label, onChange, onEditEnd, onReset, signed, digits, disabled, displayOffset = 0, showSteps = false, format, parse, valueClassName, fineDrag = false }: NudgeValueProps) {
   const isSigned = signed ?? min < 0;
   const shownMin = min + displayOffset;
   const shownMax = max + displayOffset;
   const width = digits ?? Math.max(shownMax <= 15 && shownMin >= 0 ? 1 : 2, hexDigits(Math.max(Math.abs(shownMin), Math.abs(shownMax))));
   const [displayValue, setDisplayValue] = useState(value);
-  const shown = isSigned ? toSignedHex(displayValue + displayOffset, width) : toHex(displayValue + displayOffset, width);
+  const shown = format ? format(displayValue + displayOffset)
+    : isSigned ? toSignedHex(displayValue + displayOffset, width) : toHex(displayValue + displayOffset, width);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
   const latest = useRef(value);
@@ -85,7 +94,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
   useEffect(() => () => { stopRepeat(); clearLongPress(); }, []);
 
   const commitDraft = () => {
-    const parsed = parseHex(draft);
+    const parsed = parse ? parse(draft) : parseHex(draft);
     if (parsed !== null) {
       set(parsed - displayOffset);
       onEditEnd?.(latest.current);
@@ -141,7 +150,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
       ) : (
         <span role="spinbutton" tabIndex={disabled ? -1 : 0} aria-label={`${label} value`}
           aria-valuemin={min} aria-valuemax={max} aria-valuenow={displayValue} aria-valuetext={shown}
-          className="px-1 min-w-[2.2em] text-center cursor-ns-resize select-none"
+          className={`px-1 min-w-[2.2em] text-center cursor-ns-resize select-none${valueClassName ? ` ${valueClassName}` : ''}`}
           style={{ touchAction: 'none' }}
           onKeyDown={(e) => {
             if (disabled) return;
@@ -167,7 +176,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
             if (!g || g.id !== e.pointerId) return;
             const dy = e.clientY - g.y;
             if (!g.dragging && Math.abs(dy) >= DRAG_START_PX) { g.dragging = true; clearLongPress(); }
-            if (g.dragging) set(dragValue(g.start, dy, min, max));
+            if (g.dragging) set(dragValue(g.start, dy, min, max, fineDrag));
           }}
           onPointerUp={(e) => {
             const g = gesture.current;

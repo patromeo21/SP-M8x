@@ -4,7 +4,7 @@ import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode
 import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
 import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
-import { heardTime, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
+import { clampMtt, heardTime, MTT_PER_STEP, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
 
 const LOOKAHEAD_SECONDS = 0.1;
 const TIMER_MS = 25;
@@ -513,7 +513,7 @@ export class TrackerEngine {
   }
 
   /**
-   * Nearest step plus signed eighth-step microtiming relative to the audio clock. With `track`, a
+   * Nearest step plus its MTT (48ths of the step, raw, step 3c) relative to the audio clock. With `track`, a
    * track on its own groove (GRV) records onto its own rows.
    */
   public recordPosition(time: number, track?: number): { step: number; subTickOffset: number; patternIndex: number } | null {
@@ -526,10 +526,10 @@ export class TrackerEngine {
         const nextRow = late / playing.duration >= 0.5;
         const anchor = nextRow ? playing.time + playing.duration : playing.time;
         const step = nextRow ? (playing.row + 1) % length : playing.row;
-        const offset = Math.round((time - anchor) / (playing.duration / SUBTICKS_PER_STEP));
+        const offset = Math.round((time - anchor) / (playing.duration / MTT_PER_STEP));
         return {
           step,
-          subTickOffset: Math.max(-SUBTICKS_PER_STEP, Math.min(SUBTICKS_PER_STEP, offset)),
+          subTickOffset: clampMtt(offset),
           patternIndex: this.currentSegment.patternIndex,
         };
       }
@@ -540,11 +540,12 @@ export class TrackerEngine {
     const segment = this.segmentAt(nearest);
     if (!segment) return null;
     const stepDuration = this.stepDuration(nearest);
-    const subTickDuration = stepDuration / SUBTICKS_PER_STEP;
+    // Raw 48ths (step 3c, owner choice A): the hit keeps its exact feel as MTT.
+    const subTickDuration = stepDuration / MTT_PER_STEP;
     const subTickOffset = Math.round((time - this.stepTime(nearest)) / subTickDuration);
     return {
       step: (nearest - segment.startStep) % segment.length,
-      subTickOffset: Math.max(-SUBTICKS_PER_STEP, Math.min(SUBTICKS_PER_STEP, Math.round(subTickOffset))),
+      subTickOffset: clampMtt(subTickOffset),
       patternIndex: segment.patternIndex,
     };
   }

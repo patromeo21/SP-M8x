@@ -315,7 +315,7 @@ test('old projects convert once: RND -> RNL, CHA -> FX3 X F, NTH -> FX1 0Y, mods
   const table = now.sampler.instruments[a1].table.steps;
   assert.deepEqual([table[0].fx, table[0].fxValue, table[0].fx2, table[0].fx2Value], ['ET2', 1, 'LT1', 0], 'ET4 = second envelope; ET restarts now, LT from the top');
   assert.equal(table[1].fx2, 'RNL');
-  assert.equal(now.settings.commandSet, 'm8-v3', 'all passes ran, up to the M8 tick pass (Stage 6 step 3a)');
+  assert.equal(now.settings.commandSet, 'm8-v4', 'all passes ran, up to the MTT pass (Stage 6 step 3c; was the m8-v3 tick pass)');
   assert.equal(now.tracker.patterns[0].tracks[0].steps[1].tableId ?? null, null, 'no TBX in this project: no TBX 00 added');
   const again = structuredClone(now);
   projectController.importProjectJson(again);

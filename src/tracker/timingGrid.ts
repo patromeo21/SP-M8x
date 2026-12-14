@@ -4,8 +4,9 @@
  * The engine places events on 48 positions per step: 6 M8 ticks x 8 micro-ticks (192 PPQN,
  * 768 per bar). Since step 3a every tick value (DEL, RET, KIL, OFF, PSL, TIC, MOD envelope and
  * LFO ticks, sidechain HOLD / RELEASE / OFFSET) counts M8 ticks, 6 per straight step; saved
- * values convert once on load (m8TicksFromOld). SUB keeps its 8 per step until step 3c turns it
- * into the MTT column, and the RMX tick modes keep eighths of a step (they are modes, not values).
+ * values convert once on load (m8TicksFromOld). Since step 3c a phrase step's timing nudge is the MTT
+ * column: 48ths of a step, the engine's own resolution (saved SUB eighths convert once, x 6). The
+ * RMX (DJFX LOOPER) tick modes keep eighths of a step (they are modes, not values).
  *
  * Every "ticks per step" figure in the app comes from here; no module keeps its own 8.
  */
@@ -22,12 +23,47 @@ export const POSITIONS_PER_M8_TICK = POSITIONS_PER_STEP / M8_TICKS_PER_STEP;
 export const TICKS_PER_STEP = M8_TICKS_PER_STEP;
 /** Engine positions in one tick. */
 export const POSITIONS_PER_TICK = POSITIONS_PER_STEP / TICKS_PER_STEP;
-/** SUB offsets per step, until step 3c turns SUB into the MTT column. */
+/** Old SUB eighths per step (saved phrase nudges before step 3c; table row SUB, pause readout). */
 export const SUB_TICKS_PER_STEP = 8;
 /** Engine positions in one SUB unit (and in one unit of the old groove presets). */
 export const POSITIONS_PER_SUB_TICK = POSITIONS_PER_STEP / SUB_TICKS_PER_STEP;
 /** Eighths of a step for the RMX tick modes (T4 / T3 / T2 / 5+3), which are modes, not saved values. */
 export const RMX_EIGHTHS_PER_STEP = 8;
+
+/**
+ * MTT (step 3c, owner 2026-12-13/14): a phrase step's timing nudge in 48ths of the step, M8 style.
+ * Late 01-2F, early FF-D0 (wrapped hex: FF = 1/48 early, D0 = a whole step early).
+ */
+export const MTT_PER_STEP = POSITIONS_PER_STEP;
+export const MTT_EARLIEST = -MTT_PER_STEP;
+export const MTT_LATEST = MTT_PER_STEP - 1;
+
+/** A saved MTT value, whole and in range (anything else is 00). */
+export function clampMtt(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  return Math.max(MTT_EARLIEST, Math.min(MTT_LATEST, Math.round(raw)));
+}
+
+/** An old SUB nudge (eighths of a step) as MTT: x 6, exact; +8 (a whole step late) becomes 2F. */
+export function mttFromOldSub(oldSub: number): number {
+  return clampMtt(oldSub * (MTT_PER_STEP / SUB_TICKS_PER_STEP));
+}
+
+/** MTT as M8 wrapped hex: 05 late, FF = 1/48 early, 00 on time. */
+export function mttHex(value: number): string {
+  const v = clampMtt(value);
+  return (v < 0 ? 256 + v : v).toString(16).toUpperCase().padStart(2, '0');
+}
+
+/** Typed MTT hex back to a value: 80-FF read as early (FF = -1); "-01" also works. Null if not MTT. */
+export function parseMtt(text: string): number | null {
+  const trimmed = text.trim().replace(/^−/, '-');
+  const match = /^(-?)([0-9a-fA-F]{1,2})$/.exec(trimmed);
+  if (!match) return null;
+  const raw = parseInt(match[2], 16);
+  const value = match[1] === '-' ? -raw : raw >= 0x80 ? raw - 256 : raw;
+  return value < MTT_EARLIEST || value > MTT_LATEST ? null : value;
+}
 
 /**
  * An old 8-per-step tick value in M8 ticks (step 3a): x 6/8, rounded to the nearest tick. Values

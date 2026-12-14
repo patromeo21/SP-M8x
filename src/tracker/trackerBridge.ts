@@ -20,7 +20,6 @@ import { FREE_TABLE_BASE, freeTableNumber, resolveModulators, type InstrumentTab
 import {
   SUBTICKS_PER_STEP,
   buildInstrumentTableModulation,
-  clampSubTickOffset,
   mergeVoiceModulation,
   noteWindowSeconds,
   tableRowToModulation,
@@ -35,7 +34,7 @@ import {
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
-import { RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP } from './timingGrid';
+import { clampMtt, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
@@ -277,7 +276,7 @@ export class TrackerBridge {
     const note = typeof step.note === 'string' ? step.note.trim() : '';
     // A bare OFF releases the ringing note (and its GATE / LEGATO hold).
     if (note.toUpperCase() === 'OFF') {
-      const offAt = Number.isFinite(time) ? time + clampSubTickOffset(step.subTickOffset) * (Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP) : time;
+      const offAt = Number.isFinite(time) ? time + clampMtt(step.subTickOffset) * (Math.max(0.001, stepDuration) / MTT_PER_STEP) : time;
       this.stopGateVoice(last.gateKey, offAt);
       audioEngine.releaseVoiceAt(last.voiceId, offAt);
       return;
@@ -286,7 +285,7 @@ export class TrackerBridge {
     const hasFx = cells.some(([code]) => typeof code === 'string' && code !== '' && code !== 'OFF');
     if (!isNote && !hasFx) return;
     const ctx = audioEngine.getContext();
-    const when = Number.isFinite(time) ? time + clampSubTickOffset(step.subTickOffset) * (Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP) : (ctx?.currentTime ?? 0);
+    const when = Number.isFinite(time) ? time + clampMtt(step.subTickOffset) * (Math.max(0.001, stepDuration) / MTT_PER_STEP) : (ctx?.currentTime ?? 0);
     const tickSeconds = Math.max(0.001, stepDuration) / TICKS_PER_STEP;
     const cellValue = (code: string): number | undefined => {
       const cell = cells.find(([cellCode]) => cellCode === code);
@@ -357,7 +356,8 @@ export class TrackerBridge {
 
     const ctx = audioEngine.getContext();
     const safeDuration = Math.max(0.001, stepDuration);
-    const clampedOffset = this.rmxOnGrid ? 0 : clampSubTickOffset(event?.subTickOffset ?? step.subTickOffset);
+    // MTT (step 3c): 48ths of this step, early or late.
+    const clampedOffset = this.rmxOnGrid ? 0 : clampMtt(event?.subTickOffset ?? step.subTickOffset);
     const baseTime = Number.isFinite(time) ? time : (ctx?.currentTime ?? 0);
     // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
     // pads use only their own FX. Track-scope commands never reach a voice.
@@ -396,7 +396,7 @@ export class TrackerBridge {
       [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
     ]);
     const delayTicks = noteCommand('DEL')?.value ?? 0;
-    const shiftedTime = baseTime + (clampedOffset * safeDuration) / SUBTICKS_PER_STEP + delayTicks * tickSeconds;
+    const shiftedTime = baseTime + (clampedOffset * safeDuration) / MTT_PER_STEP + delayTicks * tickSeconds;
 
     if (ctx && shiftedTime < ctx.currentTime - safeDuration) return;
     const when = ctx ? Math.max(ctx.currentTime, shiftedTime) : Math.max(0, shiftedTime);

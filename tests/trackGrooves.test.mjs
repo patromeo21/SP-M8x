@@ -95,7 +95,7 @@ test('GRV: one track runs its own groove from its next step and drifts through t
   assert.ok(rows.includes(5), 'the hats cursor follows the hats rows');
   const recent = hats.filter(([, time]) => time < context.currentTime).at(-2); // a row the hats just played
   const recorded = engine.recordPosition(recent[1] + five * 0.1, HATS);
-  assert.deepEqual([recorded.step, recorded.subTickOffset], [recent[0], 1], 'a hit records onto the hats own row');
+  assert.deepEqual([recorded.step, recorded.subTickOffset], [recent[0], 5], 'a hit records onto the hats own row (a tenth of a step late: MTT 05)');
   engine.stop();
   assert.equal(engine.isTrackOnOwnGroove(HATS), false, 'STOP ends it; the next PLAY follows the song groove');
 });

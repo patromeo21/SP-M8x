@@ -69,7 +69,7 @@ test('recorded slice hits preserve GATE and LEGATO release recording', () => {
 
 test('same-pad slice hits survive stack removal, erase and undo', () => {
   controller.recordPadHit(0, 1, 0, event('one', 1, 0));
-  controller.recordPadHit(0, 1, 0, event('two', 2, 1));
+  controller.recordPadHit(0, 1, 0, event('two', 2, 6)); // one eighth late: MTT 06 since 3c (was SUB 1)
   assert.deepEqual(stepAt(1).events.map((hit) => hit.fxValue), [1, 2]);
   controller.removeStepEvent(0, 1, 0, 0);
   assert.equal(stepAt(1).events[0].fxValue, 2);

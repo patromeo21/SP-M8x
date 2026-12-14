@@ -15,7 +15,7 @@ const stepTypes = compileSrc('tracker/stepTypes.ts');
 const padIds = compileSrc('sampler/padIds.ts');
 const types = compileSrc('types.ts');
 // padEraseAndClear has its own runtime imports, which must be inlined too.
-const padEraseAndClear = compileSrc('tracker/padEraseAndClear.ts')
+const padEraseAndClear = withGrid(compileSrc('tracker/padEraseAndClear.ts'))
   .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
   .replace("'../types'", `'${dataUrl(types)}'`);
 const ahdsr = compileSrc('audio/ahdsr.ts');
@@ -35,7 +35,7 @@ const instruments = withGrid(compile('instruments.ts'))
 export function inlineProjectModules(controllerSource) {
   return withGrid(controllerSource)
     .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts'))}'`)
-    .replace("'./stepModel'", `'${dataUrl(compile('stepModel.ts'))}'`)
+    .replace("'./stepModel'", `'${dataUrl(withGrid(compile('stepModel.ts')))}'`)
     .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)
     .replace("'../tracker/stepTypes'", `'${dataUrl(stepTypes)}'`)
     .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)

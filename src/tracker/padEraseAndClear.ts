@@ -8,6 +8,7 @@
 import type { FxBus } from '../fx/fxEngine';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import type { StepEvent } from '../project/stepModel';
+import { MTT_PER_STEP } from './timingGrid';
 import { DEFAULT_HARDWARE_ADSR, normalizeAdsrEnvelope, type AdsrEnvelope } from '../types';
 
 export type ClearScope = 'pad' | 'track' | 'table';
@@ -158,8 +159,9 @@ function eventMatchesNumericPad(event: StepEvent, targetPadNums: ReadonlySet<num
 
 function eventMatchesSubtick(event: StepEvent, subtickIndex: number): boolean {
   const rawOffset = typeof event.subTickOffset === 'number' ? event.subTickOffset : 0;
-  const wrappedSubtick = ((rawOffset % 8) + 8) % 8;
-  return wrappedSubtick === subtickIndex;
+  // MTT 48ths (step 3c) to the held eighth of a step.
+  const wrapped = ((Math.round(rawOffset) % MTT_PER_STEP) + MTT_PER_STEP) % MTT_PER_STEP;
+  return Math.floor(wrapped / (MTT_PER_STEP / 8)) === subtickIndex;
 }
 
 function syncTopLevelFromEvents(

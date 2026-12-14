@@ -6,10 +6,11 @@
 import { useEffect, useState } from 'react';
 import { projectController, type ProjectState } from '../project/projectController';
 import { padIdToInstrumentId } from '../sampler/padIds';
+import { clampMtt } from './timingGrid';
 
+/** A recorded hit's MTT (step 3c: 48ths of a step). */
 function clampMicroOffset(offset: number | undefined): number {
-  if (typeof offset !== 'number' || !Number.isFinite(offset)) return 0;
-  return Math.max(-8, Math.min(8, Math.round(offset)));
+  return clampMtt(offset);
 }
 
 export function useLivePhraseRecorder() {

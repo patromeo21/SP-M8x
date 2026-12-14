@@ -22,7 +22,7 @@
  * Cells are moved, never dropped. Things that can't be kept exactly are listed in `notes`.
  */
 
-import { m8TicksFromOld } from '../tracker/timingGrid';
+import { m8TicksFromOld, mttFromOldSub } from '../tracker/timingGrid';
 
 interface ModSlotLike {
   type: string;
@@ -340,6 +340,39 @@ export function migrateToM8Ticks(state: TickStateLike): boolean {
   }
   for (const table of state.tracker?.tables ?? []) {
     for (const row of table.steps ?? []) if (row && tickRow(row)) changed = true;
+  }
+  return changed;
+}
+
+/** The part of a project the MTT pass reads: phrase steps and their stacked hits. */
+export interface MttStateLike {
+  tracker: { patterns: { tracks: { steps: ({ subTickOffset?: number; events?: { subTickOffset?: number }[] } | null)[] }[] }[] };
+}
+
+/**
+ * Stage 6 step 3c ('m8-v4'): a phrase step's SUB nudge (eighths of a step) becomes MTT (48ths),
+ * x 6, so every saved hit sounds exactly where it did. The old +8 (a whole step late) becomes 2F,
+ * 1/48 earlier, because MTT stops at 2F (M8 range). Table row SUB is not phrase timing and stays.
+ */
+export function migrateToMtt(state: MttStateLike): boolean {
+  let changed = false;
+  const convert = (holder: { subTickOffset?: number }) => {
+    const value = holder.subTickOffset;
+    if (typeof value !== 'number' || value === 0) return;
+    const next = mttFromOldSub(value);
+    if (next !== value) {
+      holder.subTickOffset = next;
+      changed = true;
+    }
+  };
+  for (const pattern of state.tracker?.patterns ?? []) {
+    for (const track of pattern.tracks ?? []) {
+      for (const step of track.steps ?? []) {
+        if (!step) continue;
+        convert(step);
+        for (const event of step.events ?? []) convert(event);
+      }
+    }
   }
   return changed;
 }

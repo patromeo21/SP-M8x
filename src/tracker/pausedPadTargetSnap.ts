@@ -1,14 +1,16 @@
 /**
  * SP-M8x Hybrid Music Production Suite
  * tracker/pausedPadTargetSnap.ts — Paused transport Phrase-step snapping
- * to the last triggered INST step, subtick (0..7), micro-offset (-8..+8),
+ * to the last triggered INST step, subtick (0..7), MTT micro-offset (-48..+47, step 3c),
  * and locked/targeted pad resolution.
  */
+
+import { clampMtt, MTT_PER_STEP } from './timingGrid';
 
 export interface TriggeredInstStep {
   stepIndex: number;
   subTick?: number; // 0..7
-  subTickOffset?: number; // -8..+8
+  subTickOffset?: number; // MTT -48..+47
   padId?: string | null;
   instrumentId?: string | null;
   triggered?: boolean;
@@ -17,7 +19,7 @@ export interface TriggeredInstStep {
 export interface PausedPadTargetState {
   snappedPhraseStep: number | null;
   snappedSubTick: number | null; // 0..7
-  snappedSubTickOffset: number; // -8..+8
+  snappedSubTickOffset: number; // MTT -48..+47
   lockedPadId: string | null;
   lockedInstrumentId: string | null;
   isPadLocked: boolean;
@@ -30,7 +32,7 @@ export function clampSubTick(subTick: unknown): number {
 
 export function clampMicroOffset(offset: unknown): number {
   if (typeof offset !== 'number' || !Number.isFinite(offset)) return 0;
-  return Math.max(-8, Math.min(8, Math.trunc(offset)));
+  return clampMtt(Math.trunc(offset));
 }
 
 export function createInitialPausedPadTargetState(): PausedPadTargetState {
@@ -55,12 +57,12 @@ function getEffectiveTriggerRank(step: TriggeredInstStep): number {
   const safeStep = Math.max(0, Math.trunc(step.stepIndex));
   const safeSubTick = clampSubTick(step.subTick);
   const safeOffset = clampMicroOffset(step.subTickOffset);
-  return safeStep * 8 + safeSubTick + safeOffset / 8;
+  return safeStep * 8 + safeSubTick + safeOffset / MTT_PER_STEP;
 }
 
 /**
  * Finds the last step with an active/triggered INST event (padId or instrumentId)
- * up to `maxStepIndex`, accounting for subtick (0..7) and -8..+8 micro-step offset.
+ * up to `maxStepIndex`, accounting for subtick (0..7) and the MTT micro-step offset.
  */
 export function findLastTriggeredInstStep(
   steps: readonly TriggeredInstStep[],

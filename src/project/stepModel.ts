@@ -1,4 +1,5 @@
 import type { PlyMode, TriggerMode } from '../types';
+import { MTT_EARLIEST, MTT_LATEST } from '../tracker/timingGrid';
 
 // src/project/stepModel.ts
 export type PlayMode = 'one-shot' | 'gate' | 'loop' | 'reverse';
@@ -9,7 +10,7 @@ export interface StepEvent {
   instrumentId: number | null;
   padId: number;
   velocity: number;
-  subTickOffset: number; // -4 to +4
+  subTickOffset: number; // MTT (step 3c): 48ths of a step, -48 (D0) to +47 (2F)
   fx?: string;
   fxValue?: number;
   /** Per-pad FX2 / FX3 in a stack (Stage 4.6c). */
@@ -48,8 +49,8 @@ export function validateStepEvent(event: StepEvent): void {
   }
   if (!Number.isInteger(event.padId) || event.padId < 0 || event.padId > 63) throw new Error('Invalid step event pad ID.');
   if (!Number.isInteger(event.velocity) || event.velocity < 0 || event.velocity > 127) throw new Error('Step event velocity must be 0 to 127.');
-  if (!Number.isInteger(event.subTickOffset) || event.subTickOffset < -8 || event.subTickOffset > 8) {
-    throw new Error('Step event microtiming must be -8 to 8.');
+  if (!Number.isInteger(event.subTickOffset) || event.subTickOffset < MTT_EARLIEST || event.subTickOffset > MTT_LATEST) {
+    throw new Error('Step event MTT must be D0 to 2F (-48 to 47).');
   }
   if (!PLAY_MODES.includes(event.playMode)) throw new Error(`Invalid play mode: ${event.playMode}`);
   if (event.triggerMode !== undefined && event.triggerMode !== 'one-shot' && event.triggerMode !== 'gate' && event.triggerMode !== 'legato') {

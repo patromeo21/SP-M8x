@@ -9,7 +9,8 @@ import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
 import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
-import { holdTbxStops, migrateToM8Commands, migrateToM8Ticks } from './m8CommandMigration';
+import { holdTbxStops, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
+import { clampMtt } from '../tracker/timingGrid';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -236,7 +237,7 @@ export interface ProjectSettings {
    * Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load.
    * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them).
    */
-  commandSet?: 'm8-v1' | 'm8-v2' | 'm8-v3';
+  commandSet?: 'm8-v1' | 'm8-v2' | 'm8-v3' | 'm8-v4';
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
@@ -515,8 +516,12 @@ function migrateProject(state: ProjectState): boolean {
   let changed = false;
   // Stage 6 step 3a: tick values move to M8 ticks once ('m8-v3'). Done first, before the sidechain
   // is clamped to its new one-step OFFSET range, so an old OFFSET of 8 becomes 6, not 5.
-  if (state.settings.commandSet !== 'm8-v3') {
+  if (state.settings.commandSet !== 'm8-v3' && state.settings.commandSet !== 'm8-v4') {
     if (migrateToM8Ticks(state)) changed = true;
+  }
+  // Stage 6 step 3c: phrase SUB eighths become MTT 48ths once ('m8-v4').
+  if (state.settings.commandSet !== 'm8-v4') {
+    if (migrateToMtt(state)) changed = true;
   }
   const sidechain = state.settings.sidechain;
   if (!isSidechainSettings(sidechain)) {
@@ -736,7 +741,12 @@ function migrateProject(state: ProjectState): boolean {
     // Tick values were converted at the start of this migration.
     state.settings.commandSet = 'm8-v3';
     changed = true;
-  } else if (state.settings.commandSet !== 'm8-v3') {
+  }
+  if (state.settings.commandSet === 'm8-v3') {
+    // SUB was converted to MTT at the start of this migration.
+    state.settings.commandSet = 'm8-v4';
+    changed = true;
+  } else if (state.settings.commandSet !== 'm8-v4') {
     throw new Error('Invalid command set marker.');
   }
   return tablesChanged || changed;
@@ -993,7 +1003,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
-        commandSet: 'm8-v3',
+        commandSet: 'm8-v4',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
           lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],
@@ -2142,7 +2152,7 @@ class ProjectController {
       ...base,
       note: checked.note,
       velocity: merged.velocity,
-      subTickOffset: Math.max(-8, Math.min(8, Math.round(merged.subTickOffset))),
+      subTickOffset: clampMtt(merged.subTickOffset),
       ...(c1 ? { fx: c1.code, ...(c1.value === undefined ? {} : { fxValue: c1.value }) } : {}),
       ...(c2 ? { fx2: c2.code, ...(c2.value === undefined ? {} : { fx2Value: c2.value }) } : {}),
       ...(c3 ? { fx3: c3.code, ...(c3.value === undefined ? {} : { fx3Value: c3.value }) } : {}),

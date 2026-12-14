@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { inlineProjectModules } from './helpers/inlineProjectModules.mjs';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const compile = async (path) => ts.transpileModule(
   await readFile(new URL(path, import.meta.url), 'utf8'),
@@ -16,7 +17,7 @@ const base = {
 };
 
 test('createRecordedStepEvent stamps pad settings and rejects invalid values', async () => {
-  const { createRecordedStepEvent } = await import(dataUrl(await compile('../src/project/stepModel.ts')));
+  const { createRecordedStepEvent } = await import(dataUrl(withGrid(await compile('../src/project/stepModel.ts'))));
   const event = createRecordedStepEvent(base);
   assert.equal(event.note, 'C-4');
   assert.equal(event.playMode, 'gate');
@@ -42,7 +43,7 @@ test('polyphonic events persist and round-trip through undo/redo', async () => {
   globalThis.localStorage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   try {
     const controller = (await import(dataUrl(inlineProjectModules(await compile('../src/project/projectController.ts'))))).projectController;
-    const { createRecordedStepEvent } = await import(dataUrl(await compile('../src/project/stepModel.ts')));
+    const { createRecordedStepEvent } = await import(dataUrl(withGrid(await compile('../src/project/stepModel.ts'))));
     const events = [createRecordedStepEvent(base), createRecordedStepEvent({ ...base, note: 'E-4', subTickOffset: 2 })];
     controller.updateStep(0, 0, { note: 'C-4', instrumentId: 3, events });
     assert.equal(controller.getState().tracker.patterns[0].tracks[0].steps[0].events.length, 2);
