@@ -3,6 +3,8 @@
  * fx/VoiceFxPool.ts — Voice/subtick effect management pool (FX1 / FX2)
  */
 
+import { ECH_DEFAULT, echFeedback, echSeconds, echWet } from './echoTimes';
+
 export type VoiceFxCode = 'FL' | 'DL' | 'PS' | 'OFF';
 
 export interface VoiceFxCommand {
@@ -42,9 +44,6 @@ export interface VoiceFxSlot {
   padId: string | null;
 }
 
-const MIN_DELAY_SECONDS = 0.0625;
-const MAX_DELAY_SECONDS = 0.75;
-const MAX_FEEDBACK_GAIN = 0.72;
 const MIN_FL_CUTOFF_HZ = 120;
 const MAX_FL_CUTOFF_HZ = 18000;
 const MIN_FL_DRY_GAIN = 0.15;
@@ -112,8 +111,12 @@ export class VoiceFxPool {
 
   private readonly context: AudioContext;
 
-  constructor(context: AudioContext, destinations: [AudioNode, AudioNode], sendDestination?: AudioNode) {
+  /** The song tempo, for ECH XY's tempo-locked echo times (step 3d). */
+  private readonly tempo: () => number;
+
+  constructor(context: AudioContext, destinations: [AudioNode, AudioNode], sendDestination?: AudioNode, tempo: () => number = () => 120) {
     this.context = context;
+    this.tempo = tempo;
     this.slots = Array.from({ length: 32 }, () => {
       const voiceGain = context.createGain();
       const eventGain = context.createGain();
@@ -263,9 +266,8 @@ export class VoiceFxPool {
       return;
     }
 
-    const norm = normalizeOpcodeValue(command.value, safeCode === 'DL' ? 255 : 127);
-
     if (safeCode === 'FL') {
+      const norm = normalizeOpcodeValue(command.value, 127);
       slot.delayDirty = true;
       const cutoffHz = Math.max(
         20,
@@ -289,12 +291,11 @@ export class VoiceFxPool {
 
     if (safeCode === 'DL') {
       slot.delayDirty = true;
-      const delayTimeSec = Math.max(
-        MIN_DELAY_SECONDS,
-        Math.min(MAX_DELAY_SECONDS, MIN_DELAY_SECONDS + norm * (MAX_DELAY_SECONDS - MIN_DELAY_SECONDS)),
-      );
-      const feedbackAmount = Math.max(0, Math.min(MAX_FEEDBACK_GAIN, 0.1 + norm * 0.62));
-      const wetAmount = Math.max(0, Math.min(1, 0.15 + norm * 0.7));
+      // ECH XY (step 3d): X = echo time from the tempo-locked list, Y = feedback (0 = one echo).
+      const value = typeof command.value === 'number' && Number.isFinite(command.value) ? command.value : ECH_DEFAULT;
+      const delayTimeSec = echSeconds(value, this.tempo());
+      const feedbackAmount = echFeedback(value);
+      const wetAmount = echWet(value);
       holdAudioParam(slot.filter.frequency, time);
       holdAudioParam(slot.dryGain.gain, time);
       holdAudioParam(slot.delay.delayTime, time);

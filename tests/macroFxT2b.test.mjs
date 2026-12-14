@@ -37,7 +37,7 @@ const compile = async (path) => ts.transpileModule(
 const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 
 async function loadMacroFxBus() {
-  const voiceFx = await compile('../src/fx/VoiceFxPool.ts');
+  const voiceFx = withGrid(await compile('../src/fx/VoiceFxPool.ts'));
   const fxEngine = withGrid(await compile('../src/fx/fxEngine.ts')).replace(
     "'./VoiceFxPool'",
     `'${dataUrl(voiceFx)}'`,

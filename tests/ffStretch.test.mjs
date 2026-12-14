@@ -22,10 +22,13 @@ const bundle = await build({
 const m = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('throws run 00-FF; FF is full, 80 is about half', () => {
-  for (const code of ['ECH', 'PM', 'LOF', 'BC']) {
+  for (const code of ['PM', 'LOF', 'BC']) {
     const info = m.commandInfo(code);
     assert.deepEqual([info.min, info.max, info.defaultValue], [0, 255, 128], code);
   }
+  // ECH is ECH XY since Stage 6 step 3d: still 00-FF, but a new cell starts at 73 (1/8, light feedback).
+  const ech = m.commandInfo('ECH');
+  assert.deepEqual([ech.min, ech.max, ech.defaultValue], [0, 255, 0x73], 'ECH');
   assert.deepEqual(m.toPunchInCommand('LOF', 300), { code: 'LOF', value: 255 }, 'played values clamp at FF');
   assert.deepEqual(m.toVoiceFxCommand('ECH', 200), { code: 'DL', value: 200 }, 'ECH plays as the voice echo (DL inside) at its 00-FF value');
   const p = projectController => projectController.getState().settings.activePatternIndex;

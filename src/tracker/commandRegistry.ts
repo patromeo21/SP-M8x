@@ -46,7 +46,7 @@ const GROUP_ORDER: readonly CommandGroup[] = ['Sound', 'Mod', 'Note', 'Throws', 
 
 export const COMMANDS: readonly CommandInfo[] = [
   // Built today.
-  { code: 'ECH', name: 'Echo throw', group: 'Throws', help: 'Echo on this hit (was DL): the value sets echo time and feedback (00-FF).', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
+  { code: 'ECH', name: 'Echo throw', group: 'Throws', valueKind: 'xy', help: 'Echo on this hit, locked to tempo. X: time (0 = 1/32, B = 5/16, F = 3/4). Y: feedback.', min: 0, max: 255, defaultValue: 0x73, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
   { code: 'BND', name: 'Bend', group: 'Note', help: 'Bends this hit up or down by -24 to +24 semitones (was PS).', min: -24, max: 24, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2], available: true },
   { code: 'PM', name: 'Punch mute', group: 'Throws', help: 'Mutes this hit (punch-in).', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
   { code: 'LOF', name: 'Lo-fi', group: 'Throws', help: 'Lo-fi on this hit (was LF): darker, driven and grittier up to FF.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },

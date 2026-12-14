@@ -229,7 +229,7 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
     getState: () => ({ settings: { activePatternIndex: 0 }, tracker: { patterns: [{ length: 16, tracks }] } }),
   };
   const compile = async (path) => ts.transpileModule(await readFile(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
+  const pool = moduleUrl(withGrid(await compile('../src/fx/VoiceFxPool.ts')));
   const fx = moduleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
   const stepTypes = moduleUrl(await compile('../src/tracker/stepTypes.ts'));
   const source = withGrid(await compile('../src/tracker/trackerEngine.ts'))
@@ -308,14 +308,15 @@ test('old projects convert once: RND -> RNL, CHA -> FX3 X F, NTH -> FX1 0Y, mods
   projectController.importProjectJson(state);
   const now = projectController.getState();
   const cells = (index) => { const s = now.tracker.patterns[0].tracks[0].steps[index]; return [s.fx, s.fxValue, s.fx2, s.fx2Value, s.fx3, s.fx3Value]; };
-  assert.deepEqual(cells(0), ['ECH', 9, 'SLI', 2, 'CHA', 0x8F], 'CHA 80 -> FX3 CHA 8F: one roll still decides the whole step');
+  // The ECH XY pass (3d) also runs: old ECH 09 (a very short echo) becomes 23, 1/16 triplet with feedback 3.
+  assert.deepEqual(cells(0), ['ECH', 0x23, 'SLI', 2, 'CHA', 0x8F], 'CHA 80 -> FX3 CHA 8F: one roll still decides the whole step');
   assert.deepEqual(cells(1), ['NTH', 0x03, 'VOL', 3, 'PIT', 1], 'NTH 4 -> FX1 NTH 03: every FX to its right, the hit always plays');
   assert.deepEqual(cells(2), ['EA1', 10, 'LA1', 5, 'RNL', 8], 'EA2 on MOD2 (the first envelope) -> EA1; RND -> RNL');
   assert.deepEqual(cells(3).slice(0, 2), ['NTH', 0x0F], 'NTH over 16 caps at every 16th loop');
   const table = now.sampler.instruments[a1].table.steps;
   assert.deepEqual([table[0].fx, table[0].fxValue, table[0].fx2, table[0].fx2Value], ['ET2', 1, 'LT1', 0], 'ET4 = second envelope; ET restarts now, LT from the top');
   assert.equal(table[1].fx2, 'RNL');
-  assert.equal(now.settings.commandSet, 'm8-v4', 'all passes ran, up to the MTT pass (Stage 6 step 3c; was the m8-v3 tick pass)');
+  assert.equal(now.settings.commandSet, 'm8-v5', 'all passes ran, up to the ECH XY pass (Stage 6 step 3d; was m8-v4, the MTT pass)');
   assert.equal(now.tracker.patterns[0].tracks[0].steps[1].tableId ?? null, null, 'no TBX in this project: no TBX 00 added');
   const again = structuredClone(now);
   projectController.importProjectJson(again);

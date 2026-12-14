@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const compile = async (path) => ts.transpileModule(
   await readFile(new URL(path, import.meta.url), 'utf8'),
@@ -20,7 +21,7 @@ function fakeParam(events, name) {
 }
 
 test('table opcodes apply voice effects without allocating Web Audio nodes', async () => {
-  const source = await compile('../src/fx/VoiceFxPool.ts');
+  const source = withGrid(await compile('../src/fx/VoiceFxPool.ts'));
   const { VoiceFxPool } = await import(dataUrl(source));
   const events = [];
   const slot = {

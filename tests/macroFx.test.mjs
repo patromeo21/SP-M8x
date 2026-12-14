@@ -50,7 +50,7 @@ class AudioContextMock {
 }
 
 const loadFxModule = async () => {
-  const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
+  const pool = moduleUrl(withGrid(await compile('../src/fx/VoiceFxPool.ts')));
   const source = withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`);
   return import(moduleUrl(source));
 };

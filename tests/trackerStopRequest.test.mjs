@@ -11,7 +11,7 @@ const compile = async (path) => ts.transpileModule(
 ).outputText;
 
 test('stop-request subscribers fire when already stopped without changing stop subscribers', async () => {
-  const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
+  const pool = moduleUrl(withGrid(await compile('../src/fx/VoiceFxPool.ts')));
   const fx = moduleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
   globalThis.t2StopBridge = { cancelPending() {} };
   globalThis.t2StopAudio = { stopAllVoices() {}, cancelMetronomeClicks() {} };

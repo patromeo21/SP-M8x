@@ -74,7 +74,7 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
   globalThis.window = { AudioContext: AudioContextMock };
   try {
     const cacheUrl = asModuleUrl(await compile('../src/audio/audioCache.ts'));
-    const poolUrl = asModuleUrl(await compile('../src/fx/VoiceFxPool.ts'));
+    const poolUrl = asModuleUrl(withGrid(await compile('../src/fx/VoiceFxPool.ts')));
     const fxUrl = asModuleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
     const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
     const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));

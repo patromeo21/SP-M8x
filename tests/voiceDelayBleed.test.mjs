@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const compile = async (path) => ts.transpileModule(
   await readFile(new URL(path, import.meta.url), 'utf8'),
@@ -32,7 +33,7 @@ class ContextMock {
   createStereoPanner() { return Object.assign(new NodeMock(), { pan: new AudioParamMock() }); }
 }
 
-const { VoiceFxPool } = await import(asModuleUrl(await compile('../src/fx/VoiceFxPool.ts')));
+const { VoiceFxPool } = await import(asModuleUrl(withGrid(await compile('../src/fx/VoiceFxPool.ts'))));
 
 test('a slot that held echoes gets a fresh, silent delay line for its next voice', async () => {
   const context = new ContextMock();

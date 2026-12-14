@@ -19,7 +19,7 @@ const padEraseAndClear = withGrid(compileSrc('tracker/padEraseAndClear.ts'))
   .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
   .replace("'../types'", `'${dataUrl(types)}'`);
 const ahdsr = compileSrc('audio/ahdsr.ts');
-const voiceFxPool = compileSrc('fx/VoiceFxPool.ts');
+const voiceFxPool = withGrid(compileSrc('fx/VoiceFxPool.ts'));
 const fxEngine = withGrid(compileSrc('fx/fxEngine.ts'))
   .replace("'./VoiceFxPool'", `'${dataUrl(voiceFxPool)}'`);
 // instruments.ts imports ahdsr, modulation and fxRenames, so inline them too.

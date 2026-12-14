@@ -47,14 +47,14 @@ test('old SUB eighths become MTT x 6 (exact); +8 (a whole step late) becomes 2F'
 });
 
 test('a saved project converts SUB to MTT once on load; new projects start on m8-v4', () => {
-  assert.equal(projectController.getState().settings.commandSet, 'm8-v4');
+  assert.equal(projectController.getState().settings.commandSet, 'm8-v5', 'm8-v5 since the ECH XY pass (3d)');
   const old = structuredClone(projectController.getState());
   old.settings.commandSet = 'm8-v3';
   const index = old.settings.activePatternIndex;
   old.tracker.patterns[index].tracks[0].steps[3] = { note: 'C-4', instrumentId: 0, subTickOffset: -2 };
   projectController.importProjectJson(old);
   const now = projectController.getState();
-  assert.equal(now.settings.commandSet, 'm8-v4');
+  assert.equal(now.settings.commandSet, 'm8-v5', 'MTT, then ECH XY (3d)');
   assert.equal(now.tracker.patterns[index].tracks[0].steps[3].subTickOffset, -12, 'SUB -2 (a quarter step early) -> MTT F4');
   projectController.importProjectJson(structuredClone(now));
   assert.equal(projectController.getState().tracker.patterns[index].tracks[0].steps[3].subTickOffset, -12, 'converted once');

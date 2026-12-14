@@ -23,6 +23,7 @@
  */
 
 import { m8TicksFromOld, mttFromOldSub } from '../tracker/timingGrid';
+import { echFromOld } from '../fx/echoTimes';
 
 interface ModSlotLike {
   type: string;
@@ -373,6 +374,54 @@ export function migrateToMtt(state: MttStateLike): boolean {
         for (const event of step.events ?? []) convert(event);
       }
     }
+  }
+  return changed;
+}
+
+/** The part of a project the ECH pass reads: the tempo, phrase cells and every table's rows. */
+export interface EchStateLike {
+  settings: { bpm?: number };
+  sampler: { instruments: ({ table: { steps: (CellsLike | null)[] } | null } | null)[] };
+  tracker: {
+    patterns: { tracks: { steps: ((CellsLike & { events?: CellsLike[] }) | null)[] }[] }[];
+    tables?: { steps: (CellsLike | null)[] }[];
+  };
+}
+
+function echCells(cells: CellsLike, bpm: number): boolean {
+  let changed = false;
+  const lanes = readLanes(cells).map(([code, value]): Lane => {
+    if ((code !== 'ECH' && code !== 'DL') || typeof value !== 'number' || !Number.isFinite(value)) return [code, value];
+    const next = echFromOld(value, bpm);
+    if (next !== value) changed = true;
+    return [code, next];
+  });
+  if (changed) writeLanes(cells, lanes);
+  return changed;
+}
+
+/**
+ * Stage 6 step 3d ('m8-v5'): ECH moves from one 00-FF value (time and feedback together) to ECH XY
+ * (X = tempo-locked time from the list, Y = feedback). Each saved ECH becomes the nearest list time
+ * to its old echo time at the project's tempo, with the nearest feedback, in phrases and all tables.
+ */
+export function migrateToEchXy(state: EchStateLike): boolean {
+  const bpm = typeof state.settings?.bpm === 'number' && state.settings.bpm > 0 ? state.settings.bpm : 120;
+  let changed = false;
+  for (const pattern of state.tracker?.patterns ?? []) {
+    for (const track of pattern.tracks ?? []) {
+      for (const step of track.steps ?? []) {
+        if (!step) continue;
+        if (echCells(step, bpm)) changed = true;
+        for (const event of step.events ?? []) if (echCells(event, bpm)) changed = true;
+      }
+    }
+  }
+  for (const instrument of state.sampler?.instruments ?? []) {
+    for (const row of instrument?.table?.steps ?? []) if (row && echCells(row, bpm)) changed = true;
+  }
+  for (const table of state.tracker?.tables ?? []) {
+    for (const row of table.steps ?? []) if (row && echCells(row, bpm)) changed = true;
   }
   return changed;
 }

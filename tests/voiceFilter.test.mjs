@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
-const compile = async () => ts.transpileModule(
+const compile = async () => withGrid(ts.transpileModule(
   await readFile(new URL('../src/fx/VoiceFxPool.ts', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-).outputText;
+).outputText);
 const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 
 test('bipolar voice filter clamps valid controls and rejects non-finite values', async () => {

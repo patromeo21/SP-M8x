@@ -65,7 +65,7 @@ test('the tick pass converts every tick value and nothing else', () => {
 });
 
 test('a saved project converts once on load; new projects start on M8 ticks', () => {
-  assert.equal(projectController.getState().settings.commandSet, 'm8-v4', 'new projects need no conversion (m8-v4 since the MTT pass, 3c)');
+  assert.equal(projectController.getState().settings.commandSet, 'm8-v5', 'new projects need no conversion (m8-v5 since the ECH XY pass, 3d)');
   assert.deepEqual([m.commandInfo('KIL').defaultValue, m.commandInfo('NOFF').defaultValue, m.commandInfo('PSL').defaultValue], [3, 6, 6],
     'new cells default to the same lengths as before, in M8 ticks');
   const old = structuredClone(projectController.getState());
@@ -77,7 +77,7 @@ test('a saved project converts once on load; new projects start on M8 ticks', ()
   old.sampler.instruments[a1].tableTic = 8;
   projectController.importProjectJson(old);
   const now = projectController.getState();
-  assert.equal(now.settings.commandSet, 'm8-v4', 'every pass ran, MTT (3c) included');
+  assert.equal(now.settings.commandSet, 'm8-v5', 'every pass ran, MTT (3c) and ECH XY (3d) included');
   assert.equal(now.tracker.patterns[index].tracks[0].steps[0].fxValue, 6, 'DEL 08 (one step) -> 06');
   assert.equal(now.sampler.instruments[a1].tableTic, 6);
   assert.deepEqual([now.settings.sidechain.offset, now.settings.sidechain.hold], [6, 12], 'OFFSET 8 -> 6 (converted before the new clamp), HOLD 16 -> 12');

@@ -17,8 +17,17 @@ const grooves = ts.transpileModule(
 ).outputText.replace("'./timingGrid'", `'${GRID_URL}'`);
 export const GROOVES_URL = `data:text/javascript;base64,${Buffer.from(grooves).toString('base64')}`;
 
+// Stage 6 step 3d: ECH XY's tempo-locked echo times (no imports of its own).
+const echoTimes = ts.transpileModule(
+  readFileSync(new URL('../../src/fx/echoTimes.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText;
+export const ECHO_TIMES_URL = `data:text/javascript;base64,${Buffer.from(echoTimes).toString('base64')}`;
+
 export function withGrid(compiled) {
   return compiled
+    .replace("'../fx/echoTimes'", `'${ECHO_TIMES_URL}'`)
+    .replace("'./echoTimes'", `'${ECHO_TIMES_URL}'`)
     .replace("'../tracker/timingGrid'", `'${GRID_URL}'`)
     .replace("'./timingGrid'", `'${GRID_URL}'`)
     .replace("'../tracker/grooves'", `'${GROOVES_URL}'`)

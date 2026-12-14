@@ -294,7 +294,7 @@ class AudioEngine {
       this.fxPool = new VoiceFxPool(this.ctx, [
         this.macroBuses.A.input,
         this.macroBuses.B.input,
-      ], this.sendDelay.input);
+      ], this.sendDelay.input, () => this.sendDelayBpm);
     }
 
     const state: string = this.ctx.state;

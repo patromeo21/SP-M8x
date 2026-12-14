@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { GRID_URL, GROOVES_URL } from './helpers/timingGridModule.mjs';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 
@@ -48,10 +49,10 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
   };
 
   try {
-    const poolSource = ts.transpileModule(
+    const poolSource = withGrid(ts.transpileModule(
       await readFile(new URL('../src/fx/VoiceFxPool.ts', import.meta.url), 'utf8'),
       { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-    ).outputText;
+    ).outputText);
     const fxSource = ts.transpileModule(
       await readFile(new URL('../src/fx/fxEngine.ts', import.meta.url), 'utf8'),
       { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
