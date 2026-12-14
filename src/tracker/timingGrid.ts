@@ -36,3 +36,29 @@ export function positionSeconds(stepSeconds: number): number {
 export function ticksToPositions(ticks: number): number {
   return ticks * POSITIONS_PER_TICK;
 }
+
+/** The part of an audio context the heard-time maths reads (an AudioContext fits). */
+export interface HeardClock {
+  currentTime: number;
+  baseLatency?: number;
+  outputLatency?: number;
+}
+
+/** Longest sound delay trusted (Bluetooth can report about 0.2 s; anything past this is a bad reading). */
+const MAX_SOUND_DELAY_SECONDS = 0.5;
+
+/**
+ * How long the device takes to get sound from the audio clock to the speaker (owner, 2026-12-13:
+ * the loop wrap looked early because the cursor ran ahead of the sound). Safari on iPadOS 18.4+
+ * reports outputLatency; older versions report only baseLatency.
+ */
+export function soundDelaySeconds(clock: HeardClock): number {
+  const base = typeof clock.baseLatency === 'number' && Number.isFinite(clock.baseLatency) && clock.baseLatency > 0 ? clock.baseLatency : 0;
+  const output = typeof clock.outputLatency === 'number' && Number.isFinite(clock.outputLatency) && clock.outputLatency > 0 ? clock.outputLatency : 0;
+  return Math.min(MAX_SOUND_DELAY_SECONDS, base + output);
+}
+
+/** The audio-clock time being heard right now; playheads draw from this, not from currentTime. */
+export function heardTime(clock: HeardClock): number {
+  return clock.currentTime - soundDelaySeconds(clock);
+}

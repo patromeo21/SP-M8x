@@ -10,7 +10,7 @@ import {
   isGroovePreset,
   writeGrooveSlots,
 } from './groovePresets';
-import { POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, TICKS_PER_STEP } from './timingGrid';
+import { heardTime, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, TICKS_PER_STEP } from './timingGrid';
 
 export { GROOVE_PRESETS, type GroovePreset };
 
@@ -555,7 +555,8 @@ export class TrackerEngine {
   }
 
   /**
-   * Screen position from the audio clock (jitter fix J2, 2026-12-08). Called from the scheduler
+   * Screen position from the audio clock (jitter fix J2, 2026-12-08), at the time being heard
+   * (the clock minus the device's sound delay, 2026-12-13). Called from the scheduler
    * tick and from a requestAnimationFrame loop while playing, so the cursor moves on the frame it
    * should even when the 25 ms scheduler timer fires late. Repeated calls are cheap: callbacks
    * fire only when the step, sub-tick or pattern actually changes.
@@ -589,7 +590,7 @@ export class TrackerEngine {
       this.frameId = null;
       if (!this.playing) return;
       const context = audioEngine.getContext();
-      if (context && context.state === 'running') this.updateDisplay(context.currentTime);
+      if (context && context.state === 'running') this.updateDisplay(heardTime(context));
       this.frameId = window.requestAnimationFrame(frame);
     };
     this.frameId = window.requestAnimationFrame(frame);
@@ -636,8 +637,10 @@ export class TrackerEngine {
       return;
     }
     const now = context.currentTime;
+    // The display goes first: positionAtTime reuses one buffer, and the display reads it at the
+    // heard time, which is earlier than now.
+    this.updateDisplay(heardTime(context));
     const currentPosition = this.positionAtTime(now);
-    this.updateDisplay(now);
 
     const currentDuration = currentPosition ? this.stepDuration(currentPosition.absoluteStep) : this.stepDurations[0];
     const horizon = now + LOOKAHEAD_SECONDS + currentDuration / 2;

@@ -142,3 +142,40 @@ test('the scheduler beat comes from a worker where there is one, and stops with 
     URL.createObjectURL = saved.createObjectURL;
   }
 });
+
+test('the cursor shows what is heard: the audio clock minus the device sound delay', async () => {
+  assert.equal(m.soundDelaySeconds({ currentTime: 1 }), 0, 'no reading, no delay');
+  assert.ok(Math.abs(m.soundDelaySeconds({ currentTime: 1, baseLatency: 0.01, outputLatency: 0.03 }) - 0.04) < 1e-12);
+  assert.equal(m.soundDelaySeconds({ currentTime: 1, baseLatency: 0.2, outputLatency: 9 }), 0.5, 'bad readings are capped');
+  assert.equal(m.soundDelaySeconds({ currentTime: 1, baseLatency: -1, outputLatency: Number.NaN }), 0);
+  assert.ok(Math.abs(m.heardTime({ currentTime: 5, outputLatency: 0.03 }) - 4.97) < 1e-12);
+
+  const engine = new TrackerEngine(120);
+  const shown = [];
+  const scheduled = [];
+  const original = trackerBridge.scheduleStep;
+  trackerBridge.scheduleStep = (step, time) => scheduled.push([step, time]);
+  engine.setCallbacks((step) => shown.push(step), () => {});
+  const delayed = { currentTime: 10, state: 'running', sampleRate: 48000, baseLatency: 0.01, outputLatency: 0.03 };
+  const savedContext = audioEngine.getContext;
+  const savedInit = audioEngine.initialize;
+  audioEngine.getContext = () => delayed;
+  audioEngine.initialize = async () => delayed;
+  try {
+    await engine.start(120);
+    const firstStep = scheduled[0][1];
+    assert.ok(Math.abs(firstStep - 10.08) < 1e-9, 'the sound is still scheduled on the audio clock');
+    delayed.currentTime = firstStep + 0.125 + 0.02;
+    interval();
+    assert.equal(shown.at(-1), 0, '20 ms into step 01 on the clock, step 01 is not heard yet: the cursor stays on 00');
+    delayed.currentTime = firstStep + 0.125 + 0.05;
+    interval();
+    assert.equal(shown.at(-1), 1, 'once the 40 ms delay has passed, the cursor moves to 01');
+    assert.ok(scheduled.some(([step]) => step === 2), 'scheduling still looks ahead from the real clock');
+    engine.stop();
+  } finally {
+    trackerBridge.scheduleStep = original;
+    audioEngine.getContext = savedContext;
+    audioEngine.initialize = savedInit;
+  }
+});

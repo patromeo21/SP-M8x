@@ -23,6 +23,7 @@ import {
   type TableStep,
 } from '../project/projectController';
 import { DEFAULT_TABLE_LENGTH, MAX_TABLE_ROWS, instrumentTableLength } from '../project/instruments';
+import { heardTime } from './timingGrid';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
 // Coloured buttons use toolButton alone, so the grey default never fights their colour.
@@ -175,7 +176,8 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
     let last = '';
     const tick = () => {
       const context = audioEngine.getContext();
-      const now = context ? tableRowsAt(runKey, context.currentTime) : null;
+      // Rows at the time being heard, so the playhead doesn't run ahead of the sound (2026-12-13).
+      const now = context ? tableRowsAt(runKey, heardTime(context)) : null;
       const rows = now?.rows ?? [null, null, null, null];
       const signature = `${rows.join(',')}|${now?.playing ? 1 : 0}|${now?.via ?? ''}`;
       if (signature !== last) {
