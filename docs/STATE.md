@@ -210,3 +210,8 @@ Parked: drive (becomes the master tube amp). Dropped: SDL sync delay (the MIXER 
 10. One shared audio capture buffer for RMX audio latch, SKIP (last 4 bars) and BOUNCE (next 1 / 2 / 4 / 8 bars); RET ratchet shares RMX timing.
 11. Parked ideas judged here: SPILL / C-hybrid, hold-LEARN min / max ranges for CAPTURE (same range control as velocity RANGE), reference packets 07-09.
 Smoke test at the end: groove feel, MTT nudges, loop wraps, takes, captures.
+
+## Grooves, re-sync and the RMX name (owner, 2026-12-13/14)
+- Step 3 split: 3b-1 grooves for the whole song (groove page: 32 grooves x up to 16 rows, '--' ends, '00' skips, groove 00 = 06 06, project default groove, GGR; preset menu and groovePresets.ts removed); 3b-2 a groove per track (GRV, one clock per track). Drift choice: A, M8-exact (a track whose groove rows add up differently runs through its phrase faster and keeps cycling: polymeter).
+- Re-sync is a command, not a setting: the M8's RMX XY (on a steady track, sets the phrase playhead of the tracks to its left to row Y; X picks the tracks), plus HOP on the drifting track. A per-track SYNC setting (OFF / BAR / PHRASE) is saved as an idea for later.
+- RMX name (choice a): RMX becomes the M8 command. The punch-in gets its proper name back: DJFX LOOPER (SP-404SX / MKII), not a beat repeater. Rename in the build that adds the RMX command; old saves keep loading. Its command question is open (see the reply of 2026-12-14): recommended live-only bus effect with no command (group 3), its tick ratchets recorded as RET, audio captured with BOUNCE / SKIP. Build our own code from the filed DJFX math (the cited djfx-looper repo is unverified; CHOW-style references are GPL, so no copied code).
