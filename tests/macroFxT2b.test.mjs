@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 class AudioParamMock {
   value = 0;
@@ -37,7 +38,7 @@ const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).t
 
 async function loadMacroFxBus() {
   const voiceFx = await compile('../src/fx/VoiceFxPool.ts');
-  const fxEngine = (await compile('../src/fx/fxEngine.ts')).replace(
+  const fxEngine = withGrid(await compile('../src/fx/fxEngine.ts')).replace(
     "'./VoiceFxPool'",
     `'${dataUrl(voiceFx)}'`,
   );

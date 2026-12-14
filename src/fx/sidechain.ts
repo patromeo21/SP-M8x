@@ -9,6 +9,8 @@
  * track is never ducked. Only "bus 1" exists today; the shape leaves room for more.
  */
 
+import { TICKS_PER_STEP } from '../tracker/timingGrid';
+
 export type SidechainSourceKind = 'off' | 'pad' | 'track';
 
 export interface SidechainSettings {
@@ -37,7 +39,8 @@ export interface SidechainSettings {
 
 export const SIDECHAIN_TRACKS = 8;
 export const SIDECHAIN_MAX_ATTACK_SECONDS = 0.05;
-export const SIDECHAIN_TICKS_PER_STEP = 8;
+/** Ticks per step for HOLD / RELEASE / OFFSET (shared timing grid, Stage 6 step 2). */
+export const SIDECHAIN_TICKS_PER_STEP = TICKS_PER_STEP;
 
 export const DEFAULT_SIDECHAIN: Readonly<SidechainSettings> = {
   sourceKind: 'off', sourcePad: 'A1', sourceTrack: 0, targets: Array.from({ length: SIDECHAIN_TRACKS }, () => false),

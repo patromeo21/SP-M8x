@@ -19,6 +19,7 @@ import {
   instrumentTableLength,
   type Instrument,
   type ModSlot,
+  TICKS_PER_STEP,
 } from '../project/instruments';
 import { LFO_SHAPES, LFO_TRIGGERS, MOD_DESTINATIONS, type LfoShape, type LfoTrigger, type ModDestination } from '../audio/modulation';
 
@@ -80,7 +81,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   const table = instrument.table;
   const tableLength = table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH;
   const bpm = projectController.getState().settings.bpm;
-  const rowMilliseconds = Math.round((60 / bpm / 4 / 8) * instrument.tableTic * 1000);
+  const rowMilliseconds = Math.round((60 / bpm / 4 / TICKS_PER_STEP) * instrument.tableTic * 1000);
   const tableSettings = (
     <div className="grid grid-cols-5 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
       <label className="flex flex-col gap-1">
@@ -109,7 +110,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
       className="mod-drawer flex flex-col gap-2 p-2 rounded border border-zinc-800 bg-zinc-950/90 text-[10px]"
       aria-label={`Modulation slots for ${instrumentName}`}
     >
-      <span className="text-zinc-500">MOD {instrumentName} · times in ticks (8 per step)</span>
+      <span className="text-zinc-500">MOD {instrumentName} · times in ticks ({TICKS_PER_STEP} per step)</span>
       {instrument.modSlots.map((slot, index) => (
         <div key={index} className="grid grid-cols-8 gap-2 items-end">
           <label className="flex flex-col gap-1">

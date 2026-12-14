@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
-import { DEFAULT_SIDECHAIN, SIDECHAIN_MAX_ATTACK_SECONDS, type SidechainSettings, type SidechainSourceKind } from './sidechain';
+import { DEFAULT_SIDECHAIN, SIDECHAIN_MAX_ATTACK_SECONDS, SIDECHAIN_TICKS_PER_STEP, type SidechainSettings, type SidechainSourceKind } from './sidechain';
 
 const PAD_IDS = ['A', 'B', 'C', 'D'].flatMap((bank) => Array.from({ length: 16 }, (_, i) => `${bank}${i + 1}`));
 const TRACKS = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -16,8 +16,8 @@ type NumberKey = 'depth' | 'attack' | 'hold' | 'release' | 'shape';
 const KNOBS: readonly { key: NumberKey; label: string; help: string; readout: (v: number) => string }[] = [
   { key: 'depth', label: 'DEPTH', help: 'How far the targets dip: 00 none, FF silent at the bottom.', readout: (v) => `${Math.round((v / 255) * 100)}%` },
   { key: 'attack', label: 'ATTACK', help: 'How fast the dip reaches the bottom.', readout: (v) => `${((v / 255) * SIDECHAIN_MAX_ATTACK_SECONDS * 1000).toFixed(1)} ms` },
-  { key: 'hold', label: 'HOLD', help: 'Ticks the targets stay down (8 ticks = 1 step).', readout: (v) => `${(v / 8).toFixed(2).replace(/\.?0+$/, '')} st` },
-  { key: 'release', label: 'RELEASE', help: 'Ticks to come back up (8 ticks = 1 step, 20 = 1 beat).', readout: (v) => `${(v / 8).toFixed(2).replace(/\.?0+$/, '')} st` },
+  { key: 'hold', label: 'HOLD', help: 'Ticks the targets stay down (8 ticks = 1 step).', readout: (v) => `${(v / SIDECHAIN_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '')} st` },
+  { key: 'release', label: 'RELEASE', help: 'Ticks to come back up (8 ticks = 1 step, 20 = 1 beat).', readout: (v) => `${(v / SIDECHAIN_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '')} st` },
   { key: 'shape', label: 'SHAPE', help: 'Release curve: 00 snappy pump, 80 straight, FF slow swell.', readout: (v) => (v < 0x60 ? 'SNAPPY' : v > 0xA0 ? 'SWELL' : 'LINEAR') },
 ];
 
@@ -118,7 +118,7 @@ export function SidechainPanel({ onClose }: { onClose: () => void }) {
           ))}
           <label className="flex items-center gap-2" title="Dip early (minus) or late (plus), in ticks. A tick or two early lets the kick's attack land in clear space.">
             <span>OFFSET</span>
-            <NudgeValue label="Sidechain offset" value={settings.offset} min={-8} max={8} signed digits={1} defaultValue={0}
+            <NudgeValue label="Sidechain offset" value={settings.offset} min={-SIDECHAIN_TICKS_PER_STEP} max={SIDECHAIN_TICKS_PER_STEP} signed digits={1} defaultValue={0}
               onChange={(value) => preview({ offset: value })} onEditEnd={(value) => save({ offset: value })}
               onReset={() => { preview({ offset: 0 }); save({ offset: 0 }); }} />
           </label>

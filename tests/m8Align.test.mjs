@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { build } from 'esbuild';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const saved = new Map();
 globalThis.window ??= {};
@@ -229,9 +230,9 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
   };
   const compile = async (path) => ts.transpileModule(await readFile(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-  const fx = moduleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
+  const fx = moduleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
   const stepTypes = moduleUrl(await compile('../src/tracker/stepTypes.ts'));
-  const source = (await compile('../src/tracker/trackerEngine.ts'))
+  const source = withGrid(await compile('../src/tracker/trackerEngine.ts'))
     .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.m8HopBridge;')}'`)
     .replace("'./groovePresets'", `'${moduleUrl(await compile('../src/tracker/groovePresets.ts'))}'`)
     .replace("'./trigEvaluator'", `'${moduleUrl((await compile('../src/tracker/trigEvaluator.ts')).replace("'./stepTypes'", `'${stepTypes}'`))}'`)

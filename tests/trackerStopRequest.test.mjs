@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const compile = async (path) => ts.transpileModule(
@@ -11,13 +12,13 @@ const compile = async (path) => ts.transpileModule(
 
 test('stop-request subscribers fire when already stopped without changing stop subscribers', async () => {
   const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-  const fx = moduleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
+  const fx = moduleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
   const groove = moduleUrl(await compile('../src/tracker/groovePresets.ts'));
   globalThis.t2StopBridge = { cancelPending() {} };
   globalThis.t2StopAudio = { stopAllVoices() {}, cancelMetronomeClicks() {} };
   globalThis.t2StopProject = { getState: () => ({}) };
   try {
-    const source = (await compile('../src/tracker/trackerEngine.ts'))
+    const source = withGrid(await compile('../src/tracker/trackerEngine.ts'))
       .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.t2StopBridge;')}'`)
       .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.t2StopAudio;')}'`)
       .replace("'../fx/fxEngine'", `'${fx}'`)

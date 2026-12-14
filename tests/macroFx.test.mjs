@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const compile = async (path) => ts.transpileModule(
   await readFile(new URL(path, import.meta.url), 'utf8'),
@@ -50,7 +51,7 @@ class AudioContextMock {
 
 const loadFxModule = async () => {
   const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-  const source = (await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`);
+  const source = withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`);
   return import(moduleUrl(source));
 };
 

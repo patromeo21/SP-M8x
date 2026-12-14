@@ -13,8 +13,10 @@ import { instrumentTableLength, type Instrument } from '../project/instruments';
 import { renameFxCell } from '../project/fxRenames';
 import { applyRandomLeft, applyRandomReplay, chancePasses, type LaneMemory } from './variation';
 import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
+import { TICKS_PER_STEP } from './timingGrid';
 
-export const SUBTICKS_PER_STEP = 8;
+/** Saved-value ticks per step (shared timing grid, Stage 6 step 2). */
+export const SUBTICKS_PER_STEP = TICKS_PER_STEP;
 /** Most row changes scheduled for one note; keeps a held note on a short table cheap. */
 export const MAX_TABLE_CHANGES_PER_NOTE = 1024;
 

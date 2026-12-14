@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { GRID_URL } from './helpers/timingGridModule.mjs';
 
 const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 
@@ -80,7 +81,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     const fxSource = ts.transpileModule(
       await readFile(new URL('../src/fx/fxEngine.ts', import.meta.url), 'utf8'),
       { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-    ).outputText.replace("'./VoiceFxPool'", `'${moduleUrl(poolSource)}'`);
+    ).outputText.replace("'./VoiceFxPool'", `'${moduleUrl(poolSource)}'`).replace("'../tracker/timingGrid'", `'${GRID_URL}'`);
     const { rmxStepIndex } = await import(moduleUrl(fxSource));
     assert.deepEqual([15, 16, 17, 18, 19].map((step) => rmxStepIndex(step, 15, 16, 4)), [15, 0, 1, 2, 15]);
     assert.deepEqual([31, 32, 33].map((step) => rmxStepIndex(step, 31, 32, 2)), [31, 0, 31]);
@@ -98,6 +99,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     ).outputText
       .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.trackerTestBridge;')}'`)
       .replace("'./groovePresets'", `'${moduleUrl(grooveSource)}'`)
+      .replace("'./timingGrid'", `'${GRID_URL}'`)
       .replace("'./trigEvaluator'", `'${moduleUrl(trigSource)}'`)
       .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.trackerTestAudio;')}'`)
       .replace("'../fx/fxEngine'", `'${moduleUrl(fxSource)}'`)

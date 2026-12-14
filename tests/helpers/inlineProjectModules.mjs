@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { withGrid } from './timingGridModule.mjs';
 
 const transpile = (url) => ts.transpileModule(
   readFileSync(url, 'utf8'),
@@ -19,12 +20,12 @@ const padEraseAndClear = compileSrc('tracker/padEraseAndClear.ts')
   .replace("'../types'", `'${dataUrl(types)}'`);
 const ahdsr = compileSrc('audio/ahdsr.ts');
 const voiceFxPool = compileSrc('fx/VoiceFxPool.ts');
-const fxEngine = compileSrc('fx/fxEngine.ts')
+const fxEngine = withGrid(compileSrc('fx/fxEngine.ts'))
   .replace("'./VoiceFxPool'", `'${dataUrl(voiceFxPool)}'`);
 // instruments.ts imports ahdsr, modulation and fxRenames, so inline them too.
 const modulation = compileSrc('audio/modulation.ts');
 const fxRenames = compile('fxRenames.ts');
-const instruments = compile('instruments.ts')
+const instruments = withGrid(compile('instruments.ts'))
   .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)
   .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
   .replace("'../audio/modulation'", `'${dataUrl(modulation)}'`);
@@ -42,7 +43,7 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
     .replace("'../fx/fxEngine'", `'${dataUrl(fxEngine)}'`)
     .replace("'../fx/sendDelay'", `'${dataUrl(compileSrc('fx/sendDelay.ts'))}'`)
-    .replace("'../fx/sidechain'", `'${dataUrl(compileSrc('fx/sidechain.ts'))}'`)
+    .replace("'../fx/sidechain'", `'${dataUrl(withGrid(compileSrc('fx/sidechain.ts')))}'`)
     .replace("'./m8CommandMigration'", `'${dataUrl(compile('m8CommandMigration.ts'))}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

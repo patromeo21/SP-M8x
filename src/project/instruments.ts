@@ -7,6 +7,7 @@
  * Instruments are numbered 0-127 internally and labelled iA1-iH16 for display.
  */
 
+import { TICKS_PER_STEP as GRID_TICKS_PER_STEP } from '../tracker/timingGrid';
 import { renameFxCells } from './fxRenames';
 import { createDefaultAHDSRParams, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
 import {
@@ -29,8 +30,8 @@ export const MOD_SLOT_COUNT = 4;
 export const MAX_MOD_TICKS = 255;
 /** LFO rate is one cycle in whole ticks, at least one tick. */
 export const MIN_LFO_PERIOD_TICKS = 1;
-/** Sequencer resolution: 8 ticks per 16th-note step. */
-export const TICKS_PER_STEP = 8;
+/** Ticks per 16th-note step for saved tick values (from the shared timing grid, Stage 6 step 2). */
+export const TICKS_PER_STEP = GRID_TICKS_PER_STEP;
 
 /** Longest table, in rows (4 pages of 128). */
 export const MAX_TABLE_ROWS = 512;

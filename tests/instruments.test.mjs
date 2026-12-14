@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { inlineProjectModules } from './helpers/inlineProjectModules.mjs';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const compileFile = async (path) => ts.transpileModule(await readFile(new URL(path, import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -12,7 +13,7 @@ async function loadInstruments() {
   const ahdsr = asModuleUrl(await compileFile('../src/audio/ahdsr.ts'));
   const modulation = asModuleUrl(await compileFile('../src/audio/modulation.ts'));
   const fxRenames = asModuleUrl(await compileFile('../src/project/fxRenames.ts'));
-  return import(asModuleUrl((await compileFile('../src/project/instruments.ts'))
+  return import(asModuleUrl(withGrid(await compileFile('../src/project/instruments.ts'))
     .replace("'./fxRenames'", `'${fxRenames}'`)
     .replace("'../audio/ahdsr'", `'${ahdsr}'`)
     .replace("'../audio/modulation'", `'${modulation}'`)));

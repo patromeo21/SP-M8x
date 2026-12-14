@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { withGrid } from './helpers/timingGridModule.mjs';
 
 const compile = async (path) => ts.transpileModule(
   await readFile(new URL(path, import.meta.url), 'utf8'),
@@ -88,7 +89,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
   globalThis.window = { AudioContext: AudioContextMock };
   const cacheUrl = asModuleUrl(await compile('../src/audio/audioCache.ts'));
   const poolUrl = asModuleUrl(await compile('../src/fx/VoiceFxPool.ts'));
-  const fxUrl = asModuleUrl((await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
+  const fxUrl = asModuleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${poolUrl}'`));
   const dspUrl = asModuleUrl(await compile('../src/fx/dspMath.ts'));
   const ahdsrUrl = asModuleUrl(await compile('../src/audio/ahdsr.ts'));
   const typesUrl = asModuleUrl(await compile('../src/types.ts'));
@@ -104,7 +105,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)
     .replace("'../fx/sendDelay'", `'${asModuleUrl(await compile('../src/fx/sendDelay.ts'))}'`)
-    .replace("'../fx/sidechain'", `'${asModuleUrl(await compile('../src/fx/sidechain.ts'))}'`)
+    .replace("'../fx/sidechain'", `'${asModuleUrl(withGrid(await compile('../src/fx/sidechain.ts')))}'`)
     .replace("'../fx/dspMath'", `'${dspUrl}'`);
   const { audioEngine } = await import(asModuleUrl(source));
   await assert.rejects(audioEngine.initialize(), /resume blocked/);

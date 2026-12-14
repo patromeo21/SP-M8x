@@ -10,14 +10,78 @@ import {
   isGroovePreset,
   writeGrooveSlots,
 } from './groovePresets';
+import { POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, TICKS_PER_STEP } from './timingGrid';
 
 export { GROOVE_PRESETS, type GroovePreset };
 
 const LOOKAHEAD_SECONDS = 0.1;
 const TIMER_MS = 25;
-const BAR_STEPS = 16;
-const SUBTICKS_PER_STEP = 8;
-const SUBTICKS_PER_BAR = BAR_STEPS * SUBTICKS_PER_STEP;
+const BAR_STEPS = STEPS_PER_BAR;
+/** Saved-value ticks per step (display, SUB, record position) until Stage 6 step 3. */
+const SUBTICKS_PER_STEP = TICKS_PER_STEP;
+
+/**
+ * The scheduler clock (Stage 6 step 2). Where the browser has workers, a small worker sends the
+ * 25 ms beat, so a busy screen can't hold the timer back; the scheduling itself still runs here,
+ * next to the audio clock. Elsewhere (and in tests) it falls back to a plain timer.
+ */
+class SchedulerClock {
+  private worker: Worker | null = null;
+  private workerFailed = false;
+  private intervalId: number | null = null;
+  private callback: (() => void) | null = null;
+
+  start(callback: () => void): void {
+    this.stop();
+    this.callback = callback;
+    const worker = this.ensureWorker();
+    if (worker) {
+      worker.postMessage('start');
+      return;
+    }
+    this.intervalId = window.setInterval(callback, TIMER_MS);
+  }
+
+  stop(): void {
+    this.callback = null;
+    this.worker?.postMessage('stop');
+    if (this.intervalId !== null) {
+      window.clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+  }
+
+  private ensureWorker(): Worker | null {
+    if (this.worker || this.workerFailed) return this.worker;
+    if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      this.workerFailed = true;
+      return null;
+    }
+    try {
+      const source = `let id = null;
+onmessage = (event) => {
+  if (event.data === 'start') { if (id === null) id = setInterval(() => postMessage(0), ${TIMER_MS}); }
+  else if (id !== null) { clearInterval(id); id = null; }
+};`;
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      worker.onmessage = () => this.callback?.();
+      worker.onerror = () => {
+        // A worker that can't run (blocked or failed to load): use the plain timer from here on.
+        worker.terminate();
+        this.worker = null;
+        this.workerFailed = true;
+        const callback = this.callback;
+        if (callback && this.intervalId === null) this.intervalId = window.setInterval(callback, TIMER_MS);
+      };
+      this.worker = worker;
+      return worker;
+    } catch {
+      this.workerFailed = true;
+      return null;
+    }
+  }
+}
 const MAX_SEGMENTS = 64;
 const TRACK_COUNT = 8;
 const TRACK_MASKS: ReadonlySet<number>[] = [];
@@ -79,7 +143,8 @@ function passesTrig(trig: ConditionalTrig | undefined, cycle: number, fillActive
 export class TrackerEngine {
   private playing = false;
   private paused = false;
-  private timerId: number | null = null;
+  private readonly clock = new SchedulerClock();
+  private clockRunning = false;
   private frameId: number | null = null;
   private generation = 0;
   private startTime = 0;
@@ -87,8 +152,10 @@ export class TrackerEngine {
   private lastDisplayedStep = -1;
   private lastDisplayedSubtick = -1;
   private bpm: number;
-  private secondsPerSubtick = 0;
-  private readonly grooveSlots = new Uint8Array(BAR_STEPS);
+  /** Groove preset lengths in saved-value ticks, as the preset writes them. */
+  private readonly grooveTicks = new Uint8Array(BAR_STEPS);
+  /** Each step's length in engine positions (48 = straight). */
+  private readonly grooveSlots = new Uint16Array(BAR_STEPS);
   private readonly stepDurations = new Float64Array(BAR_STEPS);
   private readonly stepPrefix = new Float64Array(BAR_STEPS + 1);
   private readonly positionBuffer: TransportPosition = { absoluteStep: 0, stepFraction: 0 };
@@ -137,8 +204,14 @@ export class TrackerEngine {
     for (let index = 0; index < MAX_SEGMENTS; index++) {
       this.segments.push({ patternIndex: 0, startStep: 0, length: BAR_STEPS });
     }
-    writeGrooveSlots('8-8', this.grooveSlots);
+    this.writeGroove('8-8');
     this.rebuildTiming();
+  }
+
+  /** Groove preset to step lengths in engine positions (each preset tick is 6 positions). */
+  private writeGroove(preset: GroovePreset): void {
+    writeGrooveSlots(preset, this.grooveTicks);
+    for (let step = 0; step < BAR_STEPS; step++) this.grooveSlots[step] = this.grooveTicks[step] * POSITIONS_PER_TICK;
   }
 
   public setCallbacks(
@@ -184,7 +257,7 @@ export class TrackerEngine {
     this.lastDisplayedSubtick = -1;
     this.tick();
     if (!this.playing) throw new Error('Audio paused before transport started.');
-    this.timerId = window.setInterval(() => this.tick(), TIMER_MS);
+    this.startClock();
     this.startDisplayLoop();
   }
 
@@ -210,7 +283,7 @@ export class TrackerEngine {
     this.lastDisplayedSubtick = -1;
     this.tick();
     if (!this.playing) throw new Error('Audio paused before transport resumed.');
-    this.timerId = window.setInterval(() => this.tick(), TIMER_MS);
+    this.startClock();
     this.startDisplayLoop();
   }
 
@@ -280,11 +353,16 @@ export class TrackerEngine {
     }
   }
 
+  private startClock(): void {
+    this.clock.start(() => this.tick());
+    this.clockRunning = true;
+  }
+
   private clearTimer(): void {
     this.stopDisplayLoop();
-    if (this.timerId === null) return;
-    window.clearInterval(this.timerId);
-    this.timerId = null;
+    if (!this.clockRunning) return;
+    this.clock.stop();
+    this.clockRunning = false;
   }
 
   public subscribeStop(listener: () => void): () => void {
@@ -339,7 +417,7 @@ export class TrackerEngine {
     const context = audioEngine.getContext();
     const position = this.playing && context ? this.positionAtTime(context.currentTime) : null;
     this.groovePreset = preset;
-    writeGrooveSlots(preset, this.grooveSlots);
+    this.writeGroove(preset);
     this.rebuildTiming();
     if (position && context) {
       trackerBridge.cancelPending();
@@ -379,7 +457,7 @@ export class TrackerEngine {
     const subTickOffset = Math.round((time - this.stepTime(nearest)) / subTickDuration);
     return {
       step: (nearest - segment.startStep) % segment.length,
-      subTickOffset: Math.max(-8, Math.min(8, Math.round(subTickOffset))),
+      subTickOffset: Math.max(-SUBTICKS_PER_STEP, Math.min(SUBTICKS_PER_STEP, Math.round(subTickOffset))),
       patternIndex: segment.patternIndex,
     };
   }
@@ -420,10 +498,10 @@ export class TrackerEngine {
   }
 
   private rebuildTiming(): void {
-    this.secondsPerSubtick = (4 * 60) / this.bpm / SUBTICKS_PER_BAR;
     this.stepPrefix[0] = 0;
     for (let step = 0; step < BAR_STEPS; step++) {
-      const duration = this.grooveSlots[step] * this.secondsPerSubtick;
+      // Whole-number product first, one division: keeps straight steps exact (0.125 s at 120 BPM).
+      const duration = (this.grooveSlots[step] * 4 * 60) / (this.bpm * POSITIONS_PER_BAR);
       this.stepDurations[step] = duration;
       this.stepPrefix[step + 1] = this.stepPrefix[step] + duration;
     }
@@ -488,7 +566,7 @@ export class TrackerEngine {
     const displaySegment = absoluteDisplayStep >= 0 ? this.segmentAt(absoluteDisplayStep) : undefined;
     const displayStep = displaySegment ? (absoluteDisplayStep - displaySegment.startStep) % displaySegment.length : -1;
     const displaySubtick = currentPosition
-      ? Math.min(7, Math.floor(currentPosition.stepFraction * SUBTICKS_PER_STEP))
+      ? Math.min(SUBTICKS_PER_STEP - 1, Math.floor(currentPosition.stepFraction * SUBTICKS_PER_STEP))
       : -1;
     if (displaySegment && displaySegment.patternIndex !== this.displayedPattern) {
       this.displayedPattern = displaySegment.patternIndex;
