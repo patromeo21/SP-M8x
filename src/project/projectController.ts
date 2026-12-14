@@ -8,7 +8,7 @@ import { DEFAULT_SEND_DELAY, MIXER_FX_CODES, SEND_FX_CODES, isSendDelaySettings,
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
-import { holdTbxStops, migrateToM8Commands } from './m8CommandMigration';
+import { holdTbxStops, migrateToM8Commands, migrateToM8Ticks } from './m8CommandMigration';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -234,7 +234,7 @@ export interface ProjectSettings {
    * Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load.
    * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them).
    */
-  commandSet?: 'm8-v1' | 'm8-v2';
+  commandSet?: 'm8-v1' | 'm8-v2' | 'm8-v3';
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
@@ -507,6 +507,11 @@ function migrateProject(state: ProjectState): boolean {
     throw new Error('Invalid project state.');
   }
   let changed = false;
+  // Stage 6 step 3a: tick values move to M8 ticks once ('m8-v3'). Done first, before the sidechain
+  // is clamped to its new one-step OFFSET range, so an old OFFSET of 8 becomes 6, not 5.
+  if (state.settings.commandSet !== 'm8-v3') {
+    if (migrateToM8Ticks(state)) changed = true;
+  }
   const sidechain = state.settings.sidechain;
   if (!isSidechainSettings(sidechain)) {
     state.settings.sidechain = freshSidechain();
@@ -710,7 +715,12 @@ function migrateProject(state: ProjectState): boolean {
     holdTbxStops(state);
     state.settings.commandSet = 'm8-v2';
     changed = true;
-  } else if (state.settings.commandSet !== 'm8-v2') {
+  }
+  if (state.settings.commandSet === 'm8-v2') {
+    // Tick values were converted at the start of this migration.
+    state.settings.commandSet = 'm8-v3';
+    changed = true;
+  } else if (state.settings.commandSet !== 'm8-v3') {
     throw new Error('Invalid command set marker.');
   }
   return tablesChanged || changed;
@@ -967,7 +977,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
-        commandSet: 'm8-v2',
+        commandSet: 'm8-v3',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
           lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],

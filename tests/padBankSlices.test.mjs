@@ -274,7 +274,7 @@ test('restored slices share a single decode and each receives the buffer', async
     api.triggerPad('A1');
     await flush();
     const tableChanges = triggered.at(-1).options.modulation;
-    const tick = 60 / projectController.getState().settings.bpm / 4 / 8;
+    const tick = 60 / projectController.getState().settings.bpm / 4 / 6; // 6 M8 ticks per step since Stage 6 step 3a (was 8)
     assert.deepEqual(tableChanges.slice(0, 2).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 7], [8, -3]],
       'rows advance every 4 ticks from row 0');
   } finally {

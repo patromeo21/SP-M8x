@@ -35,6 +35,7 @@ import {
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
+import { RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP } from './timingGrid';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
   applyRandomLeft,
@@ -230,7 +231,7 @@ function buildTableModulation(
   // A free table runs from the note at the sound's TIC, like the sound's own table (Stage 4.4d-2).
   return buildInstrumentTableModulation(
     { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
-    stepDuration / SUBTICKS_PER_STEP,
+    stepDuration / TICKS_PER_STEP,
     windowSeconds,
     random,
   );
@@ -285,7 +286,7 @@ export class TrackerBridge {
     if (!isNote && !hasFx) return;
     const ctx = audioEngine.getContext();
     const when = Number.isFinite(time) ? time + clampSubTickOffset(step.subTickOffset) * (Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP) : (ctx?.currentTime ?? 0);
-    const tickSeconds = Math.max(0.001, stepDuration) / SUBTICKS_PER_STEP;
+    const tickSeconds = Math.max(0.001, stepDuration) / TICKS_PER_STEP;
     const cellValue = (code: string): number | undefined => {
       const cell = cells.find(([cellCode]) => cellCode === code);
       if (!cell) return undefined;
@@ -365,7 +366,7 @@ export class TrackerBridge {
       return isVoiceCommand(code) ? code : undefined;
     };
     // Note commands (Stage 4.4e-3) in any FX cell: OFF, KIL, DEL, RET.
-    const tickSeconds = safeDuration / SUBTICKS_PER_STEP;
+    const tickSeconds = safeDuration / TICKS_PER_STEP;
     const noteCommands = [
       toNoteCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)),
       toNoteCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)),
@@ -515,7 +516,7 @@ export class TrackerBridge {
     const trackTable = buildTableModulation(tbxId, safeDuration, instrument.tableTic, window, random);
     const instrumentTable = buildInstrumentTableModulation(
       ownTable,
-      safeDuration / SUBTICKS_PER_STEP,
+      safeDuration / TICKS_PER_STEP,
       window,
       random,
     );
@@ -792,7 +793,7 @@ export class TrackerBridge {
       if (hitTicks && hitTicks.length > 0) {
         // T2c: re-fire the grabbed step on each tick; each repeat fades the previous one out over a
         // short tail, so at most two repeats sound per track.
-        const tickSeconds = effectiveDuration / 8;
+        const tickSeconds = effectiveDuration / RMX_EIGHTHS_PER_STEP;
         let voices = this.rmxRepeatVoices.get(track.id);
         if (!voices) {
           voices = [];

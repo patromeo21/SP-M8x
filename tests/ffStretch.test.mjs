@@ -36,9 +36,10 @@ test('throws run 00-FF; FF is full, 80 is about half', () => {
 });
 
 test('unit readouts: ticks as steps, values as percent', () => {
-  assert.equal(m.stepsUnit(4), '0.5 st');
-  assert.equal(m.stepsUnit(12), '1.5 st');
-  assert.equal(m.stepsUnit(3), '0.38 st');
+  // M8 ticks since Stage 6 step 3a: 6 per step (was 8).
+  assert.equal(m.stepsUnit(3), '0.5 st');
+  assert.equal(m.stepsUnit(9), '1.5 st');
+  assert.equal(m.stepsUnit(4), '0.67 st');
   assert.equal(m.percentUnit(128, 255), '50%');
   assert.equal(m.percentUnit(300, 255), '100%');
 });

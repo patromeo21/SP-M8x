@@ -4,7 +4,7 @@
  * and clean live-only FX release restoration
  */
 
-import { TICKS_PER_STEP } from '../tracker/timingGrid';
+import { RMX_EIGHTHS_PER_STEP } from '../tracker/timingGrid';
 import { holdAudioParam } from './VoiceFxPool';
 
 export type FxBus = 'A' | 'B' | 'MST';
@@ -12,13 +12,13 @@ export type RmxBus = FxBus;
 export type RmxLength = 1 | 2 | 4;
 /**
  * RMX modes (T2c, owner decision 2026-12-10). 1 / 2 / 4 loop whole steps; T4 / T3 / T2 re-fire the
- * grabbed step every 4 / 3 / 2 ticks (8 ticks per step, T3 flows across steps); 5+3 is a long-short
+ * grabbed step every 4 / 3 / 2 eighths of a step (T3 flows across steps); 5+3 is a long-short
  * shuffle on ticks 0 and 5. Stage 6's RET ratchet will share rmxHitTicks.
  */
 export type RmxMode = RmxLength | 'T4' | 'T3' | 'T2' | '5+3';
 export const RMX_MODES: readonly RmxMode[] = [1, 2, 4, 'T4', 'T3', 'T2', '5+3'];
-/** Ticks per step for RMX tick modes (shared timing grid, Stage 6 step 2). */
-export const RMX_TICKS_PER_STEP = TICKS_PER_STEP;
+/** Eighths of a step for the RMX tick modes (shared timing grid). */
+export const RMX_TICKS_PER_STEP = RMX_EIGHTHS_PER_STEP;
 /** Tail on the repeat being cut: half the gap to the next hit, kept within 6-40 ms. */
 export const RMX_TAIL_MIN_SECONDS = 0.006;
 export const RMX_TAIL_MAX_SECONDS = 0.04;

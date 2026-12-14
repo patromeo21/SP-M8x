@@ -1,7 +1,7 @@
 /**
  * MOD drawer (Stage 4.3): the selected instrument's four modulation slots.
  * Each slot is OFF, an AHD envelope or an LFO sent to one destination, with
- * tempo-synced times in ticks (8 per 16th step) like the M8. Envelopes have SU and RE
+ * tempo-synced times in M8 ticks (6 per 16th step) like the M8. Envelopes have SU and RE
  * (Stage 4.4e-5): they hold at SU while the note is held and fall over RE on let-go or OFF.
  */
 

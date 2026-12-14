@@ -44,6 +44,6 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../fx/fxEngine'", `'${dataUrl(fxEngine)}'`)
     .replace("'../fx/sendDelay'", `'${dataUrl(compileSrc('fx/sendDelay.ts'))}'`)
     .replace("'../fx/sidechain'", `'${dataUrl(withGrid(compileSrc('fx/sidechain.ts')))}'`)
-    .replace("'./m8CommandMigration'", `'${dataUrl(compile('m8CommandMigration.ts'))}'`)
+    .replace("'./m8CommandMigration'", `'${dataUrl(withGrid(compile('m8CommandMigration.ts')))}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

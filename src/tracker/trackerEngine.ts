@@ -10,15 +10,15 @@ import {
   isGroovePreset,
   writeGrooveSlots,
 } from './groovePresets';
-import { heardTime, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, TICKS_PER_STEP } from './timingGrid';
+import { heardTime, POSITIONS_PER_BAR, POSITIONS_PER_SUB_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
 
 export { GROOVE_PRESETS, type GroovePreset };
 
 const LOOKAHEAD_SECONDS = 0.1;
 const TIMER_MS = 25;
 const BAR_STEPS = STEPS_PER_BAR;
-/** Saved-value ticks per step (display, SUB, record position) until Stage 6 step 3. */
-const SUBTICKS_PER_STEP = TICKS_PER_STEP;
+/** SUB units per step (display, SUB, record position) until step 3c's MTT column. */
+const SUBTICKS_PER_STEP = SUB_TICKS_PER_STEP;
 
 /**
  * The scheduler clock (Stage 6 step 2). Where the browser has workers, a small worker sends the
@@ -152,7 +152,7 @@ export class TrackerEngine {
   private lastDisplayedStep = -1;
   private lastDisplayedSubtick = -1;
   private bpm: number;
-  /** Groove preset lengths in saved-value ticks, as the preset writes them. */
+  /** Groove preset lengths in eighths of a step, as the preset writes them (presets go in step 3b). */
   private readonly grooveTicks = new Uint8Array(BAR_STEPS);
   /** Each step's length in engine positions (48 = straight). */
   private readonly grooveSlots = new Uint16Array(BAR_STEPS);
@@ -208,10 +208,10 @@ export class TrackerEngine {
     this.rebuildTiming();
   }
 
-  /** Groove preset to step lengths in engine positions (each preset tick is 6 positions). */
+  /** Groove preset to step lengths in engine positions (each preset eighth is 6 positions). */
   private writeGroove(preset: GroovePreset): void {
     writeGrooveSlots(preset, this.grooveTicks);
-    for (let step = 0; step < BAR_STEPS; step++) this.grooveSlots[step] = this.grooveTicks[step] * POSITIONS_PER_TICK;
+    for (let step = 0; step < BAR_STEPS; step++) this.grooveSlots[step] = this.grooveTicks[step] * POSITIONS_PER_SUB_TICK;
   }
 
   public setCallbacks(

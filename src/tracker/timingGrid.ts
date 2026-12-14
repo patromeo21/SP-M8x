@@ -2,9 +2,10 @@
  * One timing grid for the whole app (Stage 6 step 2; owner option B, 2026-12-12).
  *
  * The engine places events on 48 positions per step: 6 M8 ticks x 8 micro-ticks (192 PPQN,
- * 768 per bar). Saved values (SUB, DEL, RET, KIL, TIC, mod ticks, RMX ticks, sidechain ticks)
- * still count in the older 8-per-step ticks until step 3 moves the screen and the saves to M8
- * ticks. Each old tick is exactly 6 positions, so nothing moves in between.
+ * 768 per bar). Since step 3a every tick value (DEL, RET, KIL, OFF, PSL, TIC, MOD envelope and
+ * LFO ticks, sidechain HOLD / RELEASE / OFFSET) counts M8 ticks, 6 per straight step; saved
+ * values convert once on load (m8TicksFromOld). SUB keeps its 8 per step until step 3c turns it
+ * into the MTT column, and the RMX tick modes keep eighths of a step (they are modes, not values).
  *
  * Every "ticks per step" figure in the app comes from here; no module keeps its own 8.
  */
@@ -17,12 +18,29 @@ export const POSITIONS_PER_BAR = STEPS_PER_BAR * POSITIONS_PER_STEP;
 export const M8_TICKS_PER_STEP = 6;
 /** MTT micro-ticks per M8 tick (step 3). */
 export const POSITIONS_PER_M8_TICK = POSITIONS_PER_STEP / M8_TICKS_PER_STEP;
-/** Ticks per step that saved values use until step 3 converts them. */
-export const TICKS_PER_STEP = 8;
-/** Engine positions in one saved-value tick. */
+/** Ticks per step for every tick value: M8 ticks (step 3a, 2026-12-13). */
+export const TICKS_PER_STEP = M8_TICKS_PER_STEP;
+/** Engine positions in one tick. */
 export const POSITIONS_PER_TICK = POSITIONS_PER_STEP / TICKS_PER_STEP;
+/** SUB offsets per step, until step 3c turns SUB into the MTT column. */
+export const SUB_TICKS_PER_STEP = 8;
+/** Engine positions in one SUB unit (and in one unit of the old groove presets). */
+export const POSITIONS_PER_SUB_TICK = POSITIONS_PER_STEP / SUB_TICKS_PER_STEP;
+/** Eighths of a step for the RMX tick modes (T4 / T3 / T2 / 5+3), which are modes, not saved values. */
+export const RMX_EIGHTHS_PER_STEP = 8;
 
-/** Seconds per saved-value tick for a step of this length. */
+/**
+ * An old 8-per-step tick value in M8 ticks (step 3a): x 6/8, rounded to the nearest tick. Values
+ * that were a multiple of 4 stay exact; a non-zero value never becomes 0.
+ */
+export function m8TicksFromOld(oldTicks: number): number {
+  if (!Number.isFinite(oldTicks)) return 0;
+  // Rounded by size, so +2 and -2 both become 2 ticks (early and late nudges stay mirror images).
+  const size = Math.max(1, Math.round((Math.abs(oldTicks) * M8_TICKS_PER_STEP) / SUB_TICKS_PER_STEP));
+  return oldTicks === 0 ? 0 : Math.sign(oldTicks) * size;
+}
+
+/** Seconds per tick for a step of this length. */
 export function tickSeconds(stepSeconds: number): number {
   return stepSeconds / TICKS_PER_STEP;
 }
@@ -32,7 +50,7 @@ export function positionSeconds(stepSeconds: number): number {
   return stepSeconds / POSITIONS_PER_STEP;
 }
 
-/** Saved-value ticks as engine positions (exact: 1 tick = 6 positions). */
+/** Ticks as engine positions (exact: 1 M8 tick = 8 positions). */
 export function ticksToPositions(ticks: number): number {
   return ticks * POSITIONS_PER_TICK;
 }

@@ -95,7 +95,7 @@ test('phrase notes run the instrument table from the note start (Stage 4.4b)', (
     projectController.getPadInstrument = () => instrument;
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
     trackerBridge.setPadSettingsProvider(() => ({}));
-    const tick = 0.125 / 8;
+    const tick = 0.125 / 6; // M8 ticks: 6 per step since Stage 6 step 3a (was 8)
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
     const changes = triggered[0].modulation;
     assert.deepEqual(changes.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 12], [4, -5], [6, 12]],
@@ -196,7 +196,7 @@ test('two pads on one step each run their own table (Stage 4.4c)', () => {
     projectController.getPadInstrument = (padId) => byPad[padId];
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {}, A2: {} } }, tracker: { tables: [] } });
     trackerBridge.setPadSettingsProvider(() => ({}));
-    const tick = 0.125 / 8;
+    const tick = 0.125 / 6; // M8 ticks: 6 per step since Stage 6 step 3a (was 8)
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
     trackerBridge.triggerEvent({ instrumentId: 1, note: 'C-4' }, 1, 0, undefined, 0.125, false, 1);
     const [first, second] = triggered.map((item) => item.options.modulation);
@@ -300,7 +300,7 @@ test('a free TRIG table on a phrase step runs from the note at the sound\'s TIC 
     projectController.getPadInstrument = () => instrument;
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [freeTable] } });
     trackerBridge.setPadSettingsProvider(() => ({}));
-    const tick = 0.125 / 8;
+    const tick = 0.125 / 6; // M8 ticks: 6 per step since Stage 6 step 3a (was 8)
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tableId: 9 }, 1, 0, undefined, 0.125, false, 5);
     assert.deepEqual(triggered[0].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 5], [2, -3], [4, 5]],
       'row 0 on the note whatever step it is on, then every 2 ticks, wrapping at LEN');
@@ -456,22 +456,22 @@ test('note commands: DEL, OFF, KIL and RET act on the hit (Stage 4.4e-3)', () =>
     projectController.getPadInstrument = () => plain;
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
     trackerBridge.setPadSettingsProvider(() => ({}));
-    // step = 0.16 s, so a tick = 0.02 s
-    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'DEL', fxValue: 3 }, 1, 0, undefined, 0.16, false, 0);
-    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx2: 'NOFF', fx2Value: 2 }, 1, 0, undefined, 0.16, false, 0);
-    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx3: 'KIL', fx3Value: 1, fx2: 'NOFF', fx2Value: 5 }, 1, 0, undefined, 0.16, false, 0);
+    // step = 0.12 s, so a tick = 0.02 s (6 M8 ticks per step since Stage 6 step 3a; was 0.16 s at 8 ticks)
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'DEL', fxValue: 3 }, 1, 0, undefined, 0.12, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx2: 'NOFF', fx2Value: 2 }, 1, 0, undefined, 0.12, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx3: 'KIL', fx3Value: 1, fx2: 'NOFF', fx2Value: 5 }, 1, 0, undefined, 0.12, false, 0);
     assert.deepEqual(log, [
       ['hit', 'v0', 1.06, 1],
       ['hit', 'v1', 1, 1], ['off', 'v1', 1.04],
       ['hit', 'v2', 1, 1], ['kill', 'v2', 1.02],
     ], 'DEL 3 starts 3 ticks late; OFF 2 releases after 2 ticks; KIL wins over OFF');
     log.length = 0;
-    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 127, fx: 'RET', fxValue: 0x43 }, 1, 0, undefined, 0.16, false, 0);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 127, fx: 'RET', fxValue: 0x42 }, 1, 0, undefined, 0.12, false, 0);
     assert.deepEqual(log, [
       ['hit', 'v3', 1, 1],
-      ['kill', 'v3', 1.06], ['hit', 'v4', 1.06, 0.75],
-      ['kill', 'v4', 1.12], ['hit', 'v5', 1.12, 0.5625],
-    ], 'RET 43: a re-hit every 3 ticks until the next step, each one quieter, each cutting the last');
+      ['kill', 'v3', 1.04], ['hit', 'v4', 1.04, 0.75],
+      ['kill', 'v4', 1.08], ['hit', 'v5', 1.08, 0.5625],
+    ], 'RET 42: a re-hit every 2 ticks until the next step, each one quieter, each cutting the last (RET 43 fits only one re-hit in a 6-tick step)');
   } finally {
     Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad, killVoiceAt: originals.killVoiceAt, releaseVoiceAt: originals.releaseVoiceAt });
     Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
@@ -851,7 +851,7 @@ test('FX-only steps and note-only bends act on the note ringing on the track (St
     projectController.getPadInstrument = () => sound;
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
     trackerBridge.setPadSettingsProvider(() => ({ pitch: 2 }));
-    const tick = 0.125 / 8;
+    const tick = 0.125 / 6; // M8 ticks: 6 per step since Stage 6 step 3a (was 8)
     const step = (s, time = 1) => { log.length = 0; trackerBridge.triggerEvent({ note: '---', instrumentId: null, ...s }, time, 0, undefined, 0.125, false, 0); return [...log]; };
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 0, 0, undefined, 0.125, false, 0);
     const fxOnly = step({ fx: 'LPF', fxValue: -64, fx2: 'KIL', fx2Value: 4 });
@@ -907,7 +907,7 @@ test('LEGATO: same pad glides the held note, a bare OFF releases it, another pad
     projectController.getPadInstrument = () => sound;
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {}, A2: {} } }, tracker: { tables: [] } });
     trackerBridge.setPadSettingsProvider(() => ({ triggerMode: 'legato' }));
-    const tick = 0.125 / 8;
+    const tick = 0.125 / 6; // M8 ticks: 6 per step since Stage 6 step 3a (was 8)
     const play = (step, time) => trackerBridge.triggerEvent(step, time, 0, undefined, 0.125, false, 0);
     play({ instrumentId: 0, note: 'C-4' }, 0);
     play({ instrumentId: 0, note: 'E-4' }, 0.125);

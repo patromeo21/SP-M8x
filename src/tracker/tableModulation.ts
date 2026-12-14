@@ -13,10 +13,10 @@ import { instrumentTableLength, type Instrument } from '../project/instruments';
 import { renameFxCell } from '../project/fxRenames';
 import { applyRandomLeft, applyRandomReplay, chancePasses, type LaneMemory } from './variation';
 import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
-import { TICKS_PER_STEP } from './timingGrid';
+import { SUB_TICKS_PER_STEP } from './timingGrid';
 
-/** Saved-value ticks per step (shared timing grid, Stage 6 step 2). */
-export const SUBTICKS_PER_STEP = TICKS_PER_STEP;
+/** SUB units per step (shared timing grid) until step 3c's MTT column. */
+export const SUBTICKS_PER_STEP = SUB_TICKS_PER_STEP;
 /** Most row changes scheduled for one note; keeps a held note on a short table cheap. */
 export const MAX_TABLE_CHANGES_PER_NOTE = 1024;
 
@@ -197,6 +197,7 @@ export function tableRowToModulation(
     return null;
   }
   const tickOffset = clampSubTickOffset(row.subTickOffset);
+  // A table row's SUB moves the row by eighths of its own tick (one M8 tick = 8 micro-ticks).
   const offset = Math.max(0, rowSeconds + (tickOffset * tickSeconds) / SUBTICKS_PER_STEP);
   return {
     offset,

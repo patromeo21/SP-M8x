@@ -48,11 +48,12 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
     getPadLinkOwner: () => null,
     getPadInstrument: () => ({
       volume: 0.9, fineTune: 12, pan: -0.25, adsr: envelope, lowpassHz: 900, highpassHz: 120, resonance: 0.5,
+      // M8 ticks since Stage 6 step 3a (6 per step): the same seconds as the old 8 and 16 ticks.
       modSlots: [
-        { type: 'ahd', destination: 'lowpass', amount: 50, attackTicks: 0, holdTicks: 8, decayTicks: 16 },
-        { type: 'off', destination: 'volume', amount: 100, attackTicks: 0, holdTicks: 0, decayTicks: 16 },
-        { type: 'ahd', destination: 'pitch', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16 },
-        { type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16 },
+        { type: 'ahd', destination: 'lowpass', amount: 50, attackTicks: 0, holdTicks: 6, decayTicks: 12 },
+        { type: 'off', destination: 'volume', amount: 100, attackTicks: 0, holdTicks: 0, decayTicks: 12 },
+        { type: 'ahd', destination: 'pitch', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 12 },
+        { type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 12 },
       ],
     }),
   };
@@ -71,7 +72,7 @@ test('phrase Gate OFF and retrigger release voices at the scheduled event time',
         calls[0][3].lowpassHz, calls[0][3].highpassHz, calls[0][3].resonance],
       [envelope, 0.9, 12, -0.25, 900, 120, 0.5],
     );
-    // Stage 4.3: active slots become tempo-synced seconds (120 BPM: 8 ticks = one 16th = 0.125 s).
+    // Stage 4.3: active slots become tempo-synced seconds (120 BPM: 6 M8 ticks = one 16th = 0.125 s).
     assert.deepEqual(calls[0][3].modulators,
       [
         { slot: 0, destination: 'lowpass', amount: 0.5, attack: 0, hold: 0.125, decay: 0.25, sustain: 0, release: 0 },

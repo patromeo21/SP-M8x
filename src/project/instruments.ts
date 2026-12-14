@@ -111,9 +111,9 @@ export interface ModSlot {
 
 export function createModSlot(): ModSlot {
   return {
-    type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 16,
+    type: 'off', destination: 'volume', amount: 0, attackTicks: 0, holdTicks: 0, decayTicks: 12,
     sustain: 0, releaseTicks: 0,
-    lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 32,
+    lfoShape: 'tri', lfoTrigger: 'retrig', lfoPeriodTicks: 24,
   };
 }
 

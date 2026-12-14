@@ -61,15 +61,16 @@ async function scheduledTimes(engine, bpm, seconds) {
   return times;
 }
 
-test('one grid: 48 positions per step, 6 per saved tick, 8 per M8 tick; every module reads it', () => {
+test('one grid: 48 positions per step, 8 per M8 tick; tick values in M8 ticks, SUB and RMX in eighths', () => {
   assert.equal(m.POSITIONS_PER_STEP, 48);
   assert.equal(m.POSITIONS_PER_BAR, 768);
-  assert.equal(m.POSITIONS_PER_TICK, 6);
+  assert.equal(m.POSITIONS_PER_TICK, 8, 'one M8 tick = 8 positions (step 3a)');
+  assert.equal(m.POSITIONS_PER_SUB_TICK, 6, 'one SUB unit = 6 positions until MTT (3c)');
   assert.equal(m.M8_TICKS_PER_STEP, 6);
   assert.equal(m.POSITIONS_PER_M8_TICK, 8);
-  assert.deepEqual([m.INSTRUMENT_TICKS, m.SUBTICKS_PER_STEP, m.RMX_TICKS_PER_STEP, m.SIDECHAIN_TICKS_PER_STEP], [8, 8, 8, 8]);
-  assert.equal(m.ticksToPositions(3), 18);
-  assert.equal(m.tickSeconds(0.125), 0.015625);
+  assert.deepEqual([m.INSTRUMENT_TICKS, m.SUBTICKS_PER_STEP, m.RMX_TICKS_PER_STEP, m.SIDECHAIN_TICKS_PER_STEP], [6, 8, 8, 6]);
+  assert.equal(m.ticksToPositions(3), 24);
+  assert.ok(Math.abs(m.tickSeconds(0.125) - 0.125 / 6) < 1e-15);
   assert.ok(Math.abs(m.positionSeconds(0.144) - 0.003) < 1e-15);
 });
 

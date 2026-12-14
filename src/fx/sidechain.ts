@@ -5,7 +5,7 @@
  * a SOURCE (one pad, or every hit on one track) dips the voices on the TARGET tracks. Controls
  * follow MPC AIR Pumper: DEPTH, ATTACK, HOLD, RELEASE, release SHAPE and a trigger OFFSET, plus
  * VEL (the source hit's velocity scales the depth, so phrase velocity gives per-step depth).
- * HOLD, RELEASE and OFFSET are in ticks (8 per step), so they follow tempo. The source's own
+ * HOLD, RELEASE and OFFSET are in M8 ticks (6 per step since Stage 6 step 3a), so they follow tempo. The source's own
  * track is never ducked. Only "bus 1" exists today; the shape leaves room for more.
  */
 
@@ -25,13 +25,13 @@ export interface SidechainSettings {
   depth: number;
   /** 00-FF: 0-50 ms to reach the bottom. */
   attack: number;
-  /** Ticks at the bottom (0-255, 8 ticks per step). */
+  /** Ticks at the bottom (0-255, 6 ticks per step). */
   hold: number;
   /** Ticks to come back up (1-255). */
   release: number;
   /** Release curve 00-FF: 00 snappy, 80 straight, FF slow swell. */
   shape: number;
-  /** Trigger offset in ticks, -8..+8 (negative dips before the hit). */
+  /** Trigger offset in ticks, one step either way (-6..+6; negative dips before the hit). */
   offset: number;
   /** The source hit's velocity scales the depth. */
   vel: boolean;
@@ -44,7 +44,7 @@ export const SIDECHAIN_TICKS_PER_STEP = TICKS_PER_STEP;
 
 export const DEFAULT_SIDECHAIN: Readonly<SidechainSettings> = {
   sourceKind: 'off', sourcePad: 'A1', sourceTrack: 0, targets: Array.from({ length: SIDECHAIN_TRACKS }, () => false),
-  depth: 0x80, attack: 0x10, hold: 0x00, release: 0x10, shape: 0x40, offset: 0, vel: true,
+  depth: 0x80, attack: 0x10, hold: 0x00, release: 0x0C, shape: 0x40, offset: 0, vel: true,
 };
 
 const byte = (value: number): number => (Number.isFinite(value) ? Math.max(0, Math.min(255, Math.round(value))) : 0);
@@ -75,12 +75,12 @@ export function normalizeSidechain(value: SidechainSettings): SidechainSettings 
     hold: byte(value.hold),
     release: Math.max(1, byte(value.release)),
     shape: byte(value.shape),
-    offset: Math.max(-8, Math.min(8, Math.round(value.offset))),
+    offset: Math.max(-SIDECHAIN_TICKS_PER_STEP, Math.min(SIDECHAIN_TICKS_PER_STEP, Math.round(value.offset))),
     vel: value.vel,
   };
 }
 
-/** Seconds per tick (1/8 step, 16th-note steps) at a tempo. */
+/** Seconds per tick (1/6 step, 16th-note steps) at a tempo. */
 export function sidechainTickSeconds(bpm: number): number {
   const safe = Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
   return 60 / safe / 4 / SIDECHAIN_TICKS_PER_STEP;
@@ -99,7 +99,7 @@ export function sidechainTiming(settings: SidechainSettings, bpm: number): Sidec
     attack: (byte(settings.attack) / 255) * SIDECHAIN_MAX_ATTACK_SECONDS,
     hold: byte(settings.hold) * tick,
     release: Math.max(1, byte(settings.release)) * tick,
-    offset: Math.max(-8, Math.min(8, Math.round(settings.offset))) * tick,
+    offset: Math.max(-SIDECHAIN_TICKS_PER_STEP, Math.min(SIDECHAIN_TICKS_PER_STEP, Math.round(settings.offset))) * tick,
   };
 }
 

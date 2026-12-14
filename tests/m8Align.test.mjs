@@ -143,12 +143,12 @@ test('RNL: in FX2 it randomises the cell to its left; in FX1 it moves the note a
 
 test('RET single retrig (Y = 0): one re-hit X ticks later, on hits, ringing notes and table rows', () => {
   withFakeAudio({ pattern: pattern([{ note: 'C-4', instrumentId: 0, fx: 'RET', fxValue: 0x30 }]) }, (hits) => {
-    trackerBridge.scheduleStep(0, 1, 0.16, undefined, 0, false, new Set([0]), 0);
-    assert.deepEqual(hits.map((hit) => +hit.scheduledTime.toFixed(4)), [1, 1.06], 'hit + one re-hit 3 ticks later (8 ticks a step)');
+    trackerBridge.scheduleStep(0, 1, 0.12, undefined, 0, false, new Set([0]), 0);
+    assert.deepEqual(hits.map((hit) => +hit.scheduledTime.toFixed(4)), [1, 1.06], 'hit + one re-hit 3 ticks later (6 M8 ticks a step since Stage 6 step 3a; step 0.12 s keeps a tick at 0.02 s)');
   });
   withFakeAudio({ pattern: pattern([{ note: '---', instrumentId: null, fx: 'RET', fxValue: 0x20 }]) }, (hits) => {
-    trackerBridge.triggerEvent({ note: 'C-4', instrumentId: 0 }, 0.5, 0, undefined, 0.16, false, 0);
-    trackerBridge.scheduleStep(0, 1, 0.16, undefined, 0, false, new Set([0]), 0);
+    trackerBridge.triggerEvent({ note: 'C-4', instrumentId: 0 }, 0.5, 0, undefined, 0.12, false, 0);
+    trackerBridge.scheduleStep(0, 1, 0.12, undefined, 0, false, new Set([0]), 0);
     assert.deepEqual(hits.map((hit) => +hit.scheduledTime.toFixed(4)), [0.5, 1.04], 'the ringing note re-hits once, 2 ticks in');
   });
   const table = { tableTic: 8, table: { start: 'trig', length: 1, steps: [row({ fx: 'RET', fxValue: 0x30 })] } };
@@ -316,7 +316,7 @@ test('old projects convert once: RND -> RNL, CHA -> FX3 X F, NTH -> FX1 0Y, mods
   const table = now.sampler.instruments[a1].table.steps;
   assert.deepEqual([table[0].fx, table[0].fxValue, table[0].fx2, table[0].fx2Value], ['ET2', 1, 'LT1', 0], 'ET4 = second envelope; ET restarts now, LT from the top');
   assert.equal(table[1].fx2, 'RNL');
-  assert.equal(now.settings.commandSet, 'm8-v2');
+  assert.equal(now.settings.commandSet, 'm8-v3', 'all passes ran, up to the M8 tick pass (Stage 6 step 3a)');
   assert.equal(now.tracker.patterns[0].tracks[0].steps[1].tableId ?? null, null, 'no TBX in this project: no TBX 00 added');
   const again = structuredClone(now);
   projectController.importProjectJson(again);

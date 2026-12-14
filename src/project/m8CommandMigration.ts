@@ -16,8 +16,13 @@
  *   on the M8. It used to run for its own hit only, so a TBX 00 goes on the next step of the phrase
  *   when that step has no TBX of its own.
  *
+ * - M8 ticks (third pass, 'm8-v3', Stage 6 step 3a): every tick value counts 6 per step instead
+ *   of 8, so it is scaled by 6/8 and rounded (migrateToM8Ticks).
+ *
  * Cells are moved, never dropped. Things that can't be kept exactly are listed in `notes`.
  */
+
+import { m8TicksFromOld } from '../tracker/timingGrid';
 
 interface ModSlotLike {
   type: string;
@@ -208,6 +213,133 @@ export function holdTbxStops(state: Pick<StateLike, 'tracker'>): boolean {
         }
       }
     }
+  }
+  return changed;
+}
+
+/** Cell commands whose whole value is a tick count. */
+const TICK_CODES: ReadonlySet<string> = new Set(['DEL', 'KIL', 'NOFF', 'PSL']);
+
+interface FlowLike {
+  code: string;
+  value: number;
+}
+
+interface TickRowLike extends CellsLike {
+  flow?: FlowLike;
+  fx1Flow?: FlowLike;
+  fx2Flow?: FlowLike;
+  fx3Flow?: FlowLike;
+}
+
+interface TickModSlotLike {
+  attackTicks?: number;
+  holdTicks?: number;
+  decayTicks?: number;
+  releaseTicks?: number;
+  lfoPeriodTicks?: number;
+}
+
+export interface TickStateLike {
+  settings: { sidechain?: { hold: number; release: number; offset: number } };
+  sampler: { instruments: { tableTic?: number; modSlots: TickModSlotLike[]; table: { steps: TickRowLike[] } | null }[] };
+  tracker: {
+    patterns: { tracks: { steps: (CellsLike & { events?: CellsLike[] })[] }[] }[];
+    tables?: { steps: TickRowLike[] }[];
+  };
+}
+
+/** RET XY: Y is the re-hit gap in ticks; with Y = 0, X is the wait before the single re-hit. */
+function m8Ret(value: number): number {
+  const x = (value >> 4) & 0xf;
+  const y = value & 0xf;
+  if (y > 0) return (x << 4) | Math.min(15, m8TicksFromOld(y));
+  return (Math.min(15, m8TicksFromOld(x)) << 4) | 0;
+}
+
+function tickCells(cells: CellsLike): boolean {
+  let changed = false;
+  const lanes = readLanes(cells).map(([code, value]): Lane => {
+    if (typeof code !== 'string' || typeof value !== 'number' || !Number.isFinite(value)) return [code, value];
+    let next = value;
+    if (TICK_CODES.has(code)) next = Math.min(255, m8TicksFromOld(value));
+    else if (code === 'RET') next = m8Ret(Math.round(value) & 0xff);
+    if (next !== value) changed = true;
+    return [code, next];
+  });
+  if (changed) writeLanes(cells, lanes);
+  return changed;
+}
+
+/** TIC in a table's FLOW or column flow: ticks per row, at least 1. */
+function tickFlow(flow: FlowLike | undefined): boolean {
+  if (!flow || flow.code !== 'TIC' || typeof flow.value !== 'number') return false;
+  const next = Math.max(1, Math.min(254, m8TicksFromOld(flow.value)));
+  if (next === flow.value) return false;
+  flow.value = next;
+  return true;
+}
+
+function tickRow(row: TickRowLike): boolean {
+  let changed = tickCells(row);
+  for (const flow of [row.flow, row.fx1Flow, row.fx2Flow, row.fx3Flow]) if (tickFlow(flow)) changed = true;
+  return changed;
+}
+
+/**
+ * Stage 6 step 3a ('m8-v3'): every saved tick value moves from 8 per step to the M8's 6 per step,
+ * x 6/8 rounded to the nearest tick (owner rule 2026-12-12). Values that were multiples of 4 stay
+ * exact; others move by less than half a tick. Covers DEL, KIL, NOFF, PSL and RET in phrases and
+ * tables, table TIC (sound TIC and flow cells), MOD envelope and LFO ticks, and the sidechain's
+ * HOLD / RELEASE / OFFSET. SUB is left for step 3c (MTT).
+ */
+export function migrateToM8Ticks(state: TickStateLike): boolean {
+  let changed = false;
+  const sidechain = state.settings.sidechain;
+  if (sidechain && typeof sidechain.hold === 'number' && typeof sidechain.release === 'number' && typeof sidechain.offset === 'number') {
+    const next = {
+      hold: Math.min(255, m8TicksFromOld(sidechain.hold)),
+      release: Math.max(1, Math.min(255, m8TicksFromOld(sidechain.release))),
+      offset: Math.max(-6, Math.min(6, m8TicksFromOld(sidechain.offset))),
+    };
+    if (next.hold !== sidechain.hold || next.release !== sidechain.release || next.offset !== sidechain.offset) {
+      Object.assign(sidechain, next);
+      changed = true;
+    }
+  }
+  for (const pattern of state.tracker?.patterns ?? []) {
+    for (const track of pattern.tracks ?? []) {
+      for (const step of track.steps ?? []) {
+        if (!step) continue;
+        if (tickCells(step)) changed = true;
+        for (const event of step.events ?? []) if (tickCells(event)) changed = true;
+      }
+    }
+  }
+  for (const instrument of state.sampler?.instruments ?? []) {
+    if (!instrument) continue;
+    if (typeof instrument.tableTic === 'number') {
+      const tic = Math.max(1, Math.min(254, m8TicksFromOld(instrument.tableTic)));
+      if (tic !== instrument.tableTic) {
+        instrument.tableTic = tic;
+        changed = true;
+      }
+    }
+    for (const slot of instrument.modSlots ?? []) {
+      for (const key of ['attackTicks', 'holdTicks', 'decayTicks', 'releaseTicks', 'lfoPeriodTicks'] as const) {
+        const value = slot[key];
+        if (typeof value !== 'number') continue;
+        const next = key === 'lfoPeriodTicks' ? Math.max(1, m8TicksFromOld(value)) : m8TicksFromOld(value);
+        if (next !== value) {
+          slot[key] = next;
+          changed = true;
+        }
+      }
+    }
+    for (const row of instrument.table?.steps ?? []) if (row && tickRow(row)) changed = true;
+  }
+  for (const table of state.tracker?.tables ?? []) {
+    for (const row of table.steps ?? []) if (row && tickRow(row)) changed = true;
   }
   return changed;
 }

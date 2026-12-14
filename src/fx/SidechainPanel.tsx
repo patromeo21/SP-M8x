@@ -16,8 +16,8 @@ type NumberKey = 'depth' | 'attack' | 'hold' | 'release' | 'shape';
 const KNOBS: readonly { key: NumberKey; label: string; help: string; readout: (v: number) => string }[] = [
   { key: 'depth', label: 'DEPTH', help: 'How far the targets dip: 00 none, FF silent at the bottom.', readout: (v) => `${Math.round((v / 255) * 100)}%` },
   { key: 'attack', label: 'ATTACK', help: 'How fast the dip reaches the bottom.', readout: (v) => `${((v / 255) * SIDECHAIN_MAX_ATTACK_SECONDS * 1000).toFixed(1)} ms` },
-  { key: 'hold', label: 'HOLD', help: 'Ticks the targets stay down (8 ticks = 1 step).', readout: (v) => `${(v / SIDECHAIN_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '')} st` },
-  { key: 'release', label: 'RELEASE', help: 'Ticks to come back up (8 ticks = 1 step, 20 = 1 beat).', readout: (v) => `${(v / SIDECHAIN_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '')} st` },
+  { key: 'hold', label: 'HOLD', help: 'Ticks the targets stay down (6 ticks = 1 step).', readout: (v) => `${(v / SIDECHAIN_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '')} st` },
+  { key: 'release', label: 'RELEASE', help: 'Ticks to come back up (6 ticks = 1 step, 18 = 1 beat).', readout: (v) => `${(v / SIDECHAIN_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '')} st` },
   { key: 'shape', label: 'SHAPE', help: 'Release curve: 00 snappy pump, 80 straight, FF slow swell.', readout: (v) => (v < 0x60 ? 'SNAPPY' : v > 0xA0 ? 'SWELL' : 'LINEAR') },
 ];
 

@@ -22,11 +22,11 @@ const settings = (changes = {}) => ({ ...sc.freshSidechain(), ...changes });
 
 test('timing follows tempo; depth scales with velocity; shape bends the release', () => {
   const tick = sc.sidechainTickSeconds(120);
-  assert.equal(tick, 0.125 / 8, '8 ticks per 16th step at 120 BPM');
-  const timing = sc.sidechainTiming(settings({ attack: 255, hold: 8, release: 16, offset: -2 }), 120);
+  assert.equal(tick, 0.125 / 6, '6 M8 ticks per 16th step at 120 BPM (Stage 6 step 3a; was 8)');
+  const timing = sc.sidechainTiming(settings({ attack: 255, hold: 6, release: 12, offset: -2 }), 120);
   assert.equal(timing.attack, 0.05);
-  assert.equal(timing.hold, 0.125, 'HOLD 08 = 1 step');
-  assert.equal(timing.release, 0.25, 'RELEASE 10 = 2 steps');
+  assert.equal(timing.hold, 0.125, 'HOLD 06 = 1 step');
+  assert.equal(timing.release, 0.25, 'RELEASE 0C = 2 steps');
   assert.equal(timing.offset, -2 * tick, 'OFFSET -2 dips two ticks early');
   assert.equal(sc.sidechainAmount(settings({ depth: 255 }), 0.5), 0.5, 'VEL on: half velocity, half depth');
   assert.equal(sc.sidechainAmount(settings({ depth: 255, vel: false }), 0.5), 1, 'VEL off: full depth');
@@ -133,7 +133,7 @@ test('projects: sidechain loads off by default, clamps, and edits skip undo', as
   odd.settings.sidechain = { ...sc.freshSidechain(), depth: 999, offset: -20, release: 0, sourcePad: 'Z9' };
   projectController.importProjectJson(odd);
   const fixed = projectController.getSidechain();
-  assert.deepEqual([fixed.depth, fixed.offset, fixed.release, fixed.sourcePad], [255, -8, 1, 'A1'], 'clamped');
+  assert.deepEqual([fixed.depth, fixed.offset, fixed.release, fixed.sourcePad], [255, -6, 1, 'A1'], 'clamped (OFFSET reaches one step either way: 6 M8 ticks)');
   const broken = structuredClone(projectController.getState());
   broken.settings.sidechain = { sourceKind: 'pad' };
   projectController.importProjectJson(broken);
