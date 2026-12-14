@@ -653,6 +653,24 @@ export class TrackerBridge {
     return groove;
   }
 
+  /** GRV played on a track's latest step (step 3b-2), until the transport takes it. */
+  private trackGrooves = new Map<number, number>();
+
+  takeTrackGroove(trackId: number): number | undefined {
+    const groove = this.trackGrooves.get(trackId);
+    this.trackGrooves.delete(trackId);
+    return groove;
+  }
+
+  /** RMX played on the latest step(s), left to right, until the transport takes them (step 3b-2). */
+  private remixes: { track: number; x: number; y: number }[] = [];
+
+  takeRemixes(): { track: number; x: number; y: number }[] {
+    const taken = this.remixes;
+    this.remixes = [];
+    return taken;
+  }
+
   /** RND (M8 alignment): the last command each lane of a track played; cleared when the transport starts. */
   private laneMemories = new Map<number, LaneMemory>();
 
@@ -671,6 +689,8 @@ export class TrackerBridge {
     this.hops.clear();
     this.heldTbx.clear();
     this.pendingGroove = undefined;
+    this.trackGrooves.clear();
+    this.remixes = [];
   }
 
   /**
@@ -725,6 +745,8 @@ export class TrackerBridge {
     /** M8 alignment: each track's own row and loop (phrase HOP moves them); unset = stepIndex / pass. */
     trackRows?: readonly number[],
     trackPasses?: readonly number[],
+    /** A track on its own groove clock (GRV): DJFX LOOPER repeats on the song clock keep going. */
+    ownClock = false,
   ): void {
     const state = projectController.getState();
     const pattern =
@@ -734,7 +756,7 @@ export class TrackerBridge {
     const effectiveDuration =
       typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0.125;
     // T2c: no tick repeats this step (RMX let go, a step mode, or stopped): drop the repeat voices.
-    if (!rmxScope?.hitTicks) this.clearRmxRepeats();
+    if (!rmxScope?.hitTicks && !ownClock) this.clearRmxRepeats();
 
     // T3b: delay commands on this step, across tracks; the first track wins per setting.
     let stepSendFx: SendFxChange | undefined;
@@ -791,6 +813,18 @@ export class TrackerBridge {
       if (typeof step.tableId !== 'number' || step.tableId === 0) step = { ...step, tableId: this.heldTbx.get(track.id) ?? null };
       // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
       step = applyRandomLeft(applyRandomReplay(step, this.laneMemoryFor(track.id), random), random);
+      // GRV and RMX (step 3b-2) read the cells after RND / RNL, so a random restart row works.
+      if (!inRmxRange) {
+        const cells: readonly [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
+        const byte = (raw: unknown) => (typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0);
+        const grv = cells.find(([code]) => code === 'GRV');
+        if (grv) this.trackGrooves.set(track.id, Math.min(GROOVE_COUNT - 1, byte(grv[1])));
+        const rmxCell = cells.find(([code]) => code === 'RMX');
+        if (rmxCell) {
+          const value = byte(rmxCell[1]);
+          this.remixes.push({ track: track.id, x: value >> 4, y: value & 0x0f });
+        }
+      }
       const hitRandom = firstLaneRandomLeft(step);
       if (hitRandom !== undefined && hit) {
         step = this.randomisedHit(step, hitRandom, random, true);

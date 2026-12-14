@@ -18,6 +18,7 @@ import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
+import { trackerEngine } from './trackerEngine';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, showHelpMessage } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
@@ -158,6 +159,10 @@ export function PhraseTableEditor({
   const selectedFree = typeof tableView === 'number' ? tables.find((item) => item.id === tableView) : undefined;
   void tableId;
   const populatedPads = useMemo(() => Object.values(slots).filter((slot) => Boolean(slot.sampleKey || slot.buffer)), [slots]);
+  // Each track's own row while playing (GRV drift, HOP, RMX, step 3b-2): the cursor follows the track on screen.
+  const [trackRow, setTrackRow] = useState(-1);
+  useEffect(() => trackerEngine.subscribeTrackRows((rows) => setTrackRow(rows[trackIndex] ?? -1)), [trackIndex]);
+  const cursorStep = transportPlaying && trackRow >= 0 ? trackRow : activeStep;
 
   const handleFocusPhraseStepPad = (stepIndex: number, padId: string | null) => {
     setFocusedPhraseStepIndex(stepIndex);
@@ -313,7 +318,7 @@ export function PhraseTableEditor({
         <PhraseRows
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
-          activeStep={activeStep} playing={transportPlaying} delayedSteps={delayedSteps}
+          activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad}
         />

@@ -29,7 +29,8 @@ type PendingControl = { effect: ControlEffect; slot: MacroFxControl; value: numb
 
 const triggers: { effect: Trigger; label: string }[] = [
   { effect: 'filterDrive', label: 'DJ FILTER' },
-  { effect: 'rmx', label: 'RMX' },
+  // DJFX LOOPER (SP-404's name; was RMX until 2026-12-14, when RMX became the M8 re-sync command). Live-only.
+  { effect: 'rmx', label: 'DJFX LOOPER' },
   { effect: 'lofi', label: 'LO-FI' },
   { effect: 'chorus', label: 'CHORUS' },
   { effect: 'mute', label: 'PUNCH-MUTE' },
@@ -345,12 +346,12 @@ export function FxStrip() {
             })}
           </div>
         </div>
-        <div className="macro-presets" aria-label="RMX repeat length">
+        <div className="macro-presets" aria-label="DJFX LOOPER length">
           {RMX_MODES.map((value) => (
             <button
               type="button"
               key={String(value)}
-              aria-label={`RMX ${rmxModeLabel(value)}: ${rmxModeHelp(value)}`}
+              aria-label={`DJFX LOOPER ${rmxModeLabel(value)}: ${rmxModeHelp(value)}`}
               title={rmxModeHelp(value)}
               aria-pressed={length === value}
               disabled={pressed.some((held) => held.effect === 'rmx')}

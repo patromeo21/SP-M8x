@@ -489,7 +489,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const patternIndex = state.settings.activePatternIndex;
       if (state.tracker.patterns[patternIndex]) {
         const trackIndex = projectController.recordTrackForPad(padId);
-        const pos = trackerEngine.recordPosition(captureTime ?? context?.currentTime ?? 0);
+        const pos = trackerEngine.recordPosition(captureTime ?? context?.currentTime ?? 0, trackIndex);
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
         const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
         setLiveEraseState(projectController.getLiveEraseState());
@@ -504,7 +504,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     const gated = heldMode === 'gate' || heldMode === 'legato';
     const release = padBank.triggerPad(padId, (time) => {
       if (!recordingRef.current) return;
-      const position = trackerEngine.recordPosition(captureTime ?? time);
+      // A track on its own groove (GRV) records onto its own rows.
+      const position = trackerEngine.recordPosition(captureTime ?? time, projectController.recordTrackForPad(padId));
       if (!position) return;
       const instrumentId = padIdToInstrumentId(padId);
       if (instrumentId === null) return;
@@ -581,7 +582,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const time = currentContext && releasePointerTime !== undefined && Number.isFinite(releasePointerTime)
         ? currentContext.currentTime + (releasePointerTime - performance.now()) / 1000 : currentContext?.currentTime;
       if (time === undefined) return;
-      const position = trackerEngine.recordPosition(time);
+      const position = trackerEngine.recordPosition(time, captured.track);
       if (!position || position.patternIndex !== captured.patternIndex) return;
       projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
     };

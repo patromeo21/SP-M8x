@@ -90,9 +90,9 @@ export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'RNL' | 'SED';
 const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
 /** Phrase HOP (M8 alignment): after its step the track jumps to row XX of the next loop; FF stops it. */
-/** Phrase flow cells: HOP, and GGR (song groove switch, step 3b-1). */
-export type FlowCellCode = 'HOP' | 'GGR';
-const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR';
+/** Phrase flow cells: HOP, GGR (song groove, step 3b-1), GRV (a track's groove) and RMX (M8 re-sync, step 3b-2). */
+export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX';
+const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX';
 /** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
 export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
 const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
