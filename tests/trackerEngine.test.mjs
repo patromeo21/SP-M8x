@@ -2,38 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
-import { GRID_URL } from './helpers/timingGridModule.mjs';
+import { GRID_URL, GROOVES_URL } from './helpers/timingGridModule.mjs';
 
 const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 
-const grooveSource = ts.transpileModule(
-  await readFile(new URL('../src/tracker/groovePresets.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-).outputText;
-
-test('groove presets produce the expected slots without overwriting the target tail', async () => {
-  const { GROOVE_PRESETS, isGroovePreset, getGrooveSlots, getGrooveDelayedSteps, getGrooveMetronomePulses, writeGrooveSlots } =
-    await import(moduleUrl(grooveSource));
-  const patterns = [[8, 8, 8, 8], [9, 7, 9, 7], [10, 6, 10, 6], [11, 5, 11, 5], [12, 4, 12, 4], [9, 9, 7, 7]];
-  assert.equal(isGroovePreset('9-8'), false);
-  for (const [index, preset] of GROOVE_PRESETS.entries()) {
-    assert.equal(isGroovePreset(preset), true);
-    assert.deepEqual([...getGrooveSlots(preset)], Array.from({ length: 16 }, (_, step) => patterns[index][step % 4]));
-    const target = new Uint8Array(8).fill(99);
-    writeGrooveSlots(preset, target, 5);
-    assert.deepEqual([...target], [...patterns[index], patterns[index][0], 99, 99, 99]);
-    assert.deepEqual([...getGrooveSlots(preset, 3)], patterns[index].slice(0, 3));
-    assert.deepEqual(getGrooveMetronomePulses(preset), [
-      { step: 0, downbeat: true },
-      { step: 4, downbeat: false },
-      { step: 8, downbeat: false },
-      { step: 12, downbeat: false },
-    ]);
-    assert.deepEqual(getGrooveDelayedSteps(preset).slice(0, 4),
-      index === 0 ? [false, false, false, false] :
-        index === 5 ? [false, true, true, true] : [false, true, false, true]);
-  }
-});
+// The groove presets test went with the presets (Stage 6 step 3b-1, owner: no groove presets of any kind);
+// M8 grooves are covered in tests/grooves.test.mjs.
 
 test('lookahead schedules on the audio clock, records microtiming and cancels future notes', async () => {
   const calls = [];
@@ -98,7 +72,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
       { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
     ).outputText
       .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.trackerTestBridge;')}'`)
-      .replace("'./groovePresets'", `'${moduleUrl(grooveSource)}'`)
+      .replace("'./grooves'", `'${GROOVES_URL}'`)
       .replace("'./timingGrid'", `'${GRID_URL}'`)
       .replace("'./trigEvaluator'", `'${moduleUrl(trigSource)}'`)
       .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.trackerTestAudio;')}'`)
@@ -154,10 +128,17 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     assert.equal(cancelled, 1);
     assert.equal(tracker.recordPosition(20), null);
 
+    // M8 grooves (Stage 6 step 3b-1) replace the presets: the song groove 01 = 07 05 (58% swing) stands
+    // in for the old 9-7 preset (8 eighths a step can't be written in M8 ticks).
+    const plainState = globalThis.trackerTestProject.getState;
+    const withGroove = (rows) => () => {
+      const state = plainState();
+      return { ...state, settings: { ...state.settings, defaultGroove: 1, grooves: [[6, 6], rows] } };
+    };
+    globalThis.trackerTestProject.getState = withGroove([7, 5]);
     const grooveTracker = new TrackerEngine(120);
     await grooveTracker.start();
-    grooveTracker.setGroovePreset('9-7');
-    const longStepDuration = 9 * 60 / 120 / 32;
+    const longStepDuration = 7 * 60 / 120 / 24;
     assert.deepEqual(
       grooveTracker.recordPosition(grooveTracker.startTime + longStepDuration * 0.7),
       { step: 1, subTickOffset: -3, patternIndex: 0 },
@@ -174,19 +155,22 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
         id, steps: Array.from({ length: 64 }, () => ({})),
       })) }] },
     });
-    const { GROOVE_PRESETS, getGrooveSlots } = await import(moduleUrl(grooveSource));
-    for (const preset of GROOVE_PRESETS) {
+    const longState = globalThis.trackerTestProject.getState;
+    for (const rows of [[6, 6], [7, 5], [8, 4], [9, 3], [7, 7, 5, 5]]) {
+      const preset = rows.map((value) => value.toString(16).padStart(2, '0')).join(' ');
+      globalThis.trackerTestProject.getState = () => {
+        const state = longState();
+        return { ...state, settings: { ...state.settings, defaultGroove: 1, grooves: [[6, 6], rows] } };
+      };
       const positions = [];
       const clock = new TrackerEngine(120);
-      clock.setGroovePreset(preset);
       clock.setCallbacks(() => {}, () => {}, undefined, (step, subtick) => positions.push([step, subtick]));
       context.currentTime = 100;
       await clock.start();
       const start = clock.startTime;
-      const slots = getGrooveSlots(preset);
       let elapsed = 0;
       for (let step = 0; step < 64; step++) {
-        const duration = slots[step % 16] / 32 * 0.5;
+        const duration = rows[step % rows.length] / 24 * 0.5;
         context.currentTime = start + elapsed + duration * 0.3;
         clock.tick();
         assert.deepEqual(positions.at(-1), [step, 2], `${preset} step ${step}`);

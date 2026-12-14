@@ -3,16 +3,8 @@ import { audioEngine } from '../audio/audioEngine';
 import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode, RMX_TICKS_PER_STEP, type FxBus, type RmxMode } from '../fx/fxEngine';
 import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
-import {
-  getGrooveMetronomePulses,
-  GROOVE_PRESETS,
-  type GroovePreset,
-  isGroovePreset,
-  writeGrooveSlots,
-} from './groovePresets';
-import { heardTime, POSITIONS_PER_BAR, POSITIONS_PER_SUB_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
-
-export { GROOVE_PRESETS, type GroovePreset };
+import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
+import { heardTime, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
 
 const LOOKAHEAD_SECONDS = 0.1;
 const TIMER_MS = 25;
@@ -152,14 +144,20 @@ export class TrackerEngine {
   private lastDisplayedStep = -1;
   private lastDisplayedSubtick = -1;
   private bpm: number;
-  /** Groove preset lengths in eighths of a step, as the preset writes them (presets go in step 3b). */
-  private readonly grooveTicks = new Uint8Array(BAR_STEPS);
-  /** Each step's length in engine positions (48 = straight). */
-  private readonly grooveSlots = new Uint16Array(BAR_STEPS);
-  private readonly stepDurations = new Float64Array(BAR_STEPS);
-  private readonly stepPrefix = new Float64Array(BAR_STEPS + 1);
+  /**
+   * When the transport really started (or resumed); before it nothing has a position. startTime is
+   * where step 0 would sit under the current groove and tempo, so it moves when they change.
+   */
+  private transportStart = 0;
+  /** The playing groove (M8 grooves, step 3b-1): its number and each row's length in engine positions. */
+  private grooveId = 0;
+  private grooveRows: number[] = [...STRAIGHT_GROOVE];
+  private readonly groovePositions = new Uint16Array(16);
+  /** Positions before each row of one pass, and the length of a whole pass. */
+  private readonly groovePrefix = new Float64Array(17);
+  private grooveCycle = 0;
+  private readonly grooveListeners = new Set<(id: number, rows: readonly number[]) => void>();
   private readonly positionBuffer: TransportPosition = { absoluteStep: 0, stepFraction: 0 };
-  private groovePreset: GroovePreset = '8-8';
   private metronomeEnabled = false;
   private metronomeVolume = 0.15;
   private countInActive = false;
@@ -204,14 +202,65 @@ export class TrackerEngine {
     for (let index = 0; index < MAX_SEGMENTS; index++) {
       this.segments.push({ patternIndex: 0, startStep: 0, length: BAR_STEPS });
     }
-    this.writeGroove('8-8');
-    this.rebuildTiming();
+    this.loadGrooveRows([...STRAIGHT_GROOVE]);
   }
 
-  /** Groove preset to step lengths in engine positions (each preset eighth is 6 positions). */
-  private writeGroove(preset: GroovePreset): void {
-    writeGrooveSlots(preset, this.grooveTicks);
-    for (let step = 0; step < BAR_STEPS; step++) this.grooveSlots[step] = this.grooveTicks[step] * POSITIONS_PER_SUB_TICK;
+  /** The song's grooves as saved (straight where a save has none). */
+  private savedGroove(id: number): number[] {
+    const grooves = (projectController.getState().settings as { grooves?: unknown }).grooves;
+    const rows = Array.isArray(grooves) ? grooves[id] : undefined;
+    return id > 0 && isValidGroove(rows) ? [...rows] : [...STRAIGHT_GROOVE];
+  }
+
+  private savedDefaultGroove(): number {
+    const id = (projectController.getState().settings as { defaultGroove?: unknown }).defaultGroove;
+    return typeof id === 'number' && Number.isInteger(id) && id >= 0 && id < GROOVE_COUNT ? id : 0;
+  }
+
+  private loadGrooveRows(rows: number[]): void {
+    this.grooveRows = rows;
+    this.groovePrefix[0] = 0;
+    for (let row = 0; row < rows.length; row++) {
+      this.groovePositions[row] = rows[row] * POSITIONS_PER_TICK;
+      this.groovePrefix[row + 1] = this.groovePrefix[row] + this.groovePositions[row];
+    }
+    this.grooveCycle = this.groovePrefix[rows.length];
+  }
+
+  /**
+   * Plays groove `id` from step `fromStep` on (GGR, a song groove change, or an edit to the playing
+   * groove). Steps already scheduled keep their times; the change lands on the next unscheduled step.
+   */
+  private switchGroove(id: number, fromStep: number): void {
+    const rows = this.savedGroove(id);
+    const keepTime = this.playing ? this.stepTime(fromStep) : 0;
+    this.grooveId = id;
+    this.loadGrooveRows(rows);
+    if (this.playing) this.startTime = keepTime - this.elapsedAtStep(fromStep);
+    this.grooveListeners.forEach((listener) => listener(id, rows));
+  }
+
+  /** The groove playing now (the song groove until a GGR changes it). */
+  public getGroove(): { id: number; rows: readonly number[] } {
+    return { id: this.grooveId, rows: this.grooveRows };
+  }
+
+  public subscribeGroove(listener: (id: number, rows: readonly number[]) => void): () => void {
+    this.grooveListeners.add(listener);
+    return () => { this.grooveListeners.delete(listener); };
+  }
+
+  /** A new song groove: plays from the next step while playing, or from the next PLAY. */
+  public useGroove(id: number): void {
+    if (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT) throw new RangeError('Grooves run 00-1F.');
+    this.switchGroove(id, this.playing ? this.nextStep : 0);
+  }
+
+  /** After the song's grooves or song groove change: a stopped transport shows the song groove; a
+   * playing one picks up edits to the groove it is playing from its next step. */
+  public refreshGroove(): void {
+    if (this.playing) this.switchGroove(this.grooveId, this.nextStep);
+    else this.switchGroove(this.savedDefaultGroove(), 0);
   }
 
   public setCallbacks(
@@ -230,13 +279,14 @@ export class TrackerEngine {
     if (this.playing) return;
     if (!Number.isFinite(bpm) || bpm < 40 || bpm > 300) throw new Error('Invalid tempo.');
     this.bpm = bpm;
-    this.rebuildTiming();
+    this.switchGroove(this.savedDefaultGroove(), 0);
     const generation = ++this.generation;
     const context = await audioEngine.initialize();
     if (generation !== this.generation) return;
     this.playing = true;
     this.paused = false;
-    this.startTime = context.currentTime + 0.08 + (countIn ? this.barDuration : 0);
+    this.startTime = context.currentTime + 0.08 + (countIn ? this.countInDuration : 0);
+    this.transportStart = this.startTime;
     this.countInActive = countIn;
     this.countInStartTime = context.currentTime + 0.08;
     this.countInNextClick = 0;
@@ -272,11 +322,13 @@ export class TrackerEngine {
       this.countInActive = true;
       this.countInStartTime = context.currentTime + 0.08;
       this.countInNextClick = 0;
-      this.startTime = this.countInStartTime + this.barDuration;
+      this.startTime = this.countInStartTime + this.countInDuration;
+      this.transportStart = this.startTime;
       this.nextStep = 0;
     } else {
       this.countInActive = false;
       this.startTime = context.currentTime - this.elapsedAtStep(this.heldStep, this.heldFraction);
+      this.transportStart = context.currentTime;
       this.nextStep = this.heldSubtick === 0 ? this.heldStep : this.heldStep + 1;
     }
     this.lastDisplayedStep = -1;
@@ -297,8 +349,8 @@ export class TrackerEngine {
 
   public pause(): void {
     if (!this.playing) return;
-    const now = audioEngine.getContext()?.currentTime ?? this.startTime;
-    this.pausedDuringCountIn = this.countInActive && now < this.startTime;
+    const now = audioEngine.getContext()?.currentTime ?? this.transportStart;
+    this.pausedDuringCountIn = this.countInActive && now < this.transportStart;
     const position = this.positionAtTime(now);
     if (position) {
       this.heldStep = position.absoluteStep;
@@ -381,8 +433,11 @@ export class TrackerEngine {
 
   public nextBar(afterTime: number): { time: number; bpm: number } {
     if (!this.playing) throw new Error('Start the transport before bouncing.');
-    const barIndex = Math.max(0, Math.ceil((afterTime - this.startTime) / this.barDuration));
-    return { time: this.startTime + barIndex * this.barDuration, bpm: this.bpm };
+    // The next bar line (every 16 steps) on the playing groove.
+    if (afterTime <= this.transportStart) return { time: this.transportStart, bpm: this.bpm };
+    const position = this.positionAtTime(afterTime);
+    const step = position ? position.absoluteStep + (position.stepFraction > 0 ? 1 : 0) : 0;
+    return { time: this.stepTime(Math.ceil(step / BAR_STEPS) * BAR_STEPS), bpm: this.bpm };
   }
 
   public setFillActive(active: boolean): void {
@@ -393,49 +448,23 @@ export class TrackerEngine {
     if (!Number.isFinite(bpm) || bpm < 40 || bpm > 300) throw new Error('Invalid tempo.');
     if (bpm === this.bpm) return;
     const context = audioEngine.getContext();
-    const position = this.playing && context ? this.positionAtTime(context.currentTime) : null;
+    const position = this.playing && context && context.currentTime >= this.transportStart ? this.positionAtTime(context.currentTime) : null;
     this.bpm = bpm;
-    this.rebuildTiming();
     if (position && context) {
       trackerBridge.cancelPending();
       audioEngine.cancelMetronomeClicks();
       this.startTime = context.currentTime - this.elapsedAtStep(position.absoluteStep, position.stepFraction);
+      this.transportStart = Math.min(this.transportStart, context.currentTime);
       this.nextStep = position.absoluteStep + 1;
     } else if (this.playing && this.countInActive && context) {
       audioEngine.cancelMetronomeClicks();
-      this.startTime = this.countInStartTime + this.barDuration;
+      this.startTime = this.countInStartTime + this.countInDuration;
+      this.transportStart = this.startTime;
       this.countInNextClick = Math.max(
         0,
         Math.min(4, Math.ceil(((context.currentTime - this.countInStartTime) * this.bpm) / 60)),
       );
     }
-  }
-
-  public setGroovePreset(preset: string): void {
-    if (!isGroovePreset(preset)) throw new Error('Invalid groove preset.');
-    if (preset === this.groovePreset) return;
-    const context = audioEngine.getContext();
-    const position = this.playing && context ? this.positionAtTime(context.currentTime) : null;
-    this.groovePreset = preset;
-    this.writeGroove(preset);
-    this.rebuildTiming();
-    if (position && context) {
-      trackerBridge.cancelPending();
-      audioEngine.cancelMetronomeClicks();
-      this.startTime = context.currentTime - this.elapsedAtStep(position.absoluteStep, position.stepFraction);
-      this.nextStep = position.absoluteStep + 1;
-    } else if (this.playing && this.countInActive && context) {
-      audioEngine.cancelMetronomeClicks();
-      this.startTime = this.countInStartTime + this.barDuration;
-      this.countInNextClick = Math.max(
-        0,
-        Math.min(4, Math.ceil(((context.currentTime - this.countInStartTime) * this.bpm) / 60)),
-      );
-    }
-  }
-
-  public getGroovePreset(): GroovePreset {
-    return this.groovePreset;
   }
 
   public setMetronome(enabled: boolean, volume = this.metronomeVolume): void {
@@ -446,7 +475,7 @@ export class TrackerEngine {
 
   /** Nearest step plus signed eighth-step microtiming relative to the audio clock. */
   public recordPosition(time: number): { step: number; subTickOffset: number; patternIndex: number } | null {
-    if (!this.playing || time < this.startTime) return null;
+    if (!this.playing || time < this.transportStart) return null;
     const position = this.positionAtTime(time);
     if (!position) return null;
     const nearest = position.absoluteStep + (position.stepFraction >= 0.5 ? 1 : 0);
@@ -481,7 +510,7 @@ export class TrackerEngine {
 
   public startRmx(bus: FxBus, mode: RmxMode): boolean {
     const context = audioEngine.getContext();
-    if (!this.playing || !context || context.currentTime < this.startTime) return false;
+    if (!this.playing || !context || context.currentTime < this.transportStart) return false;
     this.rmx ??= { bus, mode, anchor: 0 };
     this.rmx.bus = bus;
     this.rmx.mode = mode;
@@ -493,52 +522,64 @@ export class TrackerEngine {
     this.rmx = null;
   }
 
-  private get barDuration(): number {
-    return this.stepPrefix[BAR_STEPS];
+  /** A count-in is one bar of four straight beats, whatever the groove. */
+  private get countInDuration(): number {
+    return (4 * 60) / this.bpm;
   }
 
-  private rebuildTiming(): void {
-    this.stepPrefix[0] = 0;
-    for (let step = 0; step < BAR_STEPS; step++) {
-      // Whole-number product first, one division: keeps straight steps exact (0.125 s at 120 BPM).
-      const duration = (this.grooveSlots[step] * 4 * 60) / (this.bpm * POSITIONS_PER_BAR);
-      this.stepDurations[step] = duration;
-      this.stepPrefix[step + 1] = this.stepPrefix[step] + duration;
-    }
+  /** Engine positions from step 0 to the start of `step` (rows repeat). */
+  private positionsBefore(step: number): number {
+    const rows = this.grooveRows.length;
+    const pass = Math.floor(step / rows);
+    const row = step - pass * rows;
+    return pass * this.grooveCycle + this.groovePrefix[row];
+  }
+
+  /** Seconds for a number of engine positions: whole-number product first, one division, so
+   * straight steps stay exact (0.125 s at 120 BPM). */
+  private positionsToSeconds(positions: number): number {
+    return (positions * 4 * 60) / (this.bpm * POSITIONS_PER_BAR);
   }
 
   private elapsedAtStep(step: number, fraction = 0): number {
-    const bar = Math.floor(step / BAR_STEPS);
-    const slot = step % BAR_STEPS;
-    return bar * this.barDuration + this.stepPrefix[slot] + this.stepDurations[slot] * fraction;
+    const rows = this.grooveRows.length;
+    const row = ((step % rows) + rows) % rows;
+    return this.positionsToSeconds(this.positionsBefore(step) + this.groovePositions[row] * fraction);
   }
 
   private positionAtTime(time: number): TransportPosition | null {
-    if (time < this.startTime) return null;
-    const elapsed = time - this.startTime;
-    const bar = Math.floor(elapsed / this.barDuration);
-    const inBar = elapsed - bar * this.barDuration;
+    if (time < this.transportStart) return null;
+    const positions = ((time - this.startTime) * this.bpm * POSITIONS_PER_BAR) / (4 * 60);
+    if (positions <= 0) {
+      this.positionBuffer.absoluteStep = 0;
+      this.positionBuffer.stepFraction = 0;
+      return this.positionBuffer;
+    }
+    const rows = this.grooveRows.length;
+    const pass = Math.floor(positions / this.grooveCycle);
+    const within = positions - pass * this.grooveCycle;
     let low = 0;
-    let high = BAR_STEPS;
+    let high = rows;
     while (low + 1 < high) {
       const middle = (low + high) >>> 1;
-      if (this.stepPrefix[middle] <= inBar) low = middle;
+      if (this.groovePrefix[middle] <= within) low = middle;
       else high = middle;
     }
-    const fraction = Math.max(0, Math.min(0.999999999, (inBar - this.stepPrefix[low]) / this.stepDurations[low]));
-    this.positionBuffer.absoluteStep = bar * BAR_STEPS + low;
+    const length = this.groovePositions[low];
+    const fraction = length > 0 ? Math.max(0, Math.min(0.999999999, (within - this.groovePrefix[low]) / length)) : 0;
+    this.positionBuffer.absoluteStep = pass * rows + low;
     this.positionBuffer.stepFraction = fraction;
     return this.positionBuffer;
   }
 
   private stepTime(step: number): number {
-    const bar = Math.floor(step / BAR_STEPS);
-    const slot = step % BAR_STEPS;
-    return this.startTime + bar * this.barDuration + this.stepPrefix[slot];
+    return this.startTime + this.positionsToSeconds(this.positionsBefore(step));
   }
 
+  /** A step's length on the playing groove; 0 for a skipped step (row 00). */
   private stepDuration(step: number): number {
-    return this.stepDurations[step % BAR_STEPS];
+    const rows = this.grooveRows.length;
+    return this.positionsToSeconds(this.groovePositions[((step % rows) + rows) % rows]);
   }
 
   private scheduleCountIn(now: number, horizon: number): void {
@@ -551,7 +592,7 @@ export class TrackerEngine {
       }
       this.countInNextClick++;
     }
-    if (now >= this.startTime) this.countInActive = false;
+    if (now >= this.transportStart) this.countInActive = false;
   }
 
   /**
@@ -642,16 +683,22 @@ export class TrackerEngine {
     this.updateDisplay(heardTime(context));
     const currentPosition = this.positionAtTime(now);
 
-    const currentDuration = currentPosition ? this.stepDuration(currentPosition.absoluteStep) : this.stepDurations[0];
+    const currentDuration = currentPosition ? this.stepDuration(currentPosition.absoluteStep) : this.stepDuration(0);
     const horizon = now + LOOKAHEAD_SECONDS + currentDuration / 2;
     this.scheduleCountIn(now, horizon);
-    const metronomePulses = this.metronomeEnabled ? getGrooveMetronomePulses(this.groovePreset) : [];
     if (currentPosition && this.nextStep < currentPosition.absoluteStep) this.nextStep = currentPosition.absoluteStep;
     while (this.stepTime(this.nextStep) < horizon) {
       const scheduledStep = this.nextStep;
       const stepTime = this.stepTime(scheduledStep);
       const duration = this.stepDuration(scheduledStep);
-      if (stepTime + duration / 2 >= now) {
+      // A skipped step (groove row 00) takes no time and plays nothing; its tracks still move on.
+      if (duration === 0) {
+        if (this.trackClockStep === scheduledStep) {
+          const segment = this.segmentAt(scheduledStep);
+          if (segment) this.advanceTracks(segment.length);
+          this.trackClockStep = scheduledStep + 1;
+        }
+      } else if (stepTime + duration / 2 >= now) {
         let boundary = false;
         if (this.queuedPattern !== null && scheduledStep > 0 && scheduledStep % BAR_STEPS === 0) {
           const index = this.queuedPattern;
@@ -747,13 +794,12 @@ export class TrackerEngine {
         );
         this.advanceTracks(segment.length);
         this.trackClockStep = scheduledStep + 1;
-        if (this.metronomeEnabled) {
-          const stepInBar = scheduledStep % BAR_STEPS;
-          const matchingPulses = metronomePulses.filter((pulse) => pulse.step === stepInBar);
-          for (const pulse of matchingPulses) {
-            const clickVolume = pulse.subAccent ? this.metronomeVolume * 0.72 : this.metronomeVolume;
-            audioEngine.scheduleMetronomeClick(stepTime, clickVolume, pulse.downbeat);
-          }
+        // GGR on this step (first track, FX1 first): the next step plays the new groove.
+        const groove = trackerBridge.takeGroove?.();
+        if (groove !== undefined) this.switchGroove(groove, scheduledStep + 1);
+        // The click follows the song's steps: every 4th step, accented on each bar.
+        if (this.metronomeEnabled && scheduledStep % 4 === 0) {
+          audioEngine.scheduleMetronomeClick(stepTime, this.metronomeVolume, scheduledStep % BAR_STEPS === 0);
         }
       }
       this.nextStep++;

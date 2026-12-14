@@ -8,6 +8,7 @@ import { DEFAULT_SEND_DELAY, MIXER_FX_CODES, SEND_FX_CODES, isSendDelaySettings,
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
+import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
 import { holdTbxStops, migrateToM8Commands, migrateToM8Ticks } from './m8CommandMigration';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
@@ -89,8 +90,9 @@ export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'RNL' | 'SED';
 const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
 /** Phrase HOP (M8 alignment): after its step the track jumps to row XX of the next loop; FF stops it. */
-export type FlowCellCode = 'HOP';
-const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP';
+/** Phrase flow cells: HOP, and GGR (song groove switch, step 3b-1). */
+export type FlowCellCode = 'HOP' | 'GGR';
+const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR';
 /** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
 export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
 const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
@@ -240,6 +242,10 @@ export interface ProjectSettings {
   sendDelay?: SendDelaySettings;
   /** MIXER DJ filter CUT (2026-12-13): where MST's DJ filter rests, 00-FF, 80 = off. Missing = 80. */
   djFilterCut?: number;
+  /** M8 grooves (Stage 6 step 3b-1): 32 lists of 1-16 rows of ticks (00 skips). Missing = all straight. */
+  grooves?: number[][];
+  /** The song groove: what every track plays until a GGR (00-1F). Missing = 00. */
+  defaultGroove?: number;
   /** Sidechain bus 1 (Stage 5 T5); missing or malformed loads the defaults (off). */
   sidechain?: SidechainSettings;
 }
@@ -529,6 +535,16 @@ function migrateProject(state: ProjectState): boolean {
     const normalized = normalizeSendDelay(sendDelay);
     if ((['timeL', 'timeR', 'feedback', 'ret'] as const).some((key) => normalized[key] !== sendDelay[key])) changed = true;
     state.settings.sendDelay = normalized;
+  }
+  if (state.settings.grooves !== undefined) {
+    const grooves = normalizeGrooves(state.settings.grooves);
+    if (JSON.stringify(grooves) !== JSON.stringify(state.settings.grooves)) changed = true;
+    state.settings.grooves = grooves;
+  }
+  const defaultGroove = state.settings.defaultGroove;
+  if (defaultGroove !== undefined && (!Number.isInteger(defaultGroove) || defaultGroove < 0 || defaultGroove >= GROOVE_COUNT)) {
+    delete state.settings.defaultGroove;
+    changed = true;
   }
   const djFilterCut = state.settings.djFilterCut;
   if (djFilterCut !== undefined && (!Number.isInteger(djFilterCut) || djFilterCut < 0 || djFilterCut > 255)) {
@@ -1034,6 +1050,35 @@ class ProjectController {
     const current = this.getSendDelay();
     if (current[key] === value) return;
     this.state.settings.sendDelay = { ...current, [key]: value };
+    this.notify(false);
+  }
+
+  /** The song's 32 grooves (straight where none is saved). */
+  public getGrooves(): number[][] {
+    return normalizeGrooves(this.state.settings.grooves);
+  }
+
+  public getDefaultGroove(): number {
+    return this.state.settings.defaultGroove ?? 0;
+  }
+
+  /** Sets one groove's rows (step 3b-1). Groove 00 stays straight; a groove needs a step that takes time. */
+  public setGrooveRows(id: number, rows: number[]): void {
+    this.assertWritable();
+    if (!Number.isInteger(id) || id < 1 || id >= GROOVE_COUNT) throw new RangeError('Grooves 01-1F can be edited; groove 00 is always straight.');
+    if (!isValidGroove(rows)) throw new RangeError('A groove has 1-16 rows of 00-FF ticks, and at least one row above 00.');
+    const grooves = this.getGrooves();
+    grooves[id] = [...rows];
+    this.state.settings.grooves = grooves;
+    this.notify(false);
+  }
+
+  /** The song groove every track plays until a GGR. */
+  public setDefaultGroove(id: number): void {
+    this.assertWritable();
+    if (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT) throw new RangeError('Grooves run 00-1F.');
+    if (this.getDefaultGroove() === id) return;
+    this.state.settings.defaultGroove = id;
     this.notify(false);
   }
 

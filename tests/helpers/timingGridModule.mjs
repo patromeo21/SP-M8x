@@ -10,8 +10,17 @@ const source = ts.transpileModule(
 
 export const GRID_URL = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 
+// Stage 6 step 3b-1: the M8 grooves module (it imports the grid too).
+const grooves = ts.transpileModule(
+  readFileSync(new URL('../../src/tracker/grooves.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText.replace("'./timingGrid'", `'${GRID_URL}'`);
+export const GROOVES_URL = `data:text/javascript;base64,${Buffer.from(grooves).toString('base64')}`;
+
 export function withGrid(compiled) {
   return compiled
     .replace("'../tracker/timingGrid'", `'${GRID_URL}'`)
-    .replace("'./timingGrid'", `'${GRID_URL}'`);
+    .replace("'./timingGrid'", `'${GRID_URL}'`)
+    .replace("'../tracker/grooves'", `'${GROOVES_URL}'`)
+    .replace("'./grooves'", `'${GROOVES_URL}'`);
 }

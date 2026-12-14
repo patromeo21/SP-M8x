@@ -21,8 +21,7 @@ const bundle = await build({
       "export { trackerBridge } from './src/tracker/trackerBridge.ts';",
       "export { audioEngine } from './src/audio/audioEngine.ts';",
       "export { projectController } from './src/project/projectController.ts';",
-      "export { TrackerEngine, GROOVE_PRESETS } from './src/tracker/trackerEngine.ts';",
-      "export { writeGrooveSlots } from './src/tracker/groovePresets.ts';",
+      "export { TrackerEngine } from './src/tracker/trackerEngine.ts';",
       "export { TICKS_PER_STEP as INSTRUMENT_TICKS } from './src/project/instruments.ts';",
       "export { SUBTICKS_PER_STEP } from './src/tracker/tableModulation.ts';",
       "export { RMX_TICKS_PER_STEP } from './src/fx/fxEngine.ts';",
@@ -34,7 +33,7 @@ const bundle = await build({
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
 });
 const m = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
-const { trackerBridge, audioEngine, projectController, TrackerEngine, GROOVE_PRESETS, writeGrooveSlots } = m;
+const { trackerBridge, audioEngine, projectController, TrackerEngine } = m;
 
 const context = { currentTime: 10, state: 'running', sampleRate: 48000 };
 Object.assign(audioEngine, {
@@ -74,27 +73,29 @@ test('one grid: 48 positions per step, 8 per M8 tick; tick values in M8 ticks, S
   assert.ok(Math.abs(m.positionSeconds(0.144) - 0.003) < 1e-15);
 });
 
-test('nothing moves: every groove plays its steps exactly where the 8-tick engine put them', async () => {
+test('every groove plays its steps exactly on its tick lengths, across the loop wrap', async () => {
+  // Since step 3b-1 the grooves are the M8's, typed in M8 ticks (they replaced the 8-eighths presets).
   const state = projectController.getState();
   projectController.setPatternLength(state.settings.activePatternIndex, 16);
   for (const bpm of [83.4, 120, 174]) {
-    for (const preset of GROOVE_PRESETS) {
+    for (const rows of [[6, 6], [7, 5], [8, 4], [7, 7, 5, 5], [5, 5, 5, 5, 4]]) {
+      projectController.setGrooveRows(1, rows);
+      projectController.setDefaultGroove(1);
+      const preset = rows.join('-');
       const engine = new TrackerEngine(bpm);
-      engine.setGroovePreset(preset);
       const times = await scheduledTimes(engine, bpm, (240 / bpm) * 2.2);
-      const ticks = new Uint8Array(16);
-      writeGrooveSlots(preset, ticks);
       const start = times[0][1];
       let expected = start;
       for (let index = 0; index < times.length; index++) {
         const [step, time] = times[index];
         assert.equal(step, index % 16, `${preset} @ ${bpm}: steps run in order and wrap after 0F`);
         assert.ok(Math.abs(time - expected) < 1e-9, `${preset} @ ${bpm}: step ${index} at ${time}, expected ${expected}`);
-        expected += (ticks[index % 16] * 60) / bpm / 4 / 8;
+        expected += (rows[index % rows.length] * 60) / bpm / 4 / 6;
       }
       assert.ok(times.length > 32, 'more than two bars scheduled, so the loop wrap is covered');
     }
   }
+  projectController.setDefaultGroove(0);
 });
 
 test('the scheduler beat comes from a worker where there is one, and stops with the transport', async () => {

@@ -9,7 +9,9 @@ import { usePadBank, useEngineStatus } from '../sampler/usePadBank';
 import { useInputRecorder } from '../sampler/useInputRecorder';
 import { audioEngine } from '../audio/audioEngine';
 import { MasterOutput } from '../audio/MasterOutput';
-import { GROOVE_PRESETS, trackerEngine } from '../tracker/trackerEngine';
+import { trackerEngine } from '../tracker/trackerEngine';
+import { GroovePanel } from '../tracker/GroovePanel';
+import { grooveDelayedSteps } from '../tracker/grooves';
 import { trackerBridge } from '../tracker/trackerBridge';
 import { projectController, type Pattern } from '../project/projectController';
 import { PhraseTableEditor, type EditorProps } from '../tracker/PhraseTableEditor';
@@ -98,7 +100,16 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [countInEnabled, setCountInEnabled] = useState(false);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
-  const [groovePreset, setGroovePreset] = useState(trackerEngine.getGroovePreset());
+  // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
+  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows));
+  const [grooveOpen, setGrooveOpen] = useState(false);
+  const [grooveId, setGrooveId] = useState(() => trackerEngine.getGroove().id);
+  useEffect(() => trackerEngine.subscribeGroove((id, rows) => {
+    setGrooveId(id);
+    setDelayedSteps(grooveDelayedSteps(rows));
+  }), []);
+  // A stopped transport shows the song groove of whatever project is loaded.
+  useEffect(() => projectController.subscribe(() => { if (!trackerEngine.isPlaying()) trackerEngine.refreshGroove(); }), []);
   const [fillActive, setFillActive] = useState(false);
   const [playhead, setPlayhead] = useState(-1);
   const [pausedPadTarget, setPausedPadTarget] = useState<PausedPadTargetState>(() => createInitialPausedPadTargetState());
@@ -636,14 +647,14 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'phrase' ? (
           <div className="phrase-workspace">
-            <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} groovePreset={groovePreset}
+            <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
               transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
               queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
               recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
           </div>
         ) : currentTab === 'table' ? (
-          <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} groovePreset={groovePreset}
+          <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
             transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
             queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} onAuditionPad={auditionPad} />
         ) : currentTab === 'sampler' ? (
@@ -737,17 +748,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <button type="button" className="transport-control" onClick={handleTapTempo}>TAP TEMPO</button>
           <label className="flex items-center gap-1"><input aria-label="Metronome" type="checkbox" checked={metronomeEnabled} onChange={(e) => handleMetronomeChange(e.target.checked)} />CLICK</label>
           <label className="flex items-center gap-1">LEVEL<input aria-label="Metronome level" type="range" min="0" max="1" step="0.01" value={metronomeVolume} onChange={(e) => handleMetronomeChange(metronomeEnabled, Number(e.target.value))} /></label>
-          <label className="flex items-center gap-1">GROOVE
-            <select aria-label="Groove preset" value={groovePreset} className="bg-zinc-950 border border-zinc-700 text-zinc-100"
-              onChange={(e) => {
-                const preset = GROOVE_PRESETS.find((item) => item === e.target.value);
-                if (!preset) return;
-                setGroovePreset(preset);
-                trackerEngine.setGroovePreset(preset);
-              }}>
-              {GROOVE_PRESETS.map((preset) => <option key={preset} value={preset}>{preset}</option>)}
-            </select>
-          </label>
+          <button type="button" className="transport-control" title="M8 grooves: the song groove and grooves 01-1F."
+            onClick={() => setGrooveOpen(true)}>GROOVE {grooveId.toString(16).toUpperCase().padStart(2, '0')}</button>
+          {grooveOpen && <GroovePanel onClose={() => setGrooveOpen(false)} />}
           <span role="status">STEP {displayStepNumber} · SUB <SubtickNumber /></span>
           <LiveEraseSweep playing={playing} playhead={playhead} liveEraseState={liveEraseState} onErased={setLiveEraseState} />
           {paused && pausedPadTarget.isPadLocked && pausedPadTarget.lockedPadId && <span role="status" className="text-amber-300">SNAP PAD: {pausedPadTarget.lockedPadId}</span>}

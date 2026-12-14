@@ -33,7 +33,7 @@ const instruments = withGrid(compile('instruments.ts'))
 // Controller tests import projectController.ts as a data: URL, so its relative
 // imports must be rewritten to inlined data: URLs before loading.
 export function inlineProjectModules(controllerSource) {
-  return controllerSource
+  return withGrid(controllerSource)
     .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts'))}'`)
     .replace("'./stepModel'", `'${dataUrl(compile('stepModel.ts'))}'`)
     .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)

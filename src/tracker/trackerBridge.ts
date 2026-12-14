@@ -36,6 +36,7 @@ import {
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
 import { RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP } from './timingGrid';
+import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
   applyRandomLeft,
@@ -642,6 +643,16 @@ export class TrackerBridge {
     return hop;
   }
 
+  /** GGR played on the last scheduled step (first track wins), for the transport to switch grooves. */
+  private pendingGroove: number | undefined;
+
+  /** Hands the transport the GGR of the step just scheduled, once (step 3b-1). */
+  takeGroove(): number | undefined {
+    const groove = this.pendingGroove;
+    this.pendingGroove = undefined;
+    return groove;
+  }
+
   /** RND (M8 alignment): the last command each lane of a track played; cleared when the transport starts. */
   private laneMemories = new Map<number, LaneMemory>();
 
@@ -659,6 +670,7 @@ export class TrackerBridge {
     this.laneMemories.clear();
     this.hops.clear();
     this.heldTbx.clear();
+    this.pendingGroove = undefined;
   }
 
   /**
@@ -754,6 +766,12 @@ export class TrackerBridge {
         if (hopLane >= 0 && lanes[hopLane]) {
           const raw = [stored.fxValue, stored.fx2Value, stored.fx3Value][hopLane];
           this.hops.set(track.id, typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0);
+        }
+        // GGR (step 3b-1): every track to groove XX from the next step; FX1 and the first track win.
+        const grooveLane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('GGR');
+        if (grooveLane >= 0 && lanes[grooveLane] && this.pendingGroove === undefined) {
+          const raw = [stored.fxValue, stored.fx2Value, stored.fx3Value][grooveLane];
+          this.pendingGroove = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(GROOVE_COUNT - 1, Math.round(raw))) : 0;
         }
       }
       let events: unknown[] | undefined = Array.isArray(step.events)

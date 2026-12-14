@@ -13,7 +13,6 @@ const compile = async (path) => ts.transpileModule(
 test('stop-request subscribers fire when already stopped without changing stop subscribers', async () => {
   const pool = moduleUrl(await compile('../src/fx/VoiceFxPool.ts'));
   const fx = moduleUrl(withGrid(await compile('../src/fx/fxEngine.ts')).replace("'./VoiceFxPool'", `'${pool}'`));
-  const groove = moduleUrl(await compile('../src/tracker/groovePresets.ts'));
   globalThis.t2StopBridge = { cancelPending() {} };
   globalThis.t2StopAudio = { stopAllVoices() {}, cancelMetronomeClicks() {} };
   globalThis.t2StopProject = { getState: () => ({}) };
@@ -22,8 +21,7 @@ test('stop-request subscribers fire when already stopped without changing stop s
       .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.t2StopBridge;')}'`)
       .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.t2StopAudio;')}'`)
       .replace("'../fx/fxEngine'", `'${fx}'`)
-      .replace("'../project/projectController'", `'${moduleUrl('export const projectController = globalThis.t2StopProject;')}'`)
-      .replace("'./groovePresets'", `'${groove}'`);
+      .replace("'../project/projectController'", `'${moduleUrl('export const projectController = globalThis.t2StopProject;')}'`);
     const { TrackerEngine } = await import(moduleUrl(source));
     const tracker = new TrackerEngine();
     let stopRequests = 0;

@@ -234,7 +234,6 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
   const stepTypes = moduleUrl(await compile('../src/tracker/stepTypes.ts'));
   const source = withGrid(await compile('../src/tracker/trackerEngine.ts'))
     .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.m8HopBridge;')}'`)
-    .replace("'./groovePresets'", `'${moduleUrl(await compile('../src/tracker/groovePresets.ts'))}'`)
     .replace("'./trigEvaluator'", `'${moduleUrl((await compile('../src/tracker/trigEvaluator.ts')).replace("'./stepTypes'", `'${stepTypes}'`))}'`)
     .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.m8HopAudio;')}'`)
     .replace("'../fx/fxEngine'", `'${fx}'`)

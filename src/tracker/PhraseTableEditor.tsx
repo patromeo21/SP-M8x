@@ -13,7 +13,6 @@ import {
   freeTableNumber,
 } from '../project/projectController';
 import type { PadSlot } from '../sampler/usePadBank';
-import { getGrooveDelayedSteps, type GroovePreset } from './groovePresets';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
@@ -56,7 +55,8 @@ const TABLE_GRID_TEMPLATE: React.CSSProperties = {
 export interface EditorProps {
   slots: Record<string, PadSlot>;
   activeStep: number;
-  groovePreset: GroovePreset;
+  /** Steps 0-15 the playing groove starts later than straight (step 3b-1). */
+  delayedSteps: readonly boolean[];
   transportPlaying: boolean;
   transportPaused: boolean;
   transportBusy: boolean;
@@ -120,7 +120,7 @@ function listSoundTables(): { number: number; label: string }[] {
 }
 
 export function PhraseTableEditor({
-  slots, activeStep, groovePreset, transportPlaying, transportPaused,
+  slots, activeStep, delayedSteps, transportPlaying, transportPaused,
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
   recordedTakeTracks, onTrackViewed, onAuditionPad,
 }: EditorProps) {
@@ -157,7 +157,6 @@ export function PhraseTableEditor({
   const tables = projectController.getTables();
   const selectedFree = typeof tableView === 'number' ? tables.find((item) => item.id === tableView) : undefined;
   void tableId;
-  const delayedSteps = useMemo(() => getGrooveDelayedSteps(groovePreset), [groovePreset]);
   const populatedPads = useMemo(() => Object.values(slots).filter((slot) => Boolean(slot.sampleKey || slot.buffer)), [slots]);
 
   const handleFocusPhraseStepPad = (stepIndex: number, padId: string | null) => {
@@ -314,7 +313,7 @@ export function PhraseTableEditor({
         <PhraseRows
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
-          activeStep={activeStep} groovePreset={groovePreset} playing={transportPlaying} delayedSteps={delayedSteps}
+          activeStep={activeStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad}
         />
@@ -337,11 +336,11 @@ export function PhraseTableEditor({
 }
 
 function PhraseRows({
-  pattern, patternIndex, trackIndex, slots, activeStep, groovePreset, playing, delayedSteps,
+  pattern, patternIndex, trackIndex, slots, activeStep, playing, delayedSteps,
   transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
-  activeStep: number; groovePreset: GroovePreset; playing: boolean; delayedSteps: boolean[];
+  activeStep: number; playing: boolean; delayedSteps: readonly boolean[];
   transportBusy: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
 }) {
@@ -397,7 +396,7 @@ function PhraseRows({
         const occupied = Boolean(step.instrumentId !== null || (step.note && step.note !== '---'));
         const isCurrent = activeStep === index;
         const isFocusedRow = focusedStepIndex === index;
-        const isGrooveSubAccent = playing && isCurrent && groovePreset !== '8-8' && Boolean(delayedSteps[index % 16]);
+        const isGrooveSubAccent = playing && isCurrent && Boolean(delayedSteps[index % 16]);
         const fx1 = normalizeVoiceFx(step.fx);
         const fx2 = normalizeVoiceFx(step.fx2);
         const fx3 = normalizePunchFx3(step.fx3);
