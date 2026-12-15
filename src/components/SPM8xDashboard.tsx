@@ -39,6 +39,7 @@ import {
   type LivePadEraseState,
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
+import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
 export type WorkspaceTab = 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
@@ -103,6 +104,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [recOffsetMs, setRecOffsetMs] = useState<number | null>(() => savedRecordOffsetMs());
   const [calibrating, setCalibrating] = useState(false);
   const calibrationRef = useRef<{ beats: number[]; taps: number[] } | null>(null);
+  // REC QUANT (step 5b): saved on this device; 1/16 by default.
+  const [recQuant, setRecQuant] = useState<RecQuant>(() => savedRecQuant());
+  const recQuantRef = useRef<RecQuant>(recQuant);
+  recQuantRef.current = recQuant;
+  /** A recorded position snapped to REC QUANT (hits and let-go OFFs; live erase stays raw). */
+  const quantized = useCallback(<T extends { step: number; subTickOffset: number; patternIndex: number }>(position: T): T => {
+    const length = projectController.getState().tracker.patterns[position.patternIndex]?.length ?? 16;
+    return { ...position, ...quantizeRecordPosition(position.step, position.subTickOffset, length, recQuantRef.current) };
+  }, []);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
@@ -544,7 +554,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const patternIndex = state.settings.activePatternIndex;
       if (state.tracker.patterns[patternIndex]) {
         const trackIndex = projectController.recordTrackForPad(padId);
-        const pos = trackerEngine.recordPositionHeard(captureTime ?? context?.currentTime ?? 0, context ? recordOffsetSeconds(context) : 0, trackIndex);
+        const heardPos = trackerEngine.recordPositionHeard(captureTime ?? context?.currentTime ?? 0, context ? recordOffsetSeconds(context) : 0, trackIndex);
+        // Erase on the same grid the hits were recorded on (REC QUANT, step 5b).
+        const pos = heardPos ? quantized(heardPos) : null;
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
         const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
         setLiveEraseState(projectController.getLiveEraseState());
@@ -561,8 +573,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       if (!recordingRef.current) return;
       // A track on its own groove (GRV) records onto its own rows.
       // Placed where it was heard (step 5a: this device's recording offset).
-      const position = trackerEngine.recordPositionHeard(captureTime ?? time, context ? recordOffsetSeconds(context) : 0, projectController.recordTrackForPad(padId));
-      if (!position) return;
+      const heard = trackerEngine.recordPositionHeard(captureTime ?? time, context ? recordOffsetSeconds(context) : 0, projectController.recordTrackForPad(padId));
+      if (!heard) return;
+      const position = quantized(heard);
       const instrumentId = padIdToInstrumentId(padId);
       if (instrumentId === null) return;
       const padSettings = padBank.getPadSettings(padId);
@@ -638,11 +651,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const time = currentContext && releasePointerTime !== undefined && Number.isFinite(releasePointerTime)
         ? currentContext.currentTime + (releasePointerTime - performance.now()) / 1000 : currentContext?.currentTime;
       if (time === undefined) return;
-      const position = trackerEngine.recordPositionHeard(time, currentContext ? recordOffsetSeconds(currentContext) : 0, captured.track);
-      if (!position || position.patternIndex !== captured.patternIndex) return;
+      const heard = trackerEngine.recordPositionHeard(time, currentContext ? recordOffsetSeconds(currentContext) : 0, captured.track);
+      if (!heard || heard.patternIndex !== captured.patternIndex) return;
+      const position = quantized(heard);
       projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
     };
-  }, [markTakeTrack, padBank.getPadSettings, padBank.triggerPad, playhead, resolveActiveBus]);
+  }, [markTakeTrack, padBank.getPadSettings, padBank.triggerPad, playhead, quantized, resolveActiveBus]);
 
   /** Plays a pad with its table from the table window; never records. Loops and gates end after a moment. */
   const auditionPad = useCallback((padId: string) => {
@@ -769,6 +783,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport} className="transport-control text-amber-300">PAUSE</button>
           <button type="button" onClick={stopTransport} className="transport-control text-rose-300">STOP</button>
           <button type="button" aria-pressed={armed} onClick={() => setArmed(!armed)} className={`transport-control ${armed ? 'text-rose-300' : 'text-zinc-400'}`}>{armed ? 'PHRASE REC ARMED' : 'PHRASE REC'}</button>
+          {/* REC QUANT (step 5b): snaps recorded hits and let-go OFFs to the grid; follows the groove. */}
+          <label className="flex items-center gap-1 text-zinc-400">REC QUANT
+            <select aria-label="Record quantize" value={recQuant} className="bg-zinc-900 text-zinc-200 border border-zinc-700 px-1"
+              onChange={(e) => { const next = e.target.value; if (isRecQuant(next)) { setRecQuant(next); saveRecQuant(next); } }}>
+              {REC_QUANT_OPTIONS.map((option) => <option key={option} value={option}>{option === 'off' ? 'OFF' : option}</option>)}
+            </select>
+          </label>
           <button type="button" aria-pressed={liveEraseState.isEraseHeld}
             onPointerDown={() => setLiveEraseState(projectController.setLiveEraseHold(true, padBank.selectedPadId))}
             onPointerUp={() => setLiveEraseState(projectController.setLiveEraseHold(false))}
