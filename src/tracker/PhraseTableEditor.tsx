@@ -413,6 +413,9 @@ function PhraseRows({
         const fx2 = normalizeVoiceFx(step.fx2);
         const fx3 = normalizePunchFx3(step.fx3);
         const microOffset = clampSubtickOffset(step.subTickOffset);
+        // MTT works on any row with something in it (Stage 6 step 4): a hit, OFF, a bare note or FX.
+        const rowUsed = Boolean(padId) || (typeof step.note === 'string' && step.note.trim() !== '' && step.note !== '---')
+          || [step.fx, step.fx2, step.fx3].some((code) => typeof code === 'string' && code !== '');
         const stackSummary = step.events && step.events.length > 1
           ? step.events.slice(0, 2).map((ev) => instrumentIdToPadId(ev.instrumentId ?? ev.padId) ?? '?').join('/')
           : stackedPadIds.slice(0, 2).join('/');
@@ -475,7 +478,7 @@ function PhraseRows({
               onClick={(e) => e.stopPropagation()}>
               <NudgeValue label={`Step ${index + 1} MTT`} value={microOffset} min={MTT_EARLIEST} max={MTT_LATEST} defaultValue={0} digits={2}
                 format={mttHex} parse={parseMtt} valueClassName={mttTone(microOffset)} fineDrag
-                disabled={!padId}
+                disabled={!rowUsed}
                 // The step saves once, on release, so a drag is one undo step.
                 onChange={() => undefined}
                 onEditEnd={(value) => applyMicroOffset(index, value)} />

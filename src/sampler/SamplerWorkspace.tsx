@@ -32,6 +32,9 @@ export interface SamplerWorkspaceProps {
   pad?: PadSlot;
 }
 
+/** DECAY switched on from a short decay starts at half a second, so the sample doesn't vanish at once. */
+const DECAY_SWITCH_ON_SECONDS = 0.5;
+
 function getSliceCountFromMarkers(markers: readonly number[] | undefined): number {
   if (!Array.isArray(markers) || markers.length < 2) return 0;
   return markers.length - 1;
@@ -82,6 +85,9 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   const activeAhdsr: AHDSRParams = normalizeAHDSR(
     selectedInstrument?.adsr ?? projectController.getPadAdsr(selectedPadId),
   );
+
+  // Simple envelope (Stage 6 step 4): DECAY is on when the sound fades (sustain below full).
+  const decayOn = activeAhdsr.sustainLevel < 1;
 
   // The envelope lives on the instrument; every note reads it from there (Stage 4.1c).
   const updateAhdsr = useCallback(
@@ -389,7 +395,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             aria-expanded={ahdsrOpen}
             onClick={() => setAhdsrOpen((open) => !open)}
           >
-            AHDSR
+            ENV
           </button>
           <button
             type="button"
@@ -557,79 +563,85 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           </div>
         )}
         {ahdsrOpen && (
+          // Simple sample envelope (Stage 6 step 4, owner 2026-12-14): ATTACK, DECAY and RELEASE only,
+          // SP-404 style. DECAY off: the sample plays at full level until OFF, let-go or its end.
+          // DECAY on: it fades to silence over the DECAY time (sustain 0). HOLD stays 0 and is hidden;
+          // sustain is set by the DECAY switch. Saved envelopes keep sounding the same.
           <div
-            className="ahdsr-drawer grid grid-cols-6 gap-2 p-2 rounded border border-zinc-800 bg-zinc-950/90 text-[10px]"
+            className="ahdsr-drawer flex flex-col gap-2 p-2 rounded border border-zinc-800 bg-zinc-950/90 text-[10px]"
             aria-label="Pad AHDSR envelope controls"
           >
-            <label className="flex flex-col gap-1">
-              <span className="flex items-center justify-between gap-1">ATK {Math.round(activeAhdsr.attackTime * 1000)}ms <RangeNudge label="Envelope attackTime" value={activeAhdsr.attackTime} min={0} max={2} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.attackTime} onChange={(value) => updateAhdsr({ attackTime: value })} /></span>
-              <input
-                aria-label="Envelope attack time"
-                type="range"
-                min="0"
-                max="2"
-                step="0.005"
-                value={activeAhdsr.attackTime}
-                onChange={(event) => updateAhdsr({ attackTime: Number(event.target.value) })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="flex items-center justify-between gap-1">HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms <RangeNudge label="Envelope holdTime" value={activeAhdsr.holdTime} min={0} max={2} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.holdTime} onChange={(value) => updateAhdsr({ holdTime: value })} /></span>
-              <input
-                aria-label="Envelope hold time"
-                type="range"
-                min="0"
-                max="2"
-                step="0.005"
-                value={activeAhdsr.holdTime}
-                onChange={(event) => updateAhdsr({ holdTime: Number(event.target.value) })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="flex items-center justify-between gap-1">DEC {Math.round(activeAhdsr.decayTime * 1000)}ms <RangeNudge label="Envelope decayTime" value={activeAhdsr.decayTime} min={0.005} max={3} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.decayTime} onChange={(value) => updateAhdsr({ decayTime: value })} /></span>
-              <input
-                aria-label="Envelope decay time"
-                type="range"
-                min="0.005"
-                max="3"
-                step="0.005"
-                value={activeAhdsr.decayTime}
-                onChange={(event) => updateAhdsr({ decayTime: Number(event.target.value) })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="flex items-center justify-between gap-1">SUS {Math.round(activeAhdsr.sustainLevel * 100)}% <RangeNudge label="Envelope sustainLevel" value={activeAhdsr.sustainLevel} min={0} max={1} step={0.01} defaultValue={DEFAULT_AHDSR_PARAMS.sustainLevel} onChange={(value) => updateAhdsr({ sustainLevel: value })} /></span>
-              <input
-                aria-label="Envelope sustain level"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={activeAhdsr.sustainLevel}
-                onChange={(event) => updateAhdsr({ sustainLevel: Number(event.target.value) })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="flex items-center justify-between gap-1">REL {Math.round(activeAhdsr.releaseTime * 1000)}ms <RangeNudge label="Envelope releaseTime" value={activeAhdsr.releaseTime} min={0.005} max={3} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.releaseTime} onChange={(value) => updateAhdsr({ releaseTime: value })} /></span>
-              <input
-                aria-label="Envelope release time"
-                type="range"
-                min="0.005"
-                max="3"
-                step="0.005"
-                value={activeAhdsr.releaseTime}
-                onChange={(event) => updateAhdsr({ releaseTime: Number(event.target.value) })}
-              />
-            </label>
-            <div className="flex items-center justify-end">
-              <button
-                type="button"
-                aria-label="Reset AHDSR envelope to default"
-                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
-                onClick={() => resetPadAdsr(selectedPadId, 'manual-reset')}
-              >
-                RESET
-              </button>
+            <div className="flex items-center justify-between gap-2 text-zinc-400" aria-label="Envelope pad">
+              <span>
+                ENVELOPE · {multiActive && multiPadIds.length > 1 ? `MULTI ${multiPadIds.length} pads` : selectedPadId}
+                {!multiActive && padLinks[selectedPadId] ? ` (shared with ${padLinks[selectedPadId]})` : ''}
+              </span>
+              {activeAhdsr.holdTime > 0 && (
+                <span className="text-amber-300" aria-label="Saved hold">saved HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms · RESET clears it</span>
+              )}
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="flex items-center justify-between gap-1">ATTACK {Math.round(activeAhdsr.attackTime * 1000)}ms <RangeNudge label="Envelope attackTime" value={activeAhdsr.attackTime} min={0} max={2} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.attackTime} onChange={(value) => updateAhdsr({ attackTime: value })} /></span>
+                <input
+                  aria-label="Envelope attack time"
+                  type="range"
+                  min="0"
+                  max="2"
+                  step="0.005"
+                  value={activeAhdsr.attackTime}
+                  onChange={(event) => updateAhdsr({ attackTime: Number(event.target.value) })}
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={decayOn}
+                    aria-label="Envelope decay on or off"
+                    className={`rounded border px-1 ${decayOn ? 'border-cyan-400 text-cyan-200' : 'border-zinc-700 text-zinc-400'}`}
+                    onClick={() => updateAhdsr(decayOn
+                      ? { sustainLevel: 1 }
+                      : { sustainLevel: 0, decayTime: Math.max(activeAhdsr.decayTime, DECAY_SWITCH_ON_SECONDS) })}
+                  >
+                    DECAY {decayOn ? 'ON' : 'OFF'}
+                  </button>
+                  {decayOn ? `${Math.round(activeAhdsr.decayTime * 1000)}ms` : 'full'}
+                  {decayOn && <RangeNudge label="Envelope decayTime" value={activeAhdsr.decayTime} min={0.005} max={3} step={0.005} defaultValue={DECAY_SWITCH_ON_SECONDS} onChange={(value) => updateAhdsr({ decayTime: value })} />}
+                </span>
+                <input
+                  aria-label="Envelope decay time"
+                  type="range"
+                  min="0.005"
+                  max="3"
+                  step="0.005"
+                  disabled={!decayOn}
+                  value={activeAhdsr.decayTime}
+                  onChange={(event) => updateAhdsr({ decayTime: Number(event.target.value) })}
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="flex items-center justify-between gap-1">RELEASE {Math.round(activeAhdsr.releaseTime * 1000)}ms <RangeNudge label="Envelope releaseTime" value={activeAhdsr.releaseTime} min={0.005} max={3} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.releaseTime} onChange={(value) => updateAhdsr({ releaseTime: value })} /></span>
+                <input
+                  aria-label="Envelope release time"
+                  type="range"
+                  min="0.005"
+                  max="3"
+                  step="0.005"
+                  value={activeAhdsr.releaseTime}
+                  onChange={(event) => updateAhdsr({ releaseTime: Number(event.target.value) })}
+                />
+              </label>
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  aria-label="Reset AHDSR envelope to default"
+                  className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
+                  onClick={() => resetPadAdsr(selectedPadId, 'manual-reset')}
+                >
+                  RESET
+                </button>
+              </div>
             </div>
           </div>
         )}
