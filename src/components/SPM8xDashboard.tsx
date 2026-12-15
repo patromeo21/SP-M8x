@@ -39,6 +39,7 @@ import {
   type LivePadEraseState,
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
+import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
 export type WorkspaceTab = 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
 
@@ -98,6 +99,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [recordedTakeTracks, setRecordedTakeTracks] = useState<Set<number>>(() => new Set());
   const [transportCursorVisible, setTransportCursorVisible] = useState(false);
   const [countInEnabled, setCountInEnabled] = useState(false);
+  // Recording delay compensation (step 5a): calibrated on this device, or the browser's estimate.
+  const [recOffsetMs, setRecOffsetMs] = useState<number | null>(() => savedRecordOffsetMs());
+  const [calibrating, setCalibrating] = useState(false);
+  const calibrationRef = useRef<{ beats: number[]; taps: number[] } | null>(null);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
@@ -221,6 +226,54 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     setFillActive(false);
     trackerEngine.setFillActive(false);
   }, [clearPausedPadTarget, padBank.stopGatedVoices]);
+
+  /**
+   * CALIBRATE (step 5a): one bar of click to listen, then two bars to tap any pad on each beat.
+   * The median gap between your taps and the beats becomes this device's recording offset.
+   */
+  const startCalibration = useCallback(async () => {
+    if (calibrationRef.current) return;
+    if (playing || paused || starting) {
+      setTransportMessage('STOP the transport to CALIBRATE.');
+      return;
+    }
+    let context: AudioContext;
+    try {
+      context = await audioEngine.initialize();
+    } catch {
+      setTransportMessage('Audio is blocked: tap to start audio, then CALIBRATE.');
+      return;
+    }
+    const bpm = projectController.getState().settings.bpm;
+    const beat = 60 / bpm;
+    const first = context.currentTime + 0.3;
+    const beats = Array.from({ length: CALIBRATION_BEATS }, (_, i) => first + i * beat);
+    beats.forEach((time, i) => audioEngine.scheduleMetronomeClick(time, 0.9, i % 4 === 0));
+    calibrationRef.current = { beats, taps: [] };
+    setCalibrating(true);
+    setTransportMessage(`CALIBRATE: listen for ${CALIBRATION_LISTEN_BEATS} clicks, then tap any pad on every click.`);
+    const finishAt = (beats[beats.length - 1] + beat - context.currentTime) * 1000;
+    window.setTimeout(() => {
+      const run = calibrationRef.current;
+      calibrationRef.current = null;
+      setCalibrating(false);
+      if (!run) return;
+      const ms = calibrationOffsetMs(run.taps, run.beats);
+      if (ms === null) {
+        setTransportMessage('CALIBRATE: not enough steady taps. Try again, tapping on every click.');
+        return;
+      }
+      saveRecordOffsetMs(ms);
+      setRecOffsetMs(savedRecordOffsetMs());
+      setTransportMessage(`REC OFFSET SET: ${ms} ms on this device.`);
+    }, Math.max(0, finishAt));
+  }, [paused, playing, starting]);
+
+  const resetRecordOffset = useCallback(() => {
+    saveRecordOffsetMs(null);
+    setRecOffsetMs(null);
+    setTransportMessage('REC OFFSET: back to the browser estimate.');
+  }, []);
 
   const pauseTransport = useCallback(() => {
     if (!playing) return;
@@ -470,6 +523,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     const context = audioEngine.getContext();
     const captureTime = context && pointerTime !== undefined && Number.isFinite(pointerTime)
       ? context.currentTime + (pointerTime - performance.now()) / 1000 : undefined;
+    // CALIBRATE (step 5a): every pad tap during the run counts, measured the same way a recorded hit is.
+    if (calibrationRef.current && context) calibrationRef.current.taps.push(captureTime ?? context.currentTime);
 
     const syncedErase = projectController.syncLiveEraseTransport({ isRecording: recordingRef.current, activeBus: resolveActiveBus() });
     const eraseCandidate: LivePadEraseState = syncedErase.isEraseHeld
@@ -489,7 +544,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const patternIndex = state.settings.activePatternIndex;
       if (state.tracker.patterns[patternIndex]) {
         const trackIndex = projectController.recordTrackForPad(padId);
-        const pos = trackerEngine.recordPosition(captureTime ?? context?.currentTime ?? 0, trackIndex);
+        const pos = trackerEngine.recordPositionHeard(captureTime ?? context?.currentTime ?? 0, context ? recordOffsetSeconds(context) : 0, trackIndex);
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
         const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
         setLiveEraseState(projectController.getLiveEraseState());
@@ -505,7 +560,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
     const release = padBank.triggerPad(padId, (time) => {
       if (!recordingRef.current) return;
       // A track on its own groove (GRV) records onto its own rows.
-      const position = trackerEngine.recordPosition(captureTime ?? time, projectController.recordTrackForPad(padId));
+      // Placed where it was heard (step 5a: this device's recording offset).
+      const position = trackerEngine.recordPositionHeard(captureTime ?? time, context ? recordOffsetSeconds(context) : 0, projectController.recordTrackForPad(padId));
       if (!position) return;
       const instrumentId = padIdToInstrumentId(padId);
       if (instrumentId === null) return;
@@ -582,7 +638,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       const time = currentContext && releasePointerTime !== undefined && Number.isFinite(releasePointerTime)
         ? currentContext.currentTime + (releasePointerTime - performance.now()) / 1000 : currentContext?.currentTime;
       if (time === undefined) return;
-      const position = trackerEngine.recordPosition(time, captured.track);
+      const position = trackerEngine.recordPositionHeard(time, currentContext ? recordOffsetSeconds(currentContext) : 0, captured.track);
       if (!position || position.patternIndex !== captured.patternIndex) return;
       projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
     };
@@ -729,6 +785,16 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             </span>
           )}
           <label className="flex items-center gap-1"><input aria-label="One bar count-in" type="checkbox" checked={countInEnabled} onChange={(e) => setCountInEnabled(e.target.checked)} />COUNT IN</label>
+          {/* Recording delay compensation (step 5a): measured per device; the estimate until then. */}
+          <button type="button" aria-pressed={calibrating} disabled={calibrating} onClick={() => { void startCalibration(); }}
+            className={`transport-control ${calibrating ? 'text-amber-300' : 'text-zinc-400'}`}>{calibrating ? 'CALIBRATING…' : 'CALIBRATE'}</button>
+          <span aria-label="Recording offset" className="text-zinc-500">
+            REC OFFSET {recOffsetMs !== null ? `${recOffsetMs} ms`
+              : `${Math.round(recordOffsetSeconds(audioEngine.getContext() ?? { currentTime: 0 }) * 1000)} ms est.`}
+          </span>
+          {recOffsetMs !== null && (
+            <button type="button" onClick={resetRecordOffset} className="transport-control text-zinc-500" aria-label="Reset recording offset">RESET</button>
+          )}
           <button type="button" aria-pressed={fillActive}
             onPointerDown={() => { setFillActive(true); trackerEngine.setFillActive(true); }}
             onPointerUp={() => { setFillActive(false); trackerEngine.setFillActive(false); }}

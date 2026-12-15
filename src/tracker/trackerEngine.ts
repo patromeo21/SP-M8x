@@ -516,6 +516,15 @@ export class TrackerEngine {
    * Nearest step plus its MTT (48ths of the step, raw, step 3c) relative to the audio clock. With `track`, a
    * track on its own groove (GRV) records onto its own rows.
    */
+  /**
+   * Where a hit heard at `time` belongs (step 5a): the hit time moved back by this device's recording
+   * offset, never before playback began, so a hit on the very first beat still records on step 00.
+   */
+  public recordPositionHeard(time: number, offsetSeconds: number, track?: number): { step: number; subTickOffset: number; patternIndex: number } | null {
+    const offset = Number.isFinite(offsetSeconds) && offsetSeconds > 0 ? offsetSeconds : 0;
+    return this.recordPosition(Math.max(this.transportStart, time - offset), track);
+  }
+
   public recordPosition(time: number, track?: number): { step: number; subTickOffset: number; patternIndex: number } | null {
     if (!this.playing || time < this.transportStart) return null;
     if (track !== undefined && this.trackClocks[track] && this.currentSegment) {
