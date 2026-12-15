@@ -32,7 +32,7 @@ import {
   type MacroFxControls,
 } from '../fx/fxEngine';
 import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
-import { createDefaultAHDSRParams, normalizeAHDSR, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
+import { createDefaultAHDSRParams, normalizeAHDSR, pinEnvelopeLevel, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
 import type { PlyMode } from '../types';
 import type { PunchInSlotFxCode } from '../project/projectController';
 
@@ -1135,7 +1135,7 @@ class AudioEngine {
       }
       voice.modRelease = undefined;
     }
-    holdAudioParam(voice.gainNode.gain, stopTime);
+    this.pinVoiceLevel(voice, stopTime);
     if (voice.envelope || !useAdsrRelease) {
       voice.gainNode.gain.linearRampToValueAtTime(0, stopTime + fade);
     } else if (exponential) {
@@ -1151,6 +1151,21 @@ class AudioEngine {
       console.warn('[SP-M8x AudioEngine] Could not schedule voice stop:', error);
       this.releaseVoice(voiceId, voice);
     }
+  }
+
+  /**
+   * Pins a voice's envelope level at `time` before a release fade (fix 2026-12-15). Holding "the
+   * current level" only works while an envelope ramp is running; on a note sitting at full level the
+   * fade started from the end of the attack instead, so the whole note faded and went quiet about half
+   * a step before its OFF / KIL. The level is worked out from the envelope itself and set exactly.
+   */
+  private pinVoiceLevel(voice: ActiveVoice, time: number): void {
+    const gain = voice.gainNode.gain;
+    if (!voice.envelope) {
+      holdAudioParam(gain, time);
+      return;
+    }
+    pinEnvelopeLevel(gain, voice.envelope, voice.startTime, time);
   }
 
   public stopPadVoicesAt(padId: string, time: number, fadeSeconds = 0.01): void {
@@ -1742,7 +1757,7 @@ class AudioEngine {
         const fade = voice.envelope ? clamp(voice.envelope.releaseTime, 0.001, 5) : 0.01;
         voice.stopTime = now;
         this.notifyVoiceChanges();
-        holdAudioParam(voice.gainNode.gain, now);
+        this.pinVoiceLevel(voice, now);
         voice.gainNode.gain.linearRampToValueAtTime(0, now + fade);
         voice.source.stop(now + fade);
         return;

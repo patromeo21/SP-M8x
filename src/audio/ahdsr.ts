@@ -96,3 +96,38 @@ export function scheduleAHDSR(
   if (params.holdTime > 0) gainParam.setValueAtTime(peak, holdEnd);
   gainParam.linearRampToValueAtTime(sustain, decayEnd);
 }
+export type EnvelopeStage = 'attack' | 'hold' | 'decay' | 'sustain';
+
+/**
+ * The envelope's stage and level at `time`, worked out the same way scheduleAHDSR draws it. A release
+ * pins this level before fading (2026-12-15): holding "the current level" only works while a ramp is
+ * running, so a note sitting at full level would otherwise fade from the end of its attack.
+ */
+export function envelopeAt(params: AHDSRParams, startTime: number, peak: number, time: number): { stage: EnvelopeStage; level: number } {
+  const attackEnd = startTime + Math.max(0.001, params.attackTime);
+  const holdEnd = attackEnd + params.holdTime;
+  const decayEnd = holdEnd + Math.max(0.001, params.decayTime);
+  const sustain = Math.max(0.0001, peak * params.sustainLevel);
+  if (time <= startTime) return { stage: 'attack', level: 0.0001 };
+  if (time < attackEnd) return { stage: 'attack', level: 0.0001 + (peak - 0.0001) * ((time - startTime) / (attackEnd - startTime)) };
+  if (time < holdEnd) return { stage: 'hold', level: peak };
+  if (time < decayEnd) return { stage: 'decay', level: peak + (sustain - peak) * ((time - holdEnd) / (decayEnd - holdEnd)) };
+  return { stage: 'sustain', level: sustain };
+}
+
+/**
+ * Pins an envelope's level at `time` before a release fade. Holding "the current level"
+ * (cancelAndHoldAtTime) only inserts a point while a ramp is running; on a note sitting at full level
+ * the following fade would start from the end of the attack and fade the whole note. A running attack
+ * or decay ramp is cut cleanly at `time`; otherwise later points are dropped; then the exact level is set.
+ */
+export function pinEnvelopeLevel(gain: AudioParam, params: AHDSRParams, startTime: number, time: number, peak = 1): void {
+  const { stage, level } = envelopeAt(params, startTime, peak, time);
+  if (stage === 'attack' || stage === 'decay') {
+    if (typeof gain.cancelAndHoldAtTime === 'function') gain.cancelAndHoldAtTime(time);
+    else gain.cancelScheduledValues(time);
+  } else {
+    gain.cancelScheduledValues(time);
+  }
+  gain.setValueAtTime(level, time);
+}
