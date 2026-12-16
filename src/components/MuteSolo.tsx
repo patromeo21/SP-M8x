@@ -12,6 +12,35 @@ export function usePerformanceMutes(): PerformanceMutes {
   return state;
 }
 
+/**
+ * The pad bar's MUTE / SOLO mode lives outside the pad panel, so it stays on when you switch pages
+ * and come back (owner 2026-12-16). Session only.
+ */
+let padPerfMode: MuteKind | null = null;
+const padPerfModeListeners = new Set<(mode: MuteKind | null) => void>();
+
+export function setPadPerfMode(mode: MuteKind | null): void {
+  padPerfMode = mode;
+  for (const listener of padPerfModeListeners) listener(mode);
+}
+
+export function usePadPerfMode(): MuteKind | null {
+  const [mode, setMode] = useState<MuteKind | null>(() => padPerfMode);
+  useEffect(() => {
+    padPerfModeListeners.add(setMode);
+    setMode(padPerfMode);
+    return () => { padPerfModeListeners.delete(setMode); };
+  }, []);
+  return mode;
+}
+
+/** Half-lit: the mode is off but pads are still muted / soloed, so the drop is still in place. */
+export function dimLitClass(kind: MuteKind): string {
+  return kind === 'mute'
+    ? 'border-rose-500 bg-rose-950 text-rose-300 shadow-[0_0_6px_1px_rgba(244,63,94,0.35)]'
+    : 'border-amber-400 bg-amber-950 text-amber-300 shadow-[0_0_6px_1px_rgba(251,191,36,0.35)]';
+}
+
 /** Backlight look for a lit MUTE (red) or SOLO (amber) control; off is dark with a dim outline. */
 export function litClass(kind: MuteKind, on: boolean): string {
   if (!on) return 'border-zinc-700 bg-zinc-950 text-zinc-500';

@@ -7,11 +7,14 @@ import type { BankId } from '../project/projectController';
 import type { PadPlayMode } from './chromatic';
 import { projectController } from '../project/projectController';
 import { padIdToInstrumentId } from './padIds';
-import { isPadSoloedOut, latchOrHold, padIsOn, withPad, type MuteKind } from '../audio/performanceMutes';
-import { litClass, usePerformanceMutes } from '../components/MuteSolo';
+import { clearPads, isPadSoloedOut, latchOrHold, padIsOn, withPad, type MuteKind } from '../audio/performanceMutes';
+import { dimLitClass, litClass, setPadPerfMode, usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import { withTouchPosition } from '../tracker/recordVelocity';
 
 export type { PadPlayMode };
+
+/** Long-press on a lit MUTE / SOLO key clears all its pads. */
+const CLEAR_HOLD_MS = 500;
 
 export interface PadBankManagerProps {
   slots: Record<string, PadSlot>;
@@ -75,7 +78,9 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   const [deleteMode, setDeleteMode] = useState(false);
   // Step 8: MPC Pad Mute-style modes. While MUTE or SOLO is on, pads mute / solo instead of playing
   // (tap = latch, hold = momentary). Performance only, never saved.
-  const [perfMode, setPerfMode] = useState<MuteKind | null>(null);
+  // The mode survives page switches (owner 2026-12-16); long-press a mode key to clear its pads.
+  const perfMode = usePadPerfMode();
+  const clearHoldRef = useRef<{ timer: number; cleared: boolean } | null>(null);
   const mutes = usePerformanceMutes();
   const pressPerf = (kind: MuteKind, padId: string) => latchOrHold(
     () => padIsOn(audioEngine.getPerformanceMutes(), kind, padId),
@@ -334,12 +339,30 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
         <div className="flex items-center gap-1">
           {(['mute', 'solo'] as const).map((kind) => {
             const count = (kind === 'mute' ? mutes.padMute : mutes.padSolo).length;
+            const look = perfMode === kind ? litClass(kind, true) : count > 0 ? dimLitClass(kind) : litClass(kind, false);
+            const endHold = () => {
+              if (clearHoldRef.current) window.clearTimeout(clearHoldRef.current.timer);
+            };
             return (
               <button key={kind} type="button" aria-pressed={perfMode === kind}
                 aria-label={kind === 'mute' ? 'Pad mute mode' : 'Pad solo mode'}
-                title={kind === 'mute' ? 'Pads mute instead of playing. Tap a pad: latch. Hold: only while held.' : 'Pads solo instead of playing. Tap a pad: latch. Hold: only while held.'}
-                onClick={() => setPerfMode((current) => (current === kind ? null : kind))}
-                className={`rounded border px-2 py-0.5 font-bold transition-[background-color,box-shadow] duration-75 ${litClass(kind, perfMode === kind)}`}>
+                title={kind === 'mute' ? 'Pads mute instead of playing. Tap a pad: latch. Hold: only while held. Long-press this key: unmute all pads.' : 'Pads solo instead of playing. Tap a pad: latch. Hold: only while held. Long-press this key: clear all pad solos.'}
+                onPointerDown={() => {
+                  endHold();
+                  const hold = { timer: 0, cleared: false };
+                  hold.timer = window.setTimeout(() => {
+                    hold.cleared = true;
+                    audioEngine.setPerformanceMutes(clearPads(audioEngine.getPerformanceMutes(), kind));
+                  }, CLEAR_HOLD_MS);
+                  clearHoldRef.current = hold;
+                }}
+                onPointerUp={endHold} onPointerCancel={endHold} onPointerLeave={endHold}
+                onClick={() => {
+                  // A long-press already cleared the pads; it doesn't also flip the mode.
+                  if (clearHoldRef.current?.cleared) { clearHoldRef.current = null; return; }
+                  setPadPerfMode(perfMode === kind ? null : kind);
+                }}
+                className={`rounded border px-2 py-0.5 font-bold transition-[background-color,box-shadow] duration-75 ${look}`}>
                 {kind === 'mute' ? 'MUTE' : 'SOLO'}{count > 0 ? ` ${count}` : ''}
               </button>
             );

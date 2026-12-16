@@ -53,3 +53,13 @@ test('step 8: tap latches, hold is momentary', () => {
   release();
   assert.equal(on, false, 'a second release does nothing');
 });
+
+test('pad mode fix: long-press clears every pad mute or every pad solo, tracks untouched', () => {
+  let s = m.withTrack(m.withPad(m.withPad(m.withPad(m.emptyPerformanceMutes(), 'mute', 'B5', true), 'mute', 'B6', true), 'solo', 'B2', true), 'mute', 3, true);
+  const unmuted = m.clearPads(s, 'mute');
+  assert.deepEqual(unmuted.padMute, [], 'all pad mutes gone');
+  assert.deepEqual(unmuted.padSolo, ['B2'], 'pad solos kept');
+  assert.equal(unmuted.trackMute[3], true, 'track mutes kept');
+  assert.deepEqual(m.clearPads(s, 'solo').padSolo, [], 'all pad solos gone');
+  assert.deepEqual(m.clearPads(s, 'solo').padMute, ['B5', 'B6'], 'pad mutes kept');
+});

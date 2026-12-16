@@ -63,6 +63,11 @@ export function withPad(state: PerformanceMutes, kind: MuteKind, padId: string, 
   return kind === 'mute' ? { ...state, padMute: list } : { ...state, padSolo: list };
 }
 
+/** Clears every pad mute (or every pad solo) at once: the quick way out after a breakdown. */
+export function clearPads(state: PerformanceMutes, kind: MuteKind): PerformanceMutes {
+  return kind === 'mute' ? { ...state, padMute: [] } : { ...state, padSolo: [] };
+}
+
 export function trackIsOn(state: PerformanceMutes, kind: MuteKind, trackIndex: number): boolean {
   return Boolean((kind === 'mute' ? state.trackMute : state.trackSolo)[trackIndex]);
 }
