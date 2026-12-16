@@ -71,3 +71,14 @@ export function quantizeRecordPosition(step: number, mtt: number, length: number
   row = ((row % safeLength) + safeLength) % safeLength;
   return { step: row, subTickOffset: offset };
 }
+
+/**
+ * Stage 6 step 5d (owner 2026-12-15): how close (in MTT) a recorded hit must be to the same pad's hit
+ * on that step to replace it. With a grid on, hits snap, so only the same grid point replaces (0);
+ * raw recording replaces within ±06 (about 22 ms at 83.4 BPM). Further apart, the hit stacks.
+ */
+export const RAW_REPLACE_WINDOW = 6;
+
+export function replaceWindowFor(grid: RecQuant): number {
+  return grid === 'off' ? RAW_REPLACE_WINDOW : 0;
+}

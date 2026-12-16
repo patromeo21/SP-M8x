@@ -2114,6 +2114,7 @@ class ProjectController {
     event: TrackerStepItem,
     recordedEvent: StepEvent,
     seed?: StepEvent,
+    replaceWithin = Infinity,
   ): number {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
@@ -2131,7 +2132,7 @@ class ProjectController {
       velocity,
       ...(recordedEvent.sliceIndex === undefined && normalizedEvent.sliceIndex !== undefined
         ? { sliceIndex: normalizedEvent.sliceIndex } : {}),
-    }, seed);
+    }, seed, replaceWithin);
     this.notify();
     return trackIndex;
   }
@@ -2145,7 +2146,7 @@ class ProjectController {
    * its second hit; live recording checks hasStackRoom first and spills instead (third-hit rule).
    * Each hit plays its own pad, so its MOD and sound table still apply.
    */
-  private stackHit(previous: TrackerStepItem, event: StepEvent, seed: StepEvent | undefined): TrackerStepItem {
+  private stackHit(previous: TrackerStepItem, event: StepEvent, seed: StepEvent | undefined, replaceWithin = Infinity): TrackerStepItem {
     const typedPrimary = !previous.events?.length && previous.instrumentId !== null &&
       Boolean(previous.note) && previous.note !== '---' && previous.note !== 'OFF';
     const events: StepEvent[] = previous.events?.length ? [...previous.events] : typedPrimary && seed ? [seed] : [];
@@ -2154,8 +2155,11 @@ class ProjectController {
       item.fx === 'SLI' ? item.fxValue ?? 1 :
       item.fx2 === 'SLI' ? item.fx2Value ?? 1 :
       item.fx3 === 'SLI' ? item.fx3Value ?? 1 : item.sliceIndex;
+    // Stage 6 step 5d: a recorded hit replaces the same pad only near its own MTT (replaceWithin);
+    // further apart it stacks (a flam, ghost double or drag on one pad).
     const same = events.findIndex((item) =>
-      item !== seed && item.padId === event.padId && item.note === event.note && sliceOf(item) === sliceOf(event));
+      item !== seed && item.padId === event.padId && item.note === event.note && sliceOf(item) === sliceOf(event) &&
+      Math.abs((item.subTickOffset ?? 0) - (event.subTickOffset ?? 0)) <= replaceWithin);
     if (same >= 0) events[same] = event;
     else {
       if (events.length >= MAX_RECORDED_EVENTS_PER_STEP) events.splice(1, 1);
@@ -2188,11 +2192,12 @@ class ProjectController {
    * pushing anything out? True for an empty step (or an OFF row), a step with one hit, or a step that
    * already holds this pad (it replaces its own hit, MPC Replace style).
    */
-  public hasStackRoom(patternIndex: number, stepIndex: number, trackIndex: number, padId: number): boolean {
+  public hasStackRoom(patternIndex: number, stepIndex: number, trackIndex: number, padId: number, mtt = 0, replaceWithin = Infinity): boolean {
     const step = this.state.tracker.patterns[patternIndex]?.tracks[trackIndex]?.steps[stepIndex];
     if (!step) return false;
     if (step.events?.length) {
-      return step.events.length < MAX_RECORDED_EVENTS_PER_STEP || step.events.some((event) => event.padId === padId);
+      return step.events.length < MAX_RECORDED_EVENTS_PER_STEP ||
+        step.events.some((event) => event.padId === padId && Math.abs((event.subTickOffset ?? 0) - mtt) <= replaceWithin);
     }
     // A plain typed note counts as one hit; this pad replaces it if it is the same pad.
     return true;
@@ -2299,6 +2304,7 @@ class ProjectController {
     preferredTrack: number,
     event: StepEvent,
     seed?: StepEvent,
+    replaceWithin = Infinity,
   ): number | null {
     this.assertWritable();
     this.getTrack(patternIndex, preferredTrack);
@@ -2308,7 +2314,7 @@ class ProjectController {
     if (!this.isPadPolyphonic(padId)) throw new Error(`Pad ${padId} is not configured for polyphonic recording.`);
     const pattern = this.state.tracker.patterns[patternIndex];
     const track = pattern.tracks[preferredTrack];
-    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], event, seed);
+    track.steps[stepIndex] = this.stackHit(track.steps[stepIndex], event, seed, replaceWithin);
     this.notify();
     return preferredTrack;
   }
@@ -2319,11 +2325,12 @@ class ProjectController {
     preferredTrack: number,
     event: StepEvent,
     seed?: StepEvent,
+    replaceWithin = Infinity,
   ): number | null {
     validateStepEvent(event);
     const padId = `${String.fromCharCode(65 + Math.floor(event.padId / 16))}${(event.padId % 16) + 1}`;
     if (this.isPadPolyphonic(padId)) {
-      return this.recordPolyphonicHit(patternIndex, stepIndex, preferredTrack, event, seed);
+      return this.recordPolyphonicHit(patternIndex, stepIndex, preferredTrack, event, seed, replaceWithin);
     }
     this.getTrack(patternIndex, preferredTrack);
     return this.recordLiveHit(
@@ -2340,6 +2347,7 @@ class ProjectController {
       },
       event,
       seed,
+      replaceWithin,
     );
   }
 

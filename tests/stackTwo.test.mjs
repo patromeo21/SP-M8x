@@ -38,3 +38,23 @@ test('older saves with 3 hits on a step drop the third on load', () => {
   pc.importProjectJson(old);
   assert.deepEqual(pc.getState().tracker.patterns[index].tracks[0].steps[6].events.map((e) => e.padId), [0, 1]);
 });
+
+test('same pad: replaces near its own MTT, stacks further apart (grid point, or ±06 raw)', () => {
+  const at = (padId, mtt) => ({ ...hit(padId), subTickOffset: mtt });
+  const rec = (step, padId, mtt, within) => pc.recordLiveHit(index, step, 4, { note: 'C-4', instrumentId: padId, velocity: 100 }, at(padId, mtt), undefined, within);
+  const mtts = (step) => pc.getState().tracker.patterns[index].tracks[4].steps[step].events?.map((e) => e.subTickOffset) ?? [];
+  // Raw (±06): 00 then 04 replaces; then 14 stacks (a ghost double on the hats).
+  rec(9, 22, 0, 6);
+  rec(9, 22, 4, 6);
+  assert.deepEqual(mtts(9), [4], 'the retake replaced it (one hit)');
+  rec(9, 22, 0x14, 6);
+  assert.deepEqual(mtts(9), [4, 0x14], 'far enough apart: stacked');
+  assert.equal(pc.hasStackRoom(index, 9, 4, 22, 0x16, 6), true, 'a retake near 14 replaces it: room');
+  assert.equal(pc.hasStackRoom(index, 9, 4, 22, 0x24, 6), false, 'a third position on a full step: no room (spill)');
+  // On a grid (window 0): the same grid point replaces, another point stacks.
+  rec(10, 22, 0, 0);
+  rec(10, 22, 0x18, 0);
+  assert.deepEqual(mtts(10), [0, 0x18], '1/32: 00 and 18 stack');
+  rec(10, 22, 0x18, 0);
+  assert.deepEqual(mtts(10), [0, 0x18], 'the same point replaces');
+});

@@ -39,7 +39,7 @@ import {
   type LivePadEraseState,
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
-import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
+import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
 export type WorkspaceTab = 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
@@ -620,10 +620,14 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       // Third-hit rule (step 5d): a new pad on a full step (2 hits) spills to the bank partner track on
       // the same step; if that is full too, nothing is recorded (STEP FULL).
       const homeTrack = projectController.recordTrackForPad(padId);
+      // Same pad: replaces near its own MTT (same grid point, or ±06 raw), stacks further apart.
+      const replaceWithin = replaceWindowFor(recQuantRef.current);
+      const roomOn = (track: number) =>
+        projectController.hasStackRoom(position.patternIndex, position.step, track, instrumentId, position.subTickOffset, replaceWithin);
       let recordTrack = homeTrack;
-      if (!projectController.hasStackRoom(position.patternIndex, position.step, homeTrack, instrumentId)) {
+      if (!roomOn(homeTrack)) {
         const partner = projectController.spillTrackFor(homeTrack);
-        if (!projectController.hasStackRoom(position.patternIndex, position.step, partner, instrumentId)) {
+        if (!roomOn(partner)) {
           setTransportMessage(`⚠️ STEP FULL: T${homeTrack + 1} and T${partner + 1} already hold 2 hits on step ${position.step.toString(16).toUpperCase().padStart(2, '0')}. Not recorded.`);
           return;
         }
@@ -677,11 +681,11 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         return;
       }
       const track = projectController.isPadPolyphonic(padId)
-        ? (projectController.recordPadHit(position.patternIndex, position.step, recordTrack, recordedEvent, seed) ?? recordTrack)
+        ? (projectController.recordPadHit(position.patternIndex, position.step, recordTrack, recordedEvent, seed, replaceWithin) ?? recordTrack)
         : projectController.recordLiveHit(position.patternIndex, position.step, recordTrack, {
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(recordedEvent.sliceIndex === undefined ? {} : { sliceIndex: recordedEvent.sliceIndex }),
-          }, recordedEvent, seed);
+          }, recordedEvent, seed, replaceWithin);
       if (track !== projectController.getSelectedTrackIndex() || spilled) markTakeTrack(track);
       setTransportMessage(spilled ? `⚠️ SPILL: ${padId} → T${track + 1} (T${homeTrack + 1} step full).` : '');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
