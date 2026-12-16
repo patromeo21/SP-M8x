@@ -39,10 +39,11 @@ const noteName = (midi: number) => `${notes[midi % 12]}${Math.floor(midi / 12) -
 const stepNumber = (stepIndex: number) => toHex(stepIndex);
 const QUICK_SPANS = [2, 4, 8, 16, 32, 64] as const;
 
+// VOL is a hex cell since the step 6 leftovers (2026-12-16), so its column is narrower and FX gets the room.
 const PHRASE_GRID_TEMPLATE: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns:
-    '52px 44px minmax(52px, 0.6fr) minmax(52px, 0.6fr) minmax(64px, 0.85fr) minmax(76px, 0.95fr) minmax(86px, 1fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr)',
+    '52px 44px minmax(52px, 0.6fr) minmax(52px, 0.6fr) minmax(64px, 0.85fr) minmax(76px, 0.95fr) minmax(52px, 0.55fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr)',
   columnGap: '4px',
   alignItems: 'center',
 };
@@ -573,13 +574,21 @@ function PhraseRows({
                 </div>
               )}
             </div>
-            <label className={`phrase-inline-volume flex items-center gap-1 min-w-0 ${occupied ? 'has-value' : ''}`}>
-              <NeutralRange aria-label={`Phrase volume step ${index + 1}`} min="0" max="127" className="w-full min-w-0"
-                onNeutral={() => projectController.updateStep(patternIndex, index, { velocity: 127 }, trackIndex)}
-                value={step.velocity ?? 127} disabled={!padId}
-                onChange={(e) => projectController.updateStep(patternIndex, index, { velocity: Number(e.target.value) }, trackIndex)} />
-              <span className="tabular-nums shrink-0">{toHex(step.velocity ?? 127)}</span>
-            </label>
+            {/* VOL is an M8 hex cell (step 6 leftover, owner 2026-12-16): 00-7F, drag to edit (saves once on
+                release, one undo step), double-tap back to 7F. A closed stack also shows its second hit's VOL. */}
+            <div className={`phrase-inline-volume flex items-center justify-center gap-0.5 min-w-0 ${occupied ? 'has-value' : ''}`}
+              aria-label={`Phrase volume step ${index + 1}`} onClick={(e) => e.stopPropagation()}>
+              <NudgeValue label={`Step ${index + 1} VOL`} value={step.velocity ?? 127} min={0} max={127} defaultValue={127} digits={2}
+                disabled={!padId}
+                onChange={() => undefined}
+                onEditEnd={(value) => projectController.updateStep(patternIndex, index, { velocity: value }, trackIndex)}
+                onReset={() => projectController.updateStep(patternIndex, index, { velocity: 127 }, trackIndex)} />
+              {stackEvents.length > 1 && openStack !== index && (
+                <span className="tabular-nums text-amber-300/80 shrink-0" aria-label={`${stackEvents.length - 1} more stacked: VOL ${stackEvents.slice(1).map((ev) => toHex(ev.velocity)).join(', ')}`}>
+                  ·{stackEvents.slice(1).map((ev) => toHex(ev.velocity)).join('·')}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-0.5 min-w-0">
               <select aria-label={`Phrase FX1 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
                 onChange={(e) => {
