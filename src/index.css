@@ -1050,3 +1050,116 @@ input,
 .macro-presets { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
 .macro-presets button { min-width: 30px; }
 .macro-presets button.rmx-group-start { margin-left: 6px; }
+
+/* ==========================================================================
+   Hardware UI (owner-approved 2026-12-16): pad deck
+   SP-404 / EP-133 references: big square pads filling the panel, a small display strip
+   with page keys and knobs above them, backlit keys. Layout and look only.
+   The frame takes the panel's free height, so the panel itself sets how big the pads get.
+   ========================================================================== */
+.sampler-full-pads .pad-bank-manager {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* The frame measures the free space; the 4x4 grid takes the largest square that fits.
+   min-height keeps the pads big where the panel has no fixed height (portrait). */
+.pad-grid-frame {
+  flex: 1 1 0;
+  min-height: 160px;
+  min-width: 0;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sampler-full-pads .pad-grid-frame > .pad-grid,
+.sampler-compact .sampler-full-pads .pad-grid-frame > .pad-grid {
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  max-width: none;
+  max-height: none;
+  aspect-ratio: 1 / 1;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: clamp(4px, 1.4cqmin, 10px);
+}
+
+/* Rubber pad look: rounded, slightly raised, pressed in while held. */
+.pad-grid-frame .pad-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 8px;
+  padding: clamp(4px, 1.6cqmin, 10px);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  font-size: clamp(9px, 2.2cqmin, 13px);
+}
+.pad-grid-frame .pad-tile:active {
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  transform: translateY(1px);
+}
+.pad-grid-frame .pad-tile > div {
+  font-size: inherit;
+}
+
+/* Display strip: a recessed screen with amber text. */
+.sound-display {
+  border: 1px solid #3b2a14;
+  border-radius: 6px;
+  background: #0b0907;
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.85);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sound-display-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+  text-shadow: 0 0 6px rgba(251, 191, 36, 0.45);
+}
+.sound-knobs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  align-items: flex-start;
+  gap: 10px 14px;
+}
+
+/* Backlit keys: dark when off, glowing amber when lit. */
+.sound-page-key {
+  min-width: 2.6rem;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  border-radius: 4px;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.5);
+}
+.sound-page-key.is-lit {
+  background: #f59e0b;
+  border-color: #fcd34d;
+  color: #120c02;
+  box-shadow: 0 0 10px 2px rgba(245, 158, 11, 0.6), inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+}
+.pad-utility-bar button {
+  border-radius: 4px;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.5);
+}
+/* Next to the tracker the panel is short, so an open sound page takes the bus FX rows' place
+   (M8 idea: the controls change with the page instead of stacking up). Close the page for the FX. */
+.sampler-compact .sampler-full-pads:has(.sound-display) .macro-dock {
+  display: none;
+}
+.sampler-compact .sound-display .knob svg {
+  width: 48px;
+  height: 48px;
+}

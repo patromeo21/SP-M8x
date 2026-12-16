@@ -434,6 +434,8 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
         </div>
       </div>
 
+      {/* The frame sizes a square 4x4 that fills the free panel space (hardware UI 2026-12-16). */}
+      <div className="pad-grid-frame">
       <div className="pad-grid grid grid-cols-4 gap-1.5">
         {bankPadIds.map((padId, idx) => {
           const padIndex = idx + 1;
@@ -527,6 +529,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
             </button>
           );
         })}
+      </div>
       </div>
 
       {statusMessage && <div role="status" className="text-[9px] font-mono text-amber-300">{statusMessage}</div>}
