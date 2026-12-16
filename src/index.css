@@ -1235,3 +1235,47 @@ input,
   min-width: 26px;
   min-height: 26px;
 }
+
+/* ==========================================================================
+   Hardware UI (owner-approved 2026-12-16): sampler fill + ESX-1 warm look
+   M8 iOS sample editor ref: the waveform takes the free height instead of leaving a gap.
+   ESX-1 ref: warm amber / orange accents replace the cyan; sliders glow amber.
+   ========================================================================== */
+.sampler-full .sampler-workbench {
+  height: 100%;
+  min-height: 0;
+}
+.sampler-full .sampler-workbench > .sampler-waveform {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 6rem;
+}
+
+input[type='range'] {
+  accent-color: #f59e0b;
+}
+
+:root {
+  --accent-phrase: #fb923c;
+  --led-cyan: #fb923c;
+  --m8-accent-cyan: #fb923c;
+}
+/* Landscape sampler: a wider pad column, and its header wraps instead of clipping the page keys. */
+@media (orientation: landscape) and (min-width: 768px) {
+  .sampler-full {
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 38vw, 460px);
+  }
+  .sampler-full .sampler-full-pads {
+    width: clamp(360px, 38vw, 460px);
+    min-width: clamp(360px, 38vw, 460px);
+    max-width: clamp(360px, 38vw, 460px);
+  }
+}
+.sampler-full-pads > :first-child {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.pad-utility-bar > div {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
