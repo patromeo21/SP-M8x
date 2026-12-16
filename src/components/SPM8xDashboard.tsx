@@ -751,6 +751,14 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <button type="button" className="transport-control" aria-expanded={drawerOpen} aria-label="Toggle FX and menu drawer" onClick={() => setDrawerOpen((o) => !o)}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
           <button type="button" className="transport-control" onClick={handleUndo} disabled={!projectController.canUndo()} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">UNDO</button>
           <button type="button" className="transport-control" onClick={handleRedo} disabled={!projectController.canRedo()} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">REDO</button>
+          {/* SNAPSHOT / REVERT (step 9): one slot for this session; REVERT is one undo step. */}
+          <button type="button" aria-label="Snapshot the arrangement" aria-pressed={projectController.hasSnapshot()}
+            title="Keep the arrangement as it is now (phrases, tables, grooves, BPM). This session only."
+            onClick={() => { projectController.takeSnapshot(); setTransportMessage('SNAPSHOT kept: REVERT comes back here.'); }}
+            className={`transport-control ${projectController.hasSnapshot() ? 'border-cyan-300 text-cyan-200 shadow-[0_0_10px_2px_rgba(34,211,238,0.5)]' : ''}`}>SNAPSHOT</button>
+          <button type="button" className="transport-control" aria-label="Revert to the snapshot" disabled={!projectController.hasSnapshot()}
+            title="Back to the SNAPSHOT (UNDO brings your edits back)."
+            onClick={() => { if (projectController.revertToSnapshot()) setTransportMessage('REVERT: back to the SNAPSHOT. UNDO brings your edits back.'); }}>REVERT</button>
           <button type="button" className="transport-control" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD</button>
           <button type="button" className="transport-control" aria-pressed={silent === 'play'}
             title={silent === 'play' ? 'Heard on Silent; other apps pause' : 'Other apps keep playing; Silent mutes SP-M8x'}

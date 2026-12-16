@@ -950,6 +950,11 @@ class ProjectController {
    * undo step. Edits during an open take are gathered (no undo step each) until the pass is committed.
    */
   private takeOpen = false;
+  /**
+   * SNAPSHOT (Stage 6 step 9, owner 2026-12-15): one slot for this session only (not saved), holding
+   * the arrangement: phrases, tables, grooves (and the song groove), BPM and the active phrase.
+   */
+  private snapshot: string | null = null;
   private takeDirty = false;
   /** The newest undo step is a committed take, so DISCARD can remove exactly that pass. */
   private lastStepIsTake = false;
@@ -1521,6 +1526,53 @@ class ProjectController {
     };
     migrateProject(candidate);
     this.state = candidate;
+  }
+
+  /** SNAPSHOT: keeps the arrangement as it is now in the one session slot (replacing the last one). */
+  public takeSnapshot(): void {
+    const { settings, tracker } = this.state;
+    this.snapshot = JSON.stringify({
+      bpm: settings.bpm,
+      activePatternIndex: settings.activePatternIndex,
+      grooves: settings.grooves ?? null,
+      defaultGroove: settings.defaultGroove ?? null,
+      patterns: tracker.patterns,
+      tables: tracker.tables,
+    });
+    this.notifyListeners();
+  }
+
+  public hasSnapshot(): boolean {
+    return this.snapshot !== null;
+  }
+
+  /**
+   * REVERT: the arrangement goes back to the SNAPSHOT as one undo step, so UNDO brings the edits
+   * back. A take in progress is committed first (as UNDO does). False when there is no snapshot.
+   */
+  public revertToSnapshot(): boolean {
+    if (this.readOnly || this.snapshot === null) return false;
+    this.commitTake();
+    const saved = JSON.parse(this.snapshot) as {
+      bpm: number; activePatternIndex: number; grooves: number[][] | null; defaultGroove: number | null;
+      patterns: ProjectState['tracker']['patterns']; tables: ProjectState['tracker']['tables'];
+    };
+    const settings: ProjectSettings = {
+      ...this.state.settings,
+      bpm: saved.bpm,
+      activePatternIndex: Math.max(0, Math.min(saved.activePatternIndex, saved.patterns.length - 1)),
+    };
+    if (saved.grooves === null) delete settings.grooves;
+    else settings.grooves = saved.grooves;
+    if (saved.defaultGroove === null) delete settings.defaultGroove;
+    else settings.defaultGroove = saved.defaultGroove;
+    const candidate: ProjectState = { ...this.state, settings, tracker: { ...this.state.tracker, patterns: saved.patterns, tables: saved.tables } };
+    migrateProject(candidate);
+    this.state = candidate;
+    this.undoStack.push(this.state);
+    this.lastStepIsTake = false;
+    this.notify(false);
+    return true;
   }
 
   /** Starts gathering recorded edits into one take (one loop pass). */
