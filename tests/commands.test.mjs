@@ -29,11 +29,13 @@ test('pickers only offer commands that work today, in the cells that can run the
   // M8 alignment: RND re-plays its own lane (any lane), RNL is the old RND, phrase HOP, table CHA.
   // GGR (Stage 6 step 3b-1): the song groove switch; GRV and RMX (3b-2): a track's groove and the M8 re-sync. Phrase only.
   assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'GGR', 'GRV', 'RMX', 'HOP']);
-  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'PM', 'LOF', 'BC', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'GGR', 'GRV', 'RMX', 'HOP']);
+  // Step 6b (owner 2026-12-15): PM and LOF retired; BC is the per-hit degrade.
+  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'BC', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'GGR', 'GRV', 'RMX', 'HOP']);
   assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'RND', 'RNL', 'TIC', 'HOP']);
   assert.ok(!codes('table', 2).includes('NTH') && !codes('table', 2).includes('SED'), 'NTH and SED are phrase-only');
   assert.ok(!codes('phrase', 1).includes('EA3'), 'EA3/EA4 are kept for old saves but not offered');
   assert.ok(!COMMANDS.some((command) => ['FL', 'DL', 'PS', 'LF'].includes(command.code)), 'old names are gone (Stage 4.4e-6a)');
+  assert.ok(!COMMANDS.some((command) => ['PM', 'LOF'].includes(command.code)), 'PM and LOF are retired (step 6b)');
   assert.ok(!codes('phrase', 1).includes('ET1'), 'mod restarts are table-only (Stage 4.4e-5)');
   assert.deepEqual(codes('table', 'flow'), ['TIC', 'THO']);
   assert.deepEqual(codes('phrase', 'tblx'), ['TBL', 'TBX']);
@@ -56,6 +58,7 @@ test('every command has a sane, unique entry (Stage 4.4e-1)', () => {
 });
 
 test('cells show every built command, so mod commands no longer show as OFF (Stage 4.4e-6a)', () => {
-  assert.deepEqual(['EA1', 'LT4', 'ECH', 'BND', 'LOF', 'VOL', 'RET'].map(shownCellCode), ['EA1', 'LT4', 'ECH', 'BND', 'LOF', 'VOL', 'RET']);
-  assert.deepEqual(['FL', 'XRZ', 'nope', undefined, 7].map(shownCellCode), ['OFF', 'OFF', 'OFF', 'OFF', 'OFF'], 'retired, unbuilt and junk codes show empty');
+  // Step 6b: LOF and PM are retired, so they show empty like the other retired codes.
+  assert.deepEqual(['EA1', 'LT4', 'ECH', 'BND', 'BC', 'VOL', 'RET'].map(shownCellCode), ['EA1', 'LT4', 'ECH', 'BND', 'BC', 'VOL', 'RET']);
+  assert.deepEqual(['FL', 'LOF', 'PM', 'XRZ', 'nope', undefined, 7].map(shownCellCode), ['OFF', 'OFF', 'OFF', 'OFF', 'OFF', 'OFF', 'OFF'], 'retired, unbuilt and junk codes show empty');
 });

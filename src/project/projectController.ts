@@ -8,6 +8,7 @@ import { DEFAULT_SEND_DELAY, MIXER_FX_CODES, SEND_FX_CODES, isSendDelaySettings,
 import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
+import { condPercentToCha } from './condToCha';
 import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
 import { holdTbxStops, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt } from '../tracker/timingGrid';
@@ -64,8 +65,8 @@ import type { FxBus } from '../fx/fxEngine';
 export type BankId = 'A' | 'B' | 'C' | 'D';
 /** FX1/FX2 throw codes (Stage 4.4e-6a names): ECH echo throw, BND bend. FL folded into LPF. */
 export type VoiceSlotFxCode = 'ECH' | 'BND' | 'OFF';
-/** FX3 punch-in codes (Stage 4.4e-6a names): PM mute, LOF lo-fi, BC crush. */
-export type PunchInSlotFxCode = 'PM' | 'LOF' | 'BC' | 'OFF';
+/** FX3 punch-in codes: BC degrade (step 6b: PM and LOF retired). */
+export type PunchInSlotFxCode = 'BC' | 'OFF';
 /**
  * Note commands (Stage 4.4e-3), allowed in any FX cell: NOFF (shown as OFF) releases the hit after
  * XX ticks, KIL cuts it, DEL starts it late, RET XY re-hits every Y ticks with volume ramp X.
@@ -283,7 +284,7 @@ const TABLE_PAGES = 4;
 const MAX_RECORDED_EVENTS_PER_STEP = 2;
 
 const VOICE_SLOT_CODES = new Set<string>(['ECH', 'BND', 'OFF']);
-const PUNCH_IN_SLOT_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
+const PUNCH_IN_SLOT_CODES = new Set<string>(['BC', 'OFF']);
 
 function isMacroFxControls(value: unknown): value is MacroFxControls {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -379,7 +380,8 @@ function sanitizePunchInSlotCode(code: unknown): PunchInSlotFxCode | AnyCellCode
 function migrateStep(value: unknown): TrackerStepItem {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phrase step.');
   // Old FX names (DL, PS, LF, FL) take their Stage 4.4e-6a names, on the step and its stacked events.
-  const renamed = renameFxCells(value as Record<string, unknown>);
+  // Step 6b: LOF / PM cells are removed and COND % becomes CHA at the same odds.
+  const renamed = condPercentToCha(renameFxCells(value as Record<string, unknown>));
   // Stage 6 step 5d: a step holds at most 2 hits; older saves with 3 drop the third on load.
   const step = Array.isArray(renamed.events)
     ? { ...renamed, events: (renamed.events as Record<string, unknown>[]).slice(0, MAX_RECORDED_EVENTS_PER_STEP).map((event) => renameFxCells(event)) }

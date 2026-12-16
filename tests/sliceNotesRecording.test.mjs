@@ -97,11 +97,12 @@ test('recording preserves occupied lanes and user edits to the primary SLI', () 
   assert.equal(stepAt(2).events[0].fx2, undefined);
   assert.equal(stepAt(2).fx2Value, 4);
 
-  controller.updateStep(0, 3, { fx: 'OFF', fx2: 'VOL', fx2Value: 80, fx3: 'PM', fx3Value: 10 }, 0);
+  // Step 6b: PM retired; BC holds FX3 here.
+  controller.updateStep(0, 3, { fx: 'OFF', fx2: 'VOL', fx2Value: 80, fx3: 'BC', fx3Value: 10 }, 0);
   const fallback = { ...event('fallback', 5), fx: undefined, fxValue: undefined, recordedSliceLane: undefined, sliceIndex: 5 };
   controller.recordLiveHit(0, 3, 0, { note: 'C-4', instrumentId: 0, sliceIndex: 5 }, fallback);
   assert.deepEqual([stepAt(3).fx, stepAt(3).fx2, stepAt(3).fx3, stepAt(3).events[0].sliceIndex],
-    ['OFF', 'VOL', 'PM', 5]);
+    ['OFF', 'VOL', 'BC', 5]);
 });
 
 test('phrase readout exposes hidden slices and same-pad stacks', () => {

@@ -22,18 +22,19 @@ const bundle = await build({
 const m = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('throws run 00-FF; FF is full, 80 is about half', () => {
-  for (const code of ['PM', 'LOF', 'BC']) {
+  // Step 6b: PM and LOF retired; BC (the degrade) is the one 00-FF punch-in throw left.
+  for (const code of ['BC']) {
     const info = m.commandInfo(code);
     assert.deepEqual([info.min, info.max, info.defaultValue], [0, 255, 128], code);
   }
   // ECH is ECH XY since Stage 6 step 3d: still 00-FF, but a new cell starts at 73 (1/8, light feedback).
   const ech = m.commandInfo('ECH');
   assert.deepEqual([ech.min, ech.max, ech.defaultValue], [0, 255, 0x73], 'ECH');
-  assert.deepEqual(m.toPunchInCommand('LOF', 300), { code: 'LOF', value: 255 }, 'played values clamp at FF');
+  assert.deepEqual(m.toPunchInCommand('BC', 300), { code: 'BC', value: 255 }, 'played values clamp at FF');
   assert.deepEqual(m.toVoiceFxCommand('ECH', 200), { code: 'DL', value: 200 }, 'ECH plays as the voice echo (DL inside) at its 00-FF value');
   const p = projectController => projectController.getState().settings.activePatternIndex;
   const pattern = p(m.projectController);
-  m.projectController.updateStep(pattern, 0, { note: 'C-4', instrumentId: 0, fx3: 'LOF', fx3Value: 300, fx: 'ECH', fxValue: 200 }, 0);
+  m.projectController.updateStep(pattern, 0, { note: 'C-4', instrumentId: 0, fx3: 'BC', fx3Value: 300, fx: 'ECH', fxValue: 200 }, 0);
   const step = m.projectController.getState().tracker.patterns[pattern].tracks[0].steps[0];
   assert.deepEqual([step.fx3Value, step.fxValue], [255, 200], 'saved up to FF (was capped at 7F)');
 });

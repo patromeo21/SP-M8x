@@ -26,7 +26,8 @@ test('sound offsets: a repeated code is ignored, not added (option A)', () => {
   assert.deepEqual(soundOffsets([['FL', -127], ['LPF', 20], empty]), soundOffsets([['FL', -127], empty, empty]), 'old FL counts as LPF, so the FX2 LPF is ignored');
   const mixed = soundOffsets([['PIT', 7], ['LPF', -127], ['PIT', 5]]);
   assert.equal(mixed.semitones, 7, 'PIT in FX1 and FX3: FX1');
-  assert.equal(mixed.lowpassOctaves, -4, 'a different code in between still applies');
+  // Step 6b: filter steps are 1/32 octave (20 = one octave), so -7F is just under 4 octaves.
+  assert.equal(mixed.lowpassOctaves, -127 / 32, 'a different code in between still applies');
 });
 
 test('mod commands: the first lane holding a code wins', () => {

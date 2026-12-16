@@ -629,13 +629,12 @@ class AudioEngine {
 
   /**
    * Punch-in gain factor for the event stage. undefined = no change.
-   * OFF restores 1 (no punch-in); PM mutes. LOF and BC colour the sound instead of
-   * changing its level (Stage 4.4e-6b), so they leave the gain alone.
+   * OFF restores 1 (no punch-in). BC degrades the sound instead of changing its level
+   * (Stage 4.4e-6b), so it leaves the gain alone. (PM was retired in step 6b.)
    */
   private punchInFactor(punchIn: PunchInCommand | undefined): number | undefined {
     if (!punchIn) return undefined;
     if (punchIn.code === 'OFF') return 1;
-    if (punchIn.code === 'PM') return 0;
     return undefined;
   }
 
@@ -945,22 +944,16 @@ class AudioEngine {
 
     source.connect(hpfNode);
     hpfNode.connect(lpfNode);
-    // LOF / BC (Stage 4.4e-6b): only a hit that uses them gets the colour block.
-    const isColour = (punchIn: PunchInCommand | undefined) => punchIn?.code === 'LOF' || punchIn?.code === 'BC';
+    // BC degrade (Stage 4.4e-6b; step 6b): only a hit that uses it gets the colour block.
+    const isColour = (punchIn: PunchInCommand | undefined) => punchIn?.code === 'BC';
     let colour: VoiceColour | null = null;
     if (isColour(options.punchIn) || modulation.some((change) => isColour(change.punchIn))) {
       colour = createVoiceColour(context, targetGainTime);
-      const state = { lof: 0, bc: 0 };
       const applyPunch = (punchIn: PunchInCommand | undefined, time: number) => {
         if (!punchIn) return;
-        if (punchIn.code === 'OFF') {
-          state.lof = 0;
-          state.bc = 0;
-        // LOF / BC are typed 00-FF since the 00-FF stretch (2026-12-13); the colour block reads 0-127.
-        } else if (punchIn.code === 'LOF') state.lof = ((punchIn.value ?? 128) * 127) / 255;
-        else if (punchIn.code === 'BC') state.bc = ((punchIn.value ?? 128) * 127) / 255;
-        else return;
-        colour?.set(state.lof, state.bc, time);
+        // BC is typed 00-FF since the 00-FF stretch (2026-12-13); the colour block reads 0-127.
+        if (punchIn.code === 'OFF') colour?.setDegrade(0, time);
+        else if (punchIn.code === 'BC') colour?.setDegrade(((punchIn.value ?? 128) * 127) / 255, time);
       };
       applyPunch(options.punchIn, targetGainTime);
       for (const change of modulation) {

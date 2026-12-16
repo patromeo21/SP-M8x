@@ -34,7 +34,7 @@ export type MacroFxControls = {
   lofi: [number, number, number];
   chorus: [number, number, number];
 };
-export type PunchInOpcode = 'PM' | 'LOF' | 'BC' | 'OFF';
+export type PunchInOpcode = 'BC' | 'OFF';
 /** Live-only bus effects; never written to a phrase. SDL (sync delay) dropped 2026-12-13: the MIXER delay covers it. */
 export type LiveOnlyFxCode = 'subsonic' | 'djfxLooper' | 'tapeStop';
 export type GestureMode = 'live-only' | 'recordable';
@@ -259,8 +259,8 @@ export function canRecordPunchInToStep(ctx: PunchInGestureContext): boolean {
 }
 
 export function sanitizePunchInOpcode(raw: unknown): PunchInOpcode {
-  if (raw === 'LF') return 'LOF';
-  if (raw === 'PM' || raw === 'LOF' || raw === 'BC' || raw === 'OFF') return raw;
+  // Step 6b: PM and LOF (old LF) are retired, so they read as OFF.
+  if (raw === 'BC' || raw === 'OFF') return raw;
   return 'OFF';
 }
 

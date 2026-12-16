@@ -37,6 +37,7 @@ export function inlineProjectModules(controllerSource) {
     .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts'))}'`)
     .replace("'./stepModel'", `'${dataUrl(withGrid(compile('stepModel.ts')))}'`)
     .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)
+    .replace("'./condToCha'", `'${dataUrl(compile('condToCha.ts'))}'`)
     .replace("'../tracker/stepTypes'", `'${dataUrl(stepTypes)}'`)
     .replace("'../sampler/padIds'", `'${dataUrl(padIds)}'`)
     .replace("'../tracker/padEraseAndClear'", `'${dataUrl(padEraseAndClear)}'`)

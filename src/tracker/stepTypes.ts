@@ -13,9 +13,8 @@ export interface StepPLocks {
   fxSend?: number;
 }
 
+/** COND (step 6b: A:B and FILL only; a saved % becomes CHA on load, see condToCha.ts). */
 export interface ConditionalTrig {
-  /** 0 to 100 percentage chance */
-  probability?: number;
   /** e.g., "1:2", "2:4", "3:4" */
   cycleCondition?: string;
   /** Only triggers when live FILL button is held */
@@ -25,9 +24,6 @@ export interface ConditionalTrig {
 export function validateConditionalTrig(value: unknown): value is ConditionalTrig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const trig = value as Record<string, unknown>;
-  if (trig.probability !== undefined &&
-      (typeof trig.probability !== 'number' || !Number.isFinite(trig.probability) ||
-       trig.probability < 0 || trig.probability > 100)) return false;
   if (trig.fillOnly !== undefined && typeof trig.fillOnly !== 'boolean') return false;
   if (trig.cycleCondition !== undefined) {
     if (typeof trig.cycleCondition !== 'string') return false;

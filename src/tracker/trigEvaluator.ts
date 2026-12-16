@@ -10,14 +10,7 @@ export function evaluateTrig(
     return false;
   }
 
-  // 2. Probability check (0–100%)
-  if (trig.probability !== undefined && trig.probability < 100) {
-    if (Math.random() * 100 >= trig.probability) {
-      return false;
-    }
-  }
-
-  // 3. Cycle condition check (e.g., "1:2", "2:4")
+  // 2. Cycle condition check (e.g., "1:2", "2:4")
   if (trig.cycleCondition && trig.cycleCondition.includes(':')) {
     const [matchCount, totalCycles] = trig.cycleCondition.split(':').map(Number);
     if (!isNaN(matchCount) && !isNaN(totalCycles) && totalCycles > 0) {

@@ -22,7 +22,7 @@ export const MAX_TABLE_CHANGES_PER_NOTE = 1024;
 
 /** Stored FX1/FX2 throw codes (Stage 4.4e-6a names) to the voice FX pool's own opcodes. */
 const VOICE_CODES: Readonly<Record<string, VoiceFxCommand['code']>> = { ECH: 'DL', BND: 'PS', OFF: 'OFF' };
-const PUNCH_IN_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
+const PUNCH_IN_CODES = new Set<string>(['BC', 'OFF']);
 
 export function clampSubTickOffset(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
@@ -32,7 +32,7 @@ export function clampSubTickOffset(raw: unknown): number {
 /** BND (was PS) slides run -24..24 semitones; every other throw 0..127 (Stage 4.4e-3 fixes negative slides). */
 const clampFxValue = (raw: unknown, code?: string): number | undefined => {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
-  // 00-FF stretch (2026-12-13): throws (ECH, PM, LOF, BC) are typed 00-FF; the sound side reads FF as full.
+  // 00-FF stretch (2026-12-13): throws (ECH, BC) are typed 00-FF; the sound side reads FF as full.
   const [min, max] = code === 'PS' || code === 'BND' ? [-24, 24] : [0, 255];
   return Math.max(min, Math.min(max, Math.round(raw)));
 };
@@ -55,10 +55,13 @@ export interface SoundOffsets {
   resonance?: number;
 }
 
+/** LPF / HPF cell steps per octave (step 6b, owner 2026-12-15: relative, 20 = one octave). */
+export const FILTER_STEPS_PER_OCTAVE = 0x20;
 const SOUND_LIMITS: Record<string, number> = { VOL: 127, PIT: 48, FIN: 100, PAN: 64, LPF: 127, HPF: 127, RES: 127 };
 const SOUND_FIELD: Record<string, [keyof SoundOffsets, number]> = {
   PIT: ['semitones', 1], FIN: ['cents', 1], VOL: ['volume', 1 / 127], PAN: ['pan', 1 / 64],
-  LPF: ['lowpassOctaves', 4 / 127], HPF: ['highpassOctaves', 4 / 127], RES: ['resonance', 1 / 127],
+  // Step 6b: filter steps are 1/32 octave, so 20 (hex) = one octave and 7F is just under 4.
+  LPF: ['lowpassOctaves', 1 / FILTER_STEPS_PER_OCTAVE], HPF: ['highpassOctaves', 1 / FILTER_STEPS_PER_OCTAVE], RES: ['resonance', 1 / 127],
 };
 
 /**

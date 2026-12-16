@@ -53,10 +53,11 @@ test('GRID is gone: a table saved as GRID loads as TRIG and starts at row 0 on e
 
 test('table rows convert like track table rows, and edge cases stay quiet (Stage 4.4b)', () => {
   const tick = 0.08;
-  const change = tableRowToModulation(row(3, 127, { subTickOffset: 4, fx: 'ECH', fxValue: 40, fx3: 'PM', fx3Value: 9 }), 0.5, tick);
+  // Step 6b: PM retired; the FX3 punch-in here is BC (the degrade).
+  const change = tableRowToModulation(row(3, 127, { subTickOffset: 4, fx: 'ECH', fxValue: 40, fx3: 'BC', fx3Value: 9 }), 0.5, tick);
   assert.ok(near(change.offset, 0.5 + (4 * tick) / 8), 'microtiming moves the row within its tick');
   assert.deepEqual([change.semitoneOffset, change.volume, change.fx, change.punchIn],
-    [3, 1, { code: 'DL', value: 40 }, { code: 'PM', value: 9 }]);
+    [3, 1, { code: 'DL', value: 40 }, { code: 'BC', value: 9 }]);
   assert.equal(tableRowToModulation(row(), 0, tick), null, 'an empty row changes nothing');
   assert.equal(tableRowToModulation(undefined, 0, tick), null);
   assert.ok(tableRowToModulation(row(1, null, { subTickOffset: -8 }), 0, tick).offset >= 0, 'offsets never go negative');
@@ -424,9 +425,10 @@ test('step FX belong to the first pad of a stack; track commands never reach a v
     const first = { instrumentId: 0, padId: 0, note: 'C-4' };
     const second = { instrumentId: 1, padId: 1, note: 'C-4' };
     const third = { instrumentId: 2, padId: 2, note: 'C-4', fx: 'DL', fxValue: 40 };
-    const step = { instrumentId: 0, note: 'C-4', fx: 'ECH', fxValue: 64, fx3: 'PM', events: [first, second, third] };
+    // Step 6b: PM retired; BC stands in as the step's FX3 punch-in.
+    const step = { instrumentId: 0, note: 'C-4', fx: 'ECH', fxValue: 64, fx3: 'BC', events: [first, second, third] };
     for (const event of step.events) trackerBridge.triggerEvent(step, 1, 0, event, 0.125, false, 0);
-    assert.deepEqual(triggered, [['A1', 'DL', 'PM'], ['A2', null, null], ['A3', 'DL', null]],
+    assert.deepEqual(triggered, [['A1', 'DL', 'BC'], ['A2', null, null], ['A3', 'DL', null]],
       'first pad gets the step FX, the second gets none, the third keeps its own');
     triggered.length = 0;
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', fx: 'CHA', fxValue: 64 }, 1, 0, undefined, 0.125, false, 0);
@@ -493,7 +495,8 @@ test('table OFF/KIL rows end the note; PS keeps negative slides; note values are
 
 test('sound commands add up: phrase values shift the hit, table rows carry only what they name (Stage 4.4e-4)', () => {
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'PIT', fxValue: 7, fx2: 'PIT', fx2Value: 5, fx3: 'LPF', fx3Value: -127 }, 0, 0.01);
-  assert.deepEqual(change.sound, { semitones: 7, lowpassOctaves: -4 }, 'two PITs: FX1 wins (M8 order, S2 2026-12-10); LPF -127 is 4 octaves down; nothing else is set');
+  // Step 6b: filter steps are 1/32 octave (20 = one octave), so LPF -7F is just under 4 octaves down.
+  assert.deepEqual(change.sound, { semitones: 7, lowpassOctaves: -127 / 32 }, 'two PITs: FX1 wins (M8 order, S2 2026-12-10); LPF -7F is about 4 octaves down; nothing else is set');
   const originals = {
     getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
     getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
@@ -510,7 +513,8 @@ test('sound commands add up: phrase values shift the hit, table rows carry only 
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 64, fx: 'PIT', fxValue: 12, fx2: 'LPF', fx2Value: -127, fx3: 'PAN', fx3Value: 64 }, 1, 0, undefined, 0.16, false, 0);
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', velocity: 64, fx: 'VOL', fxValue: 127, fx2: 'RES', fx2Value: 127, fx3: 'FIN', fx3Value: -10 }, 1, 0, undefined, 0.16, false, 0);
     const [a, b] = seen;
-    assert.deepEqual([a.semitoneOffset, Math.round(a.lowpassHz), a.pan], [12, 500, 1], 'PIT +12, LPF 4 octaves down from 8 kHz, PAN hard right');
+    // Step 6b: LPF -7F is 127/32 octaves (20 = one octave): 8 kHz -> about 511 Hz (was 500 at exactly 4 octaves).
+    assert.deepEqual([a.semitoneOffset, Math.round(a.lowpassHz), a.pan], [12, Math.round(8000 * 2 ** (-127 / 32)), 1], 'PIT +12, LPF just under 4 octaves down from 8 kHz, PAN hard right');
     assert.deepEqual([b.volume, b.resonance, b.fineTuneCents], [1, 1, 0], 'VOL and RES add and clamp; FIN adds cents');
   } finally {
     Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
@@ -576,8 +580,10 @@ test('old FX names take their new names: DL->ECH, PS->BND, LF->LOF, FL->LPF (Sta
   const { renameFxCells } = await import(`data:text/javascript;base64,${Buffer.from((await build({
     entryPoints: [new URL('../src/project/fxRenames.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm',
   })).outputFiles[0].text).toString('base64')}`);
+  // Step 6b (owner 2026-12-15): LF / LOF and PM are retired, so their cells are removed (was LF -> LOF).
   assert.deepEqual(renameFxCells({ fx: 'DL', fxValue: 40, fx2: 'PS', fx2Value: -7, fx3: 'LF', fx3Value: 9 }),
-    { fx: 'ECH', fxValue: 40, fx2: 'BND', fx2Value: -7, fx3: 'LOF', fx3Value: 9 });
+    { fx: 'ECH', fxValue: 40, fx2: 'BND', fx2Value: -7 });
+  assert.deepEqual(renameFxCells({ fx: 'VOL', fxValue: 3, fx2: 'PM', fx2Value: 9, fx3: 'LOF', fx3Value: 9 }), { fx: 'VOL', fxValue: 3 }, 'PM and LOF cells are removed');
   assert.deepEqual(renameFxCells({ fx: 'FL', fxValue: 100 }), { fx: 'LPF', fxValue: -100 }, 'FL darker = LPF down');
   assert.deepEqual(renameFxCells({ fx2: 'FL' }), { fx2: 'LPF', fx2Value: -64 }, 'a value-less FL takes the old default 64');
   const current = { fx: 'VOL', fxValue: 3 };
@@ -585,7 +591,7 @@ test('old FX names take their new names: DL->ECH, PS->BND, LF->LOF, FL->LPF (Sta
   // Edits and saved rows use the new names.
   projectController.updatePadTableStep('D5', 0, { fx: 'DL', fxValue: 30, fx2: 'FL', fx2Value: 50, fx3: 'LF', fx3Value: 70 });
   const saved = projectController.getPadInstrumentTable('D5').steps[0];
-  assert.deepEqual([saved.fx, saved.fxValue, saved.fx2, saved.fx2Value, saved.fx3, saved.fx3Value], ['ECH', 30, 'LPF', -50, 'LOF', 70]);
+  assert.deepEqual([saved.fx, saved.fxValue, saved.fx2, saved.fx2Value, saved.fx3, saved.fx3Value], ['ECH', 30, 'LPF', -50, undefined, undefined]);
   projectController.updateStep(0, 7, { note: 'C-4', instrumentId: 0, fx: 'PS', fxValue: -12 }, 0);
   const step = projectController.getState().tracker.patterns[0].tracks[0].steps[7];
   assert.deepEqual([step.fx, step.fxValue], ['BND', -12]);
@@ -594,8 +600,8 @@ test('old FX names take their new names: DL->ECH, PS->BND, LF->LOF, FL->LPF (Sta
   assert.deepEqual(toVoiceFxCommand('BND', -12), { code: 'PS', value: -12 });
   assert.equal(toVoiceFxCommand('FL', 40), undefined, 'FL is no longer a throw');
   const change = tableRowToModulation({ pitch: null, volume: null, fx: 'FL', fxValue: 127, fx3: 'LOF', fx3Value: 9 }, 0, 0.01);
-  assert.deepEqual(change.sound, { lowpassOctaves: -4 }, 'an old FL cell plays as LPF');
-  assert.deepEqual(change.punchIn, { code: 'LOF', value: 9 });
+  assert.deepEqual(change.sound, { lowpassOctaves: -127 / 32 }, 'an old FL cell plays as LPF');
+  assert.equal(change.punchIn, undefined, 'a retired LOF cell that slips through plays nothing (step 6b)');
 });
 
 test('variation rolls are seeded: repeatable, varied per loop, and kept in range (Stage 4.4e-6c)', () => {
@@ -855,7 +861,8 @@ test('FX-only steps and note-only bends act on the note ringing on the track (St
     trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4' }, 0, 0, undefined, 0.125, false, 0);
     const fxOnly = step({ fx: 'LPF', fxValue: -64, fx2: 'KIL', fx2Value: 4 });
     assert.equal(fxOnly[0][0], 'change');
-    assert.ok(Math.abs(fxOnly[0][3].sound.lowpassOctaves + 2.0157) < 1e-3, 'LPF -64 darkens the ringing note by about 2 octaves');
+    // Step 6b: 20 (hex) = one octave, so LPF -40 (hex, -64) is exactly 2 octaves.
+    assert.ok(Math.abs(fxOnly[0][3].sound.lowpassOctaves + 2) < 1e-9, 'LPF -40 darkens the ringing note by 2 octaves');
     assert.deepEqual(fxOnly[1], ['kil', 'v1', 1 + 4 * tick], 'KIL 04 cuts it 4 ticks after the step');
     const fxBend = step({ fx: 'BND', fxValue: -12, fx2: 'BND', fx2Value: 12 });
     assert.deepEqual(fxBend[0][3].bendBy, { semitones: -12, glide: 0.0625 }, 'FX-only BND keeps FX1 priority and phrase timing');

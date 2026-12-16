@@ -131,9 +131,6 @@ const HISTORY_SIZE = 16;
 function passesTrig(trig: ConditionalTrig | undefined, cycle: number, fillActive: boolean): boolean {
   if (!trig) return true;
   if (trig.fillOnly && !fillActive) return false;
-  if (trig.probability !== undefined && trig.probability < 100 && Math.random() * 100 >= trig.probability) {
-    return false;
-  }
   const condition = trig.cycleCondition;
   if (!condition) return true;
   const separator = condition.indexOf(':');

@@ -127,6 +127,7 @@ test('envelope, Table V and punch-in write separate gain stages and multiply', a
     const id = audioEngine.triggerPad('A1', {
       volume: 0.8,
       envelope: { attackTime: 0, holdTime: 0, decayTime: 0.1, sustainLevel: 0.5, releaseTime: 0.1 },
+      // Step 6b: PM (punch mute) is retired; a retired PM that slips through changes nothing.
       punchIn: { code: 'PM' },
       modulation: [
         { offset: 0.05, volume: 0.5 },
@@ -142,10 +143,10 @@ test('envelope, Table V and punch-in write separate gain stages and multiply', a
       'only the envelope writes the envelope stage, peaking at 1');
     const eventWrites = slot.eventGain.gain.events.filter((event) => event[0] === 'set');
     assert.deepEqual(eventWrites.map(([, gain, time]) => [Math.round(gain * 1000) / 1000, time]), [
-      [0, t],
-      [0, t + 0.05],
+      [0.8, t],
+      [0.4, t + 0.05],
       [0.4, t + 0.1],
-    ], 'velocity x Table V x punch-in: PM mutes, OFF restores velocity x Table V, not full level');
+    ], 'velocity x Table V x punch-in: PM no longer mutes; OFF keeps velocity x Table V, not full level');
   } finally {
     delete globalThis.window;
   }
@@ -445,7 +446,7 @@ test('a sustaining mod envelope holds on a gate and releases over RE after let-g
   }
 });
 
-test('LOF and BC colour the hit instead of dipping it; only hits that use them get the block (Stage 4.4e-6b)', async () => {
+test('BC degrades the hit instead of dipping it; only hits that use it get the block (Stage 4.4e-6b; step 6b)', async () => {
   try {
     const audioEngine = await loadEngine();
     const context = audioEngine.getContext();
@@ -453,10 +454,13 @@ test('LOF and BC colour the hit instead of dipping it; only hits that use them g
     const t = context.currentTime;
     const plain = audioEngine.triggerPad('A1');
     assert.equal(audioEngine.voiceFilters.get(plain).colour, undefined, 'a plain hit costs nothing extra');
+    // Step 6b (owner 2026-12-15): LOF is retired, so a LOF that slips through gets no block.
+    const retired = audioEngine.triggerPad('A1', { punchIn: { code: 'LOF', value: 255 } });
+    assert.equal(audioEngine.voiceFilters.get(retired).colour, undefined, 'a retired LOF does nothing');
     const id = audioEngine.triggerPad('A1', {
       // 00-FF stretch (owner decision 2026-12-13): FF is the old full value (was 127).
       punchIn: { code: 'BC', value: 255 },
-      modulation: [{ offset: 0.1, punchIn: { code: 'LOF', value: 255 } }, { offset: 0.2, punchIn: { code: 'OFF' } }],
+      modulation: [{ offset: 0.1, punchIn: { code: 'BC', value: 128 } }, { offset: 0.2, punchIn: { code: 'OFF' } }],
     });
     const [darken, drive, , trim, crushPre, , crushPost] = audioEngine.voiceFilters.get(id).colour;
     const voice = audioEngine.activeVoices.get(id);
@@ -464,11 +468,14 @@ test('LOF and BC colour the hit instead of dipping it; only hits that use them g
     const at = (param, time) => param.events.filter((event) => Math.abs(event[2] - time) < 1e-9).at(-1)?.[1];
     assert.equal(at(crushPre.gain, t), 1 / 256, 'BC FF at the hit: 4-bit crunch');
     assert.equal(at(crushPost.gain, t), 256, 'the post-gain puts the level back');
-    assert.equal(at(darken.frequency, t + 0.1), 2500, 'the LOF row darkens to 2.5 kHz');
-    assert.equal(at(drive.gain, t + 0.1), 4);
-    assert.equal(at(trim.gain, t + 0.1), 0.25);
-    assert.equal(at(crushPre.gain, t + 0.1), 1 / 256, 'the rougher of LOF and BC wins');
-    assert.equal(at(crushPre.gain, t + 0.2), 1, 'OFF clears both');
+    // Step 6b: BC is the whole degrade, so FF also darkens to 2.5 kHz and drives (was LOF's job).
+    assert.equal(at(darken.frequency, t), 2500, 'BC FF darkens to 2.5 kHz');
+    assert.equal(at(drive.gain, t), 4);
+    assert.equal(at(trim.gain, t), 0.25);
+    const half = (128 * 127 / 255) / 127;
+    assert.ok(Math.abs(at(darken.frequency, t + 0.1) - 18000 * (2500 / 18000) ** half) < 1e-6, 'BC 80 row: about halfway darker');
+    assert.ok(Math.abs(at(crushPre.gain, t + 0.1) - 2 ** (12 - 8 * half) / 4096) < 1e-12, 'BC 80 row: about 8 bits');
+    assert.equal(at(crushPre.gain, t + 0.2), 1, 'OFF clears the degrade');
     assert.equal(at(darken.frequency, t + 0.2), 20000);
     audioEngine.stopAllVoices();
   } finally {

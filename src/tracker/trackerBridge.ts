@@ -260,7 +260,7 @@ export class TrackerBridge {
    * ringing on its track: OFF / KIL end it, sound commands move it from where it started, BND
    * bends it, ECH throws it into its echo, RET re-hits it until the next step, and a bare note
    * re-pitches it (instant, or gliding over PSL ticks from the step or from row 1 of the pad's
-   * sound table). LOF/BC, mod and sampler commands need a note and do nothing here.
+   * sound table). BC, mod and sampler commands need a note and do nothing here.
    */
   /** Glide ticks for a bend or legato note: the step's PSL, else PSL in row 1 of the pad's sound table. */
   private glideTicks(cells: readonly (readonly [unknown, unknown])[], padId: string): number {

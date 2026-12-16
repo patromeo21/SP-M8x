@@ -1,8 +1,11 @@
 /**
  * SP-M8x Hybrid Music Production Suite
- * voiceColour.ts — Per-hit LOF (lo-fi) and BC (bit crush), the light build (Stage 4.4e-6b).
+ * voiceColour.ts — Per-hit BC degrade (Stage 4.4e-6b; step 6b: LOF retired, BC is the degrade).
  *
- * Only a hit that uses LOF or BC (on its step or in its table) gets this small block, so other
+ * BC moves the whole block together: as it rises the hit gets darker, a little driven and crushed,
+ * down to 4 bits at FF (SP-404 lo-fi feel in one command).
+ *
+ * Only a hit that uses BC (on its step or in its table) gets this small block, so other
  * hits cost nothing. Every change is a gain or filter move, so table rows can be scheduled ahead
  * on the audio clock. The block:
  *
@@ -55,6 +58,11 @@ export function colourParams(lof: number, bc: number): ColourParams {
   };
 }
 
+/** BC degrade (step 6b): one amount (0-127) drives the darkening and drive and the crush together. */
+export function degradeParams(amount: number): ColourParams {
+  return colourParams(amount, amount);
+}
+
 let quantizerCurve: Float32Array<ArrayBuffer> | null = null;
 let saturationCurve: Float32Array<ArrayBuffer> | null = null;
 
@@ -93,6 +101,8 @@ export interface VoiceColour {
   nodes: AudioNode[];
   /** Moves the block to a LOF / BC pair at `time` (audio clock). */
   set(lof: number, bc: number, time: number): void;
+  /** BC degrade (step 6b), 0-127: darkening, drive and crush move together. */
+  setDegrade(amount: number, time: number): void;
 }
 
 export function createVoiceColour(context: BaseAudioContext, startTime: number): VoiceColour {
@@ -128,6 +138,9 @@ export function createVoiceColour(context: BaseAudioContext, startTime: number):
     nodes: [darken, drive, saturate, trim, crushPre, quantize, crushPost],
     set(lof, bc, time) {
       place(colourParams(lof, bc), time, time <= startTime);
+    },
+    setDegrade(amount, time) {
+      place(degradeParams(amount), time, time <= startTime);
     },
   };
 }
