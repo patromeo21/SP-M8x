@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audioEngine';
 import { projectController } from '../project/projectController';
+import { NeutralRange } from '../components/NeutralRange';
 import { getStorageKeep, subscribeStorageKeep } from '../storage/persistentStorage';
 
 export function MasterOutput({ savedLocally }: { savedLocally: boolean }) {
@@ -23,7 +24,8 @@ export function MasterOutput({ savedLocally }: { savedLocally: boolean }) {
     <div className="flex items-center gap-2" title="Sampled post-limiter stereo peak; brief peaks and intersample peaks can be missed.">
       <label className="flex items-center gap-1">
         MASTER
-        <input aria-label="Master volume" type="range" min="0" max="1" step="0.01" value={volume}
+        <NeutralRange aria-label="Master volume" min="0" max="1" step="0.01" value={volume}
+          onNeutral={() => { setVolume(0.8); projectController.setMasterVolume(0.8); }}
           onChange={(event) => {
             const value = Number(event.target.value);
             setVolume(value);

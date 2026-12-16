@@ -5,6 +5,7 @@
  * (Stage 4.4e-5): they hold at SU while the note is held and fall over RE on let-go or OFF.
  */
 
+import { NeutralRange } from '../components/NeutralRange';
 import React from 'react';
 import { stepsUnit } from '../components/units';
 import { NudgeValue } from '../components/NudgeValue';
@@ -65,9 +66,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
       <span className="flex items-center justify-between gap-1">{label} {stepsUnit(slot[key])}
         <NudgeValue label={`Mod ${index + 1} ${label.toLowerCase()}`} value={slot[key]} min={0} max={MAX_MOD_TICKS}
           defaultValue={DEFAULT_SLOT[key]} disabled={slot.type === 'off'} onChange={(value) => update(index, { [key]: value })} /></span>
-      <input
+      <NeutralRange
         aria-label={`Mod ${index + 1} ${label.toLowerCase()} ticks`}
-        type="range"
+        onNeutral={() => update(index, { [key]: DEFAULT_SLOT[key] })}
         min="0"
         max={MAX_MOD_TICKS}
         step="1"
@@ -88,9 +89,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
         <span className="flex items-center justify-between gap-1">TIC {stepsUnit(instrument.tableTic)}/row · {rowMilliseconds}ms
           <NudgeValue label="Table tick rate" value={instrument.tableTic} min={TABLE_TIC_RANGE.min} max={TABLE_TIC_RANGE.max}
             defaultValue={TABLE_TIC_RANGE.min} onChange={(value) => projectController.setPadTableTic(padId, value)} /></span>
-        <input
+        <NeutralRange
           aria-label="Table tick rate"
-          type="range"
+          onNeutral={() => projectController.setPadTableTic(padId, TABLE_TIC_RANGE.min)}
           min={TABLE_TIC_RANGE.min}
           max={TABLE_TIC_RANGE.max}
           step="1"
@@ -142,9 +143,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
             <span className="flex items-center justify-between gap-1">AMT {slot.amount > 0 ? '+' : ''}{slot.amount}%
               <NudgeValue label={`Mod ${index + 1} amount`} value={slot.amount} min={-100} max={100} defaultValue={0}
                 disabled={slot.type === 'off'} onChange={(value) => update(index, { amount: value })} /></span>
-            <input
+            <NeutralRange
               aria-label={`Mod ${index + 1} amount`}
-              type="range"
+              onNeutral={() => update(index, { amount: 0 })}
               min="-100"
               max="100"
               step="1"
@@ -179,9 +180,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
                 <span className="flex items-center justify-between gap-1">RATE {stepsUnit(slot.lfoPeriodTicks)}
                   <NudgeValue label={`Mod ${index + 1} LFO cycle`} value={slot.lfoPeriodTicks} min={MIN_LFO_PERIOD_TICKS} max={MAX_MOD_TICKS}
                     defaultValue={DEFAULT_SLOT.lfoPeriodTicks} onChange={(value) => update(index, { lfoPeriodTicks: value })} /></span>
-                <input
+                <NeutralRange
                   aria-label={`Mod ${index + 1} LFO cycle length in ticks`}
-                  type="range"
+                  onNeutral={() => update(index, { lfoPeriodTicks: DEFAULT_SLOT.lfoPeriodTicks })}
                   min={MIN_LFO_PERIOD_TICKS}
                   max={MAX_MOD_TICKS}
                   step="1"
@@ -199,9 +200,9 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
                 <span className="flex items-center justify-between gap-1">SU {slot.sustain}%
                   <NudgeValue label={`Mod ${index + 1} sustain`} value={slot.sustain} min={0} max={100} defaultValue={DEFAULT_SLOT.sustain}
                     disabled={slot.type === 'off'} onChange={(value) => update(index, { sustain: value })} /></span>
-                <input
+                <NeutralRange
                   aria-label={`Mod ${index + 1} sustain percent`}
-                  type="range"
+                  onNeutral={() => update(index, { sustain: DEFAULT_SLOT.sustain })}
                   min="0"
                   max="100"
                   step="1"

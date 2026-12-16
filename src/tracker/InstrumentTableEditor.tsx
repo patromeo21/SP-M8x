@@ -9,6 +9,7 @@
 import { NudgeValue } from '../components/NudgeValue';
 import { stepsUnit } from '../components/units';
 import { toHex, toSignedHex } from '../components/hex';
+import { NeutralRange } from '../components/NeutralRange';
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { freeTableKey, soundTableKey, tableRowsAt } from './tablePlayhead';
@@ -300,7 +301,8 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
                 {Array.from({ length: 49 }, (_, i) => i - 24).map((value) => <option key={value} value={value}>{toSignedHex(value)}</option>)}
               </select>
               <label className={`flex items-center gap-1 min-w-0 ${heads[0] === index ? 'outline outline-2 outline-amber-400 rounded' : ''}`}>
-                <input aria-label={`Instrument table volume row ${index + 1}`} type="range" min="0" max="127" step="1" className="w-full min-w-0"
+                <NeutralRange aria-label={`Instrument table volume row ${index + 1}`} min="0" max="127" step="1" className="w-full min-w-0"
+                  onNeutral={() => edit(index, { volume: null })}
                   value={step.volume ?? 127} onChange={(event) => edit(index, { volume: Number(event.target.value) })} />
                 <button type="button" className="tabular-nums shrink-0" aria-label={`Set instrument table volume row ${index + 1} to hold`}
                   onClick={() => edit(index, { volume: null })}>{step.volume === null || step.volume === undefined ? 'H' : toHex(step.volume)}</button>

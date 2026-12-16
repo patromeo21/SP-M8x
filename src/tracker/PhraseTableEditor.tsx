@@ -1,3 +1,4 @@
+import { NeutralRange } from '../components/NeutralRange';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sliceTag, toHex } from '../components/hex';
 import {
@@ -573,7 +574,8 @@ function PhraseRows({
               )}
             </div>
             <label className={`phrase-inline-volume flex items-center gap-1 min-w-0 ${occupied ? 'has-value' : ''}`}>
-              <input aria-label={`Phrase volume step ${index + 1}`} type="range" min="0" max="127" className="w-full min-w-0"
+              <NeutralRange aria-label={`Phrase volume step ${index + 1}`} min="0" max="127" className="w-full min-w-0"
+                onNeutral={() => projectController.updateStep(patternIndex, index, { velocity: 127 }, trackIndex)}
                 value={step.velocity ?? 127} disabled={!padId}
                 onChange={(e) => projectController.updateStep(patternIndex, index, { velocity: Number(e.target.value) }, trackIndex)} />
               <span className="tabular-nums shrink-0">{toHex(step.velocity ?? 127)}</span>
@@ -676,7 +678,8 @@ function PhraseRows({
                 </select>
                 <span className="text-zinc-400 truncate">{evPadId}</span>
                 <label className="flex items-center gap-1 min-w-0">
-                  <input aria-label={`Volume of ${evPadId} on step ${index + 1}`} type="range" min="0" max="127" className="w-full min-w-0"
+                  <NeutralRange aria-label={`Volume of ${evPadId} on step ${index + 1}`} min="0" max="127" className="w-full min-w-0"
+                    onNeutral={() => update({ velocity: 127 })}
                     value={ev.velocity} onChange={(e) => update({ velocity: Number(e.target.value) })} />
                   <span className="tabular-nums shrink-0">{toHex(ev.velocity)}</span>
                 </label>

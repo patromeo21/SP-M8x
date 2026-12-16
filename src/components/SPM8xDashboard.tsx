@@ -39,6 +39,7 @@ import {
   type LivePadEraseState,
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
+import { NeutralRange } from './NeutralRange';
 import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
@@ -809,13 +810,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             <div>
               {([0, 1, 2] as const).map((idx) => (
                 <label key={idx}>CTRL {idx + 1} (STAGED {stagedCtrl[idx]} / LIVE {confirmedCtrl[idx]})
-                  <input type="range" min={0} max={100} step={1} value={stagedCtrl[idx]} onChange={(e) => setStagedCtrlValue(idx, Number(e.target.value))} />
+                  <NeutralRange min={0} max={100} step={1} value={stagedCtrl[idx]} onNeutral={() => setStagedCtrlValue(idx, 0)} onChange={(e) => setStagedCtrlValue(idx, Number(e.target.value))} />
                 </label>
               ))}
             </div>
             <div>
               <label>TUBE AMP WARMTH (STAGED {tubeWarmthStaged} / LIVE {tubeWarmthConfirmed})
-                <input type="range" min={0} max={100} step={1} value={tubeWarmthStaged} onChange={(e) => setTubeWarmthStaged(Math.max(0, Math.min(100, Number(e.target.value))))} />
+                <NeutralRange min={0} max={100} step={1} value={tubeWarmthStaged} onNeutral={() => setTubeWarmthStaged(0)} onChange={(e) => setTubeWarmthStaged(Math.max(0, Math.min(100, Number(e.target.value))))} />
               </label>
             </div>
             <div><span>MASTER BUS CHAIN: GLUE -&gt; TAPE -&gt; LIMITER -&gt; SAFETY</span><button type="button" onClick={confirmStagedDrawerValues}>CONFIRM STAGED</button></div>
@@ -904,7 +905,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           </div>
           <button type="button" className="transport-control" onClick={handleTapTempo}>TAP TEMPO</button>
           <label className="flex items-center gap-1"><input aria-label="Metronome" type="checkbox" checked={metronomeEnabled} onChange={(e) => handleMetronomeChange(e.target.checked)} />CLICK</label>
-          <label className="flex items-center gap-1">LEVEL<input aria-label="Metronome level" type="range" min="0" max="1" step="0.01" value={metronomeVolume} onChange={(e) => handleMetronomeChange(metronomeEnabled, Number(e.target.value))} /></label>
+          <label className="flex items-center gap-1">LEVEL<NeutralRange aria-label="Metronome level" min="0" max="1" step="0.01" value={metronomeVolume} onNeutral={() => handleMetronomeChange(metronomeEnabled, 0.15)} onChange={(e) => handleMetronomeChange(metronomeEnabled, Number(e.target.value))} /></label>
           <button type="button" className="transport-control" title="M8 grooves: the song groove and grooves 01-1F."
             onClick={() => setGrooveOpen(true)}>GROOVE {grooveId.toString(16).toUpperCase().padStart(2, '0')}</button>
           {grooveOpen && <GroovePanel onClose={() => setGrooveOpen(false)} />}

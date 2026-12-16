@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { NudgeValue } from '../components/NudgeValue';
+import { NeutralRange } from '../components/NeutralRange';
 import { LitButton, usePerformanceMutes } from '../components/MuteSolo';
 import { isTrackSoloedOut, trackIsOn, withTrack, type MuteKind } from '../audio/performanceMutes';
 import { percentUnit } from '../components/units';
@@ -39,7 +40,8 @@ export function MixerTrackFaders() {
         return (
           <div key={index} className={`flex flex-col gap-2 text-xs transition-opacity ${silenced ? 'opacity-45' : ''}`}>
             <label className="flex flex-col gap-2" title={moved ? 'Moved by a VT command; STOP returns it to the fader.' : undefined}>TRACK {index + 1}
-              <input aria-label={`Track ${index + 1} volume`} type="range" min="0" max="1" step="0.01" value={shown}
+              <NeutralRange aria-label={`Track ${index + 1} volume`} min="0" max="1" step="0.01" value={shown}
+                onNeutral={() => { projectController.setTrackVolume(index, 1); audioEngine.setTrackVolume(index, 1); }}
                 onChange={(event) => {
                   const value = Number(event.target.value);
                   projectController.setTrackVolume(index, value);
