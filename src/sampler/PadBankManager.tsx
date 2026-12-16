@@ -7,6 +7,7 @@ import type { BankId } from '../project/projectController';
 import type { PadPlayMode } from './chromatic';
 import { projectController } from '../project/projectController';
 import { padIdToInstrumentId } from './padIds';
+import { withTouchPosition } from '../tracker/recordVelocity';
 
 export type { PadPlayMode };
 
@@ -433,7 +434,10 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 if (!deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) {
                   releasePadPointer(event.pointerId);
                   event.currentTarget.setPointerCapture(event.pointerId);
-                  const release = handlePadPress(padId, padIndex);
+                  // Step 6: where the pad is touched (0 = top edge) sets VOL in ZONE mode.
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const fromTop = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0;
+                  const release = withTouchPosition(fromTop, () => handlePadPress(padId, padIndex));
                   if (release) activePadPointersRef.current.set(event.pointerId, release);
                 }
               }}
