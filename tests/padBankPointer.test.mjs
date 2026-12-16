@@ -71,6 +71,8 @@ test('pad pointer releases its own voice without a second click trigger', async 
       pointerId,
       currentTarget: {
         setPointerCapture(id) { captured.add(id); },
+        // Step 6: the pad reads where it was touched (ZONE velocity).
+        getBoundingClientRect() { return { top: 0, height: 40 }; },
         hasPointerCapture(id) { return captured.has(id); },
       },
     });

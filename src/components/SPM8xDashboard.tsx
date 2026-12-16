@@ -40,6 +40,7 @@ import {
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
 import { NeutralRange } from './NeutralRange';
+import { currentHitVelocity, fixedVelocity, isVelocityMode, setFixedVelocity, setVelocityMode, velocityMode, type VelocityMode } from '../tracker/recordVelocity';
 import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
@@ -109,6 +110,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [recQuant, setRecQuant] = useState<RecQuant>(() => savedRecQuant());
   const recQuantRef = useRef<RecQuant>(recQuant);
   recQuantRef.current = recQuant;
+  // VEL (step 6): FIXED level or ZONE (touch position), saved on this device; FIXED 7F by default.
+  const [velMode, setVelMode] = useState<VelocityMode>(() => velocityMode());
+  const [velFixed, setVelFixed] = useState<number>(() => fixedVelocity());
   /** A recorded position snapped to REC QUANT (hits and let-go OFFs; live erase stays raw). */
   const quantized = useCallback(<T extends { step: number; subTickOffset: number; patternIndex: number }>(position: T): T => {
     const length = projectController.getState().tracker.patterns[position.patternIndex]?.length ?? 16;
@@ -560,6 +564,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   }, [padBank.preparePads, playing, starting]);
 
   const triggerPad = useCallback((padId: string, _onTriggered?: (time: number) => number | void, semitoneOffset = 0, pointerTime?: number, sliceIndex?: number, playThrough = false) => {
+    // Step 6: the recorded VOL is this press's velocity, read now while the touch is live.
+    const hitVelocity = currentHitVelocity();
     const context = audioEngine.getContext();
     const captureTime = context && pointerTime !== undefined && Number.isFinite(pointerTime)
       ? context.currentTime + (pointerTime - performance.now()) / 1000 : undefined;
@@ -651,7 +657,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           note: chromaticNote(sliceCapture?.kind === 'note' ? sliceCapture.semitoneOffset : semitoneOffset),
           instrumentId,
           padId: instrumentId,
-          velocity: 127,
+          velocity: hitVelocity,
           subTickOffset: position.subTickOffset,
           playMode: legacyPlaybackMode(padSettings.triggerMode),
           triggerMode: padSettings.triggerMode,
@@ -860,6 +866,22 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
               {REC_QUANT_OPTIONS.map((option) => <option key={option} value={option}>{option === 'off' ? 'OFF' : option}</option>)}
             </select>
           </label>
+          {/* VEL (step 6): FIXED level, or ZONE (top of a pad 7F, bottom 20). Sets the VOL of live and recorded hits. */}
+          <label className="flex items-center gap-1 text-zinc-400">VEL
+            <select aria-label="Pad velocity mode" value={velMode} className="bg-zinc-900 text-zinc-200 border border-zinc-700 px-1"
+              onChange={(e) => { const next = e.target.value; if (isVelocityMode(next)) { setVelMode(next); setVelocityMode(next); } }}>
+              <option value="fixed">FIXED</option>
+              <option value="zone">ZONE</option>
+            </select>
+          </label>
+          {velMode === 'fixed' && (
+            <label className="flex items-center gap-1 text-zinc-400">
+              <NeutralRange min={1} max={127} aria-label="Fixed velocity" value={velFixed} className="w-16"
+                onNeutral={() => { setFixedVelocity(0x7f); setVelFixed(fixedVelocity()); }}
+                onChange={(e) => { setFixedVelocity(Number(e.target.value)); setVelFixed(fixedVelocity()); }} />
+              <span className="tabular-nums text-zinc-200">{velFixed.toString(16).toUpperCase().padStart(2, '0')}</span>
+            </label>
+          )}
           <button type="button" aria-pressed={liveEraseState.isEraseHeld}
             onPointerDown={() => setLiveEraseState(projectController.setLiveEraseHold(true, padBank.selectedPadId))}
             onPointerUp={() => setLiveEraseState(projectController.setLiveEraseHold(false))}

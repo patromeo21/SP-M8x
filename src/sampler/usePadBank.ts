@@ -16,6 +16,7 @@ import { gridSliceMarkers, gridSliceRanges, refitSliceMarkers, sliceRange } from
 import { shouldEnableSliceNotesByDefault } from './sliceMapping';
 import type { PadPlayMode } from './chromatic';
 import type { PlyMode, TriggerMode } from '../types';
+import { currentHitVelocity, VELOCITY_MAX } from '../tracker/recordVelocity';
 
 export const BANKS: readonly BankId[] = ['A', 'B', 'C', 'D'];
 export const PADS_PER_BANK = 16;
@@ -452,6 +453,8 @@ export function usePadBank(): PadBankApi {
 
   const triggerPad = useCallback((padId: string, onTriggered?: (time: number) => number | void, semitoneOffset = 0, _pointerTime?: number, sliceIndex?: number, playThrough = false) => {
     setSelectedPadId(padId);
+    // Step 6: the hit's velocity (FIXED level, or ZONE from the touch), read now while the press is live.
+    const hitVolume = currentHitVelocity() / VELOCITY_MAX;
     const noop = () => {};
     const audioReady = audioEngine.initialize();
     const reportUnlockFailure = (error: unknown) => console.error('[usePadBank] Could not unlock audio on pad touch:', error);
@@ -542,6 +545,7 @@ export function usePadBank(): PadBankApi {
         loop: isLoop,
         reverse: plyMode.startsWith('rev'),
         gated: sustained,
+        volume: hitVolume,
         padVolume: instrument.volume,
         fineTuneCents: instrument.fineTune,
         pan: instrument.pan,
