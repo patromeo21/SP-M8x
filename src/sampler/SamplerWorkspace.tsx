@@ -17,8 +17,7 @@ import { projectController } from '../project/projectController';
 import { FINE_TUNE_LIMIT_CENTS, HIGHPASS_RANGE_HZ, LOWPASS_RANGE_HZ, instrumentLabel } from '../project/instruments';
 import { audioEngine } from '../audio/audioEngine';
 import { DEFAULT_AHDSR_PARAMS, normalizeAHDSR, type AHDSRParams } from '../audio/ahdsr';
-import { NudgeValue } from '../components/NudgeValue';
-import { RangeNudge } from '../components/RangeNudge';
+import { Knob } from '../components/Knob';
 import { gridSliceMarkers, sliceRange } from './gridSlices';
 import { SLICE_NOTES_ROOT_OFFSET, SLICE_PAGES, padSliceNumber, sliceIfPresent } from './sliceMapping';
 import { FxStrip } from '../fx/FxStrip';
@@ -34,6 +33,26 @@ export interface SamplerWorkspaceProps {
 
 /** DECAY switched on from a short decay starts at half a second, so the sample doesn't vanish at once. */
 const DECAY_SWITCH_ON_SECONDS = 0.5;
+
+/** Sound pages on the display strip (hardware UI 2026-12-16). */
+type SoundPage = 'VOL' | 'ENV' | 'FLT' | 'MOD';
+const SOUND_PAGES: readonly SoundPage[] = ['VOL', 'ENV', 'FLT', 'MOD'];
+const SOUND_PAGE_NAMES: Readonly<Record<SoundPage, string>> = { VOL: 'VOLUME', ENV: 'ENVELOPE', FLT: 'FILTER', MOD: 'MODULATION' };
+
+const msText = (seconds: number): string => `${Math.round(seconds * 1000)}ms`;
+const hzText = (hz: number): string => (hz >= 1000 ? `${(hz / 1000).toFixed(1)}kHz` : `${Math.round(hz)}Hz`);
+const numberText = (text: string): number | null => {
+  const value = Number.parseFloat(text.replace(',', '.'));
+  return Number.isFinite(value) ? value : null;
+};
+const percentText = (text: string): number | null => {
+  const value = numberText(text);
+  return value === null ? null : value / 100;
+};
+const msFromText = (text: string): number | null => {
+  const value = numberText(text);
+  return value === null ? null : value / 1000;
+};
 
 function getSliceCountFromMarkers(markers: readonly number[] | undefined): number {
   if (!Array.isArray(markers) || markers.length < 2) return 0;
@@ -54,9 +73,8 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
   compact = false,
   pad,
 }) => {
-  const [volumeOpen, setVolumeOpen] = useState(false);
-  const [ahdsrOpen, setAhdsrOpen] = useState(false);
-  const [modOpen, setModOpen] = useState(false);
+  // One sound page open at a time on the display strip; the full sampler opens on FILTER (as before).
+  const [soundPage, setSoundPage] = useState<SoundPage | null>(compact ? null : 'FLT');
   const [, setProjectRevision] = useState(0);
 
   useEffect(() => {
@@ -379,33 +397,17 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
               ))}
             </select>
           </label>
-          <button
-            type="button"
-            className="compact-block-button"
-            aria-label="Toggle pad and track volume controls"
-            aria-expanded={volumeOpen}
-            onClick={() => setVolumeOpen((open) => !open)}
-          >
-            VOL
-          </button>
-          <button
-            type="button"
-            className="compact-block-button"
-            aria-label="Toggle AHDSR envelope controls"
-            aria-expanded={ahdsrOpen}
-            onClick={() => setAhdsrOpen((open) => !open)}
-          >
-            ENV
-          </button>
-          <button
-            type="button"
-            className="compact-block-button"
-            aria-label="Toggle modulation slots"
-            aria-expanded={modOpen}
-            onClick={() => setModOpen((open) => !open)}
-          >
-            MOD
-          </button>
+          {/* Sound pages (hardware UI 2026-12-16): one page at a time on the display strip, EP-133 style. */}
+          <div className="sound-page-keys flex gap-1" role="group" aria-label="Sound pages">
+            {SOUND_PAGES.map((key) => (
+              <button key={key} type="button" aria-pressed={soundPage === key}
+                aria-label={`${SOUND_PAGE_NAMES[key]} page`}
+                onClick={() => setSoundPage((current) => (current === key ? null : key))}
+                className={`sound-page-key compact-block-button ${soundPage === key ? 'is-lit' : ''}`}>
+                {key}
+              </button>
+            ))}
+          </div>
           <div className="flex gap-1">
             {BANKS.map((bank) => (
               <button
@@ -424,226 +426,95 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           </div>
         </div>
         <FxStrip />
-        {!compact && (
-          <div className="sample-filter-strip flex flex-wrap items-center gap-3 px-2 py-1 rounded border border-zinc-800 bg-zinc-950/80 text-[10px]">
-            <span className="text-zinc-500">FILTER {instrumentLabel(selectedInstrumentId)}</span>
-            <label className="flex items-center gap-2">
-              <span className="text-zinc-400 flex items-center gap-1">LPF <RangeNudge label="Sample low-pass filter cutoff" value={lpfCutoff} min={80} max={20000} step={10} defaultValue={20000} onChange={setLpfCutoff} /> {lpfCutoff >= 1000 ? `${(lpfCutoff / 1000).toFixed(1)}kHz` : `${Math.round(lpfCutoff)}Hz`}</span>
-              <input
-                aria-label="Sample low-pass filter cutoff"
-                type="range"
-                min="80"
-                max="20000"
-                step="10"
-                value={lpfCutoff}
-                onChange={(event) => setLpfCutoff(Number(event.target.value))}
-              />
-            </label>
-            <label className="flex items-center gap-2">
-              <span className="text-zinc-400 flex items-center gap-1">HPF <RangeNudge label="Sample high-pass filter cutoff" value={hpfCutoff} min={20} max={8000} step={5} defaultValue={20} onChange={setHpfCutoff} /> {hpfCutoff >= 1000 ? `${(hpfCutoff / 1000).toFixed(1)}kHz` : `${Math.round(hpfCutoff)}Hz`}</span>
-              <input
-                aria-label="Sample high-pass filter cutoff"
-                type="range"
-                min="20"
-                max="8000"
-                step="5"
-                value={hpfCutoff}
-                onChange={(event) => setHpfCutoff(Number(event.target.value))}
-              />
-            </label>
-            <label className="flex items-center gap-2">
-              <span className="text-zinc-400 flex items-center gap-1">RES <RangeNudge label="Instrument filter resonance" value={selectedInstrument?.resonance ?? 0} min={0} max={1} step={0.01} defaultValue={0}
-                onChange={(value) => { soundTargets.forEach((padId) => projectController.setPadResonance(padId, value)); soundTargets.forEach((padId) => audioEngine.setPadResonance(padId, value)); }} /> {Math.round((selectedInstrument?.resonance ?? 0) * 100)}%</span>
-              <input
-                aria-label="Instrument filter resonance"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={selectedInstrument?.resonance ?? 0}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  soundTargets.forEach((padId) => projectController.setPadResonance(padId, value));
-                  soundTargets.forEach((padId) => audioEngine.setPadResonance(padId, value));
-                }}
-              />
-            </label>
-          </div>
-        )}
-        {volumeOpen && (
-          <div
-            className="pad-sound-drawer grid grid-cols-2 gap-x-4 gap-y-1 px-2 py-1 border-y border-zinc-800 text-[9px] text-zinc-300"
-            aria-label="Pad and track level controls"
-          >
-            {/* Two-column grid so all four sliders stay inside the pad panel (no shared CSS changes). */}
-            <label className="flex items-center gap-2 min-w-0">
-              <span className="w-24 shrink-0 whitespace-nowrap">PAD {selectedPadId} · {instrumentLabel(selectedInstrumentId)}</span>
-              <RangeNudge label="Selected pad volume" value={selectedInstrument?.volume ?? 1} min={0} max={1} step={0.01} defaultValue={1}
-                onChange={(value) => { soundTargets.forEach((padId) => projectController.setPadVolume(padId, value)); soundTargets.forEach((padId) => audioEngine.setPadVolume(padId, value)); }} />
-              <input
-                aria-label="Selected pad volume"
-                className="w-full min-w-0"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={selectedInstrument?.volume ?? 1}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  soundTargets.forEach((padId) => projectController.setPadVolume(padId, value));
-                  soundTargets.forEach((padId) => audioEngine.setPadVolume(padId, value));
-                }}
-              />
-            </label>
-            <label className="flex items-center gap-2 min-w-0">
-              <span className="w-24 shrink-0 whitespace-nowrap">TRACK {(selectedPad?.targetTrack ?? 0) + 1}</span>
-              <input
-                aria-label="Selected track volume"
-                className="w-full min-w-0"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={trackVolume}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  projectController.setTrackVolume(selectedPad?.targetTrack ?? 0, value);
-                  audioEngine.setTrackVolume(selectedPad?.targetTrack ?? 0, value);
-                }}
-              />
-            </label>
-            <label className="flex items-center gap-2 min-w-0">
-              <span className="w-24 shrink-0 whitespace-nowrap">FINE {(selectedInstrument?.fineTune ?? 0) > 0 ? '+' : ''}{selectedInstrument?.fineTune ?? 0}c</span>
-              <NudgeValue label="Selected instrument fine tune" value={selectedInstrument?.fineTune ?? 0} min={-FINE_TUNE_LIMIT_CENTS} max={FINE_TUNE_LIMIT_CENTS} defaultValue={0}
-                onChange={(value) => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, value))} />
-              <input
-                aria-label="Selected instrument fine tune in cents"
-                className="w-full min-w-0"
-                type="range"
-                min={-FINE_TUNE_LIMIT_CENTS}
-                max={FINE_TUNE_LIMIT_CENTS}
-                step="1"
-                value={selectedInstrument?.fineTune ?? 0}
-                onChange={(event) => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, Number(event.target.value)))}
-                onDoubleClick={() => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, 0))}
-              />
-            </label>
-            <label className="flex items-center gap-2 min-w-0">
-              <span className="w-24 shrink-0 whitespace-nowrap">PAN {formatPan(selectedInstrument?.pan ?? 0)}</span>
-              <RangeNudge label="Selected instrument pan" value={selectedInstrument?.pan ?? 0} min={-1} max={1} step={0.02} defaultValue={0}
-                onChange={(value) => { soundTargets.forEach((padId) => projectController.setPadPan(padId, value)); soundTargets.forEach((padId) => audioEngine.setPadPan(padId, value)); }} />
-              <input
-                aria-label="Selected instrument pan"
-                className="w-full min-w-0"
-                type="range"
-                min="-1"
-                max="1"
-                step="0.02"
-                value={selectedInstrument?.pan ?? 0}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  soundTargets.forEach((padId) => projectController.setPadPan(padId, value));
-                  soundTargets.forEach((padId) => audioEngine.setPadPan(padId, value));
-                }}
-                onDoubleClick={() => {
-                  soundTargets.forEach((padId) => projectController.setPadPan(padId, 0));
-                  soundTargets.forEach((padId) => audioEngine.setPadPan(padId, 0));
-                }}
-              />
-            </label>
-            <label className="flex items-center gap-2 min-w-0" title="DEL send: how much of this pad goes to the shared delay (00 = none). Set the delay itself in MIXER.">
-              <span className="w-24 shrink-0 whitespace-nowrap">DEL SEND</span>
-              {/* T3: drag plays live; the project saves once when the edit ends. */}
-              <NudgeValue label="Selected pad delay send" value={selectedInstrument?.delaySend ?? 0} min={0} max={255} digits={2} defaultValue={0}
-                onChange={(value) => soundTargets.forEach((padId) => audioEngine.setPadDelaySend(padId, value))}
-                onEditEnd={(value) => soundTargets.forEach((padId) => projectController.setPadDelaySend(padId, value))}
-                onReset={() => soundTargets.forEach((padId) => { audioEngine.setPadDelaySend(padId, 0); projectController.setPadDelaySend(padId, 0); })} />
-              <span className="text-zinc-500">{percentUnit(selectedInstrument?.delaySend ?? 0, 255)}</span>
-            </label>
-          </div>
-        )}
-        {ahdsrOpen && (
-          // Simple sample envelope (Stage 6 step 4, owner 2026-12-14): ATTACK, DECAY and RELEASE only,
-          // SP-404 style. DECAY off: the sample plays at full level until OFF, let-go or its end.
-          // DECAY on: it fades to silence over the DECAY time (sustain 0). HOLD stays 0 and is hidden;
-          // sustain is set by the DECAY switch. Saved envelopes keep sounding the same.
-          <div
-            className="ahdsr-drawer flex flex-col gap-2 p-2 rounded border border-zinc-800 bg-zinc-950/90 text-[10px]"
-            aria-label="Pad AHDSR envelope controls"
-          >
-            <div className="flex items-center justify-between gap-2 text-zinc-400" aria-label="Envelope pad">
+        {soundPage !== null && (
+          // The display strip (hardware UI 2026-12-16): the open page's knobs, MPC Q-Link / EP-133 style.
+          <section className="sound-display" aria-label={`${SOUND_PAGE_NAMES[soundPage]} page`}>
+            <div className="sound-display-head">
+              <span>{SOUND_PAGE_NAMES[soundPage]}</span>
               <span>
-                ENVELOPE · {multiActive && multiPadIds.length > 1 ? `MULTI ${multiPadIds.length} pads` : selectedPadId}
+                {multiActive && multiPadIds.length > 1 ? `MULTI ${multiPadIds.length} pads` : `${selectedPadId} · ${instrumentLabel(selectedInstrumentId)}`}
                 {!multiActive && padLinks[selectedPadId] ? ` (shared with ${padLinks[selectedPadId]})` : ''}
               </span>
-              {activeAhdsr.holdTime > 0 && (
-                <span className="text-amber-300" aria-label="Saved hold">saved HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms · RESET clears it</span>
-              )}
             </div>
-            <div className="grid grid-cols-4 gap-2">
-              <label className="flex flex-col gap-1">
-                <span className="flex items-center justify-between gap-1">ATTACK {Math.round(activeAhdsr.attackTime * 1000)}ms <RangeNudge label="Envelope attackTime" value={activeAhdsr.attackTime} min={0} max={2} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.attackTime} onChange={(value) => updateAhdsr({ attackTime: value })} /></span>
-                <input
-                  aria-label="Envelope attack time"
-                  type="range"
-                  min="0"
-                  max="2"
-                  step="0.005"
-                  value={activeAhdsr.attackTime}
-                  onChange={(event) => updateAhdsr({ attackTime: Number(event.target.value) })}
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    aria-pressed={decayOn}
-                    aria-label="Envelope decay on or off"
-                    className={`rounded border px-1 ${decayOn ? 'border-cyan-400 text-cyan-200' : 'border-zinc-700 text-zinc-400'}`}
+            {soundPage === 'VOL' && (
+              <div className="sound-knobs">
+                <Knob label="PAD" ariaLabel="Selected pad volume" value={selectedInstrument?.volume ?? 1} min={0} max={1} step={0.01} neutral={1}
+                  format={(v) => `${Math.round(v * 100)}%`} toText={(v) => String(Math.round(v * 100))} fromText={percentText}
+                  onChange={(value) => { soundTargets.forEach((padId) => audioEngine.setPadVolume(padId, value)); }}
+                  onEnd={(value) => { soundTargets.forEach((padId) => { projectController.setPadVolume(padId, value); audioEngine.setPadVolume(padId, value); }); }} />
+                <Knob label={`TRK ${(selectedPad?.targetTrack ?? 0) + 1}`} ariaLabel="Selected track volume" value={trackVolume} min={0} max={1} step={0.01} neutral={1}
+                  format={(v) => `${Math.round(v * 100)}%`} toText={(v) => String(Math.round(v * 100))} fromText={percentText}
+                  onChange={(value) => audioEngine.setTrackVolume(selectedPad?.targetTrack ?? 0, value)}
+                  onEnd={(value) => { projectController.setTrackVolume(selectedPad?.targetTrack ?? 0, value); audioEngine.setTrackVolume(selectedPad?.targetTrack ?? 0, value); }} />
+                <Knob label="FINE" ariaLabel="Selected instrument fine tune in cents" value={selectedInstrument?.fineTune ?? 0}
+                  min={-FINE_TUNE_LIMIT_CENTS} max={FINE_TUNE_LIMIT_CENTS} step={1} neutral={0}
+                  format={(v) => `${v > 0 ? '+' : ''}${v}c`} toText={(v) => String(v)} fromText={numberText}
+                  onChange={(value) => soundTargets.forEach((padId) => projectController.setPadFineTune(padId, value))} />
+                <Knob label="PAN" ariaLabel="Selected instrument pan" value={selectedInstrument?.pan ?? 0} min={-1} max={1} step={0.02} neutral={0}
+                  format={formatPan}
+                  onChange={(value) => soundTargets.forEach((padId) => audioEngine.setPadPan(padId, value))}
+                  onEnd={(value) => soundTargets.forEach((padId) => { projectController.setPadPan(padId, value); audioEngine.setPadPan(padId, value); })} />
+                {/* T3: DEL send plays live while turning; the project saves once when the turn ends. */}
+                <Knob label="DEL SEND" ariaLabel="Selected pad delay send" value={selectedInstrument?.delaySend ?? 0} min={0} max={255} step={1} neutral={0}
+                  format={(v) => percentUnit(v, 255)}
+                  onChange={(value) => soundTargets.forEach((padId) => audioEngine.setPadDelaySend(padId, value))}
+                  onEnd={(value) => soundTargets.forEach((padId) => { audioEngine.setPadDelaySend(padId, value); projectController.setPadDelaySend(padId, value); })} />
+              </div>
+            )}
+            {soundPage === 'ENV' && (
+              // Simple sample envelope (Stage 6 step 4, owner 2026-12-14): ATTACK, DECAY and RELEASE only,
+              // SP-404 style. DECAY off: the sample plays at full level until OFF, let-go or its end.
+              // DECAY on: it fades to silence over the DECAY time (sustain 0). HOLD stays 0 and is hidden.
+              <div className="sound-knobs" aria-label="Pad AHDSR envelope controls">
+                <Knob label="ATTACK" ariaLabel="Envelope attack time" value={activeAhdsr.attackTime} min={0} max={2} step={0.005}
+                  neutral={DEFAULT_AHDSR_PARAMS.attackTime} format={msText} toText={(v) => String(Math.round(v * 1000))} fromText={msFromText}
+                  onChange={(value) => updateAhdsr({ attackTime: value })} />
+                <div className="flex flex-col items-center gap-1">
+                  <button type="button" aria-pressed={decayOn} aria-label="Envelope decay on or off"
+                    className={`sound-page-key compact-block-button ${decayOn ? 'is-lit' : ''}`}
                     onClick={() => updateAhdsr(decayOn
                       ? { sustainLevel: 1 }
-                      : { sustainLevel: 0, decayTime: Math.max(activeAhdsr.decayTime, DECAY_SWITCH_ON_SECONDS) })}
-                  >
+                      : { sustainLevel: 0, decayTime: Math.max(activeAhdsr.decayTime, DECAY_SWITCH_ON_SECONDS) })}>
                     DECAY {decayOn ? 'ON' : 'OFF'}
                   </button>
-                  {decayOn ? `${Math.round(activeAhdsr.decayTime * 1000)}ms` : 'full'}
-                  {decayOn && <RangeNudge label="Envelope decayTime" value={activeAhdsr.decayTime} min={0.005} max={3} step={0.005} defaultValue={DECAY_SWITCH_ON_SECONDS} onChange={(value) => updateAhdsr({ decayTime: value })} />}
-                </span>
-                <input
-                  aria-label="Envelope decay time"
-                  type="range"
-                  min="0.005"
-                  max="3"
-                  step="0.005"
-                  disabled={!decayOn}
-                  value={activeAhdsr.decayTime}
-                  onChange={(event) => updateAhdsr({ decayTime: Number(event.target.value) })}
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="flex items-center justify-between gap-1">RELEASE {Math.round(activeAhdsr.releaseTime * 1000)}ms <RangeNudge label="Envelope releaseTime" value={activeAhdsr.releaseTime} min={0.005} max={3} step={0.005} defaultValue={DEFAULT_AHDSR_PARAMS.releaseTime} onChange={(value) => updateAhdsr({ releaseTime: value })} /></span>
-                <input
-                  aria-label="Envelope release time"
-                  type="range"
-                  min="0.005"
-                  max="3"
-                  step="0.005"
-                  value={activeAhdsr.releaseTime}
-                  onChange={(event) => updateAhdsr({ releaseTime: Number(event.target.value) })}
-                />
-              </label>
-              <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  aria-label="Reset AHDSR envelope to default"
-                  className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
-                  onClick={() => resetPadAdsr(selectedPadId, 'manual-reset')}
-                >
-                  RESET
-                </button>
+                  <Knob label={decayOn ? 'DECAY' : 'FULL'} ariaLabel="Envelope decay time" value={activeAhdsr.decayTime} min={0.005} max={3} step={0.005}
+                    neutral={DECAY_SWITCH_ON_SECONDS} disabled={!decayOn} format={msText} toText={(v) => String(Math.round(v * 1000))} fromText={msFromText}
+                    onChange={(value) => updateAhdsr({ decayTime: value })} />
+                </div>
+                <Knob label="RELEASE" ariaLabel="Envelope release time" value={activeAhdsr.releaseTime} min={0.005} max={3} step={0.005}
+                  neutral={DEFAULT_AHDSR_PARAMS.releaseTime} format={msText} toText={(v) => String(Math.round(v * 1000))} fromText={msFromText}
+                  onChange={(value) => updateAhdsr({ releaseTime: value })} />
+                <div className="flex flex-col items-center justify-center gap-1">
+                  {activeAhdsr.holdTime > 0 && (
+                    <span className="text-amber-300 text-[9px]" aria-label="Saved hold">saved HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms</span>
+                  )}
+                  <button type="button" aria-label="Reset AHDSR envelope to default" className="sound-page-key compact-block-button"
+                    onClick={() => resetPadAdsr(selectedPadId, 'manual-reset')}>RESET</button>
+                </div>
               </div>
-            </div>
-          </div>
+            )}
+            {soundPage === 'FLT' && (
+              <div className="sound-knobs" aria-label={`Filter ${instrumentLabel(selectedInstrumentId)}`}>
+                <Knob label="LPF" ariaLabel="Sample low-pass filter cutoff" value={lpfCutoff} min={LOWPASS_RANGE_HZ.min} max={LOWPASS_RANGE_HZ.max} step={10}
+                  scale="log" neutral={LOWPASS_RANGE_HZ.max} format={hzText} toText={(v) => String(Math.round(v))} fromText={numberText}
+                  onChange={setLpfCutoff} />
+                <Knob label="HPF" ariaLabel="Sample high-pass filter cutoff" value={hpfCutoff} min={HIGHPASS_RANGE_HZ.min} max={HIGHPASS_RANGE_HZ.max} step={5}
+                  scale="log" neutral={HIGHPASS_RANGE_HZ.min} format={hzText} toText={(v) => String(Math.round(v))} fromText={numberText}
+                  onChange={setHpfCutoff} />
+                <Knob label="RES" ariaLabel="Instrument filter resonance" value={selectedInstrument?.resonance ?? 0} min={0} max={1} step={0.01} neutral={0}
+                  format={(v) => `${Math.round(v * 100)}%`} toText={(v) => String(Math.round(v * 100))} fromText={percentText}
+                  onChange={(value) => soundTargets.forEach((padId) => audioEngine.setPadResonance(padId, value))}
+                  onEnd={(value) => soundTargets.forEach((padId) => { projectController.setPadResonance(padId, value); audioEngine.setPadResonance(padId, value); })} />
+              </div>
+            )}
+            {soundPage === 'MOD' && selectedInstrument && (
+              <ModSlotsDrawer
+                padId={selectedPadId}
+                instrument={selectedInstrument}
+                instrumentName={instrumentLabel(selectedInstrumentId)}
+              />
+            )}
+          </section>
         )}
         {!(effectiveSliActive || selectedPadSliEnabled) &&
           selectedPadSlot?.buffer && selectedPadSlot.sliceMarkers && selectedPadSlot.sliceMarkers.length >= 3 && (
@@ -653,13 +524,6 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             buffer={selectedPadSlot.buffer}
             sliceMarkers={selectedPadSlot.sliceMarkers}
             onAudition={(slice) => handleTriggerPad(selectedPadId, undefined, 0, undefined, slice, false)}
-          />
-        )}
-        {modOpen && selectedInstrument && (
-          <ModSlotsDrawer
-            padId={selectedPadId}
-            instrument={selectedInstrument}
-            instrumentName={instrumentLabel(selectedInstrumentId)}
           />
         )}
         <PadBankManager

@@ -70,7 +70,10 @@ function arcPath(fraction: number, r: number, c: number): string {
   return `M ${sx} ${sy} A ${r} ${r} 0 ${large} 1 ${ex} ${ey}`;
 }
 
-export function Knob({ label, ariaLabel, value, min, max, step, neutral, scale = 'linear', format, toText, fromText, disabled, onChange, onEnd }: KnobProps) {
+export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neutral, scale = 'linear', format, toText, fromText, disabled, onChange, onEnd }: KnobProps) {
+  // While a finger turns it, the knob shows its own live value (some callers save only on release).
+  const [live, setLive] = useState<number | null>(null);
+  const value = live ?? savedValue;
   const total = knobNotches(min, max, step, scale);
   const notch = valueToNotch(value, min, max, step, scale);
   const fraction = notch / total;
@@ -87,6 +90,11 @@ export function Knob({ label, ariaLabel, value, min, max, step, neutral, scale =
   const set = (next: number) => {
     if (next !== latest.current) onChange(next);
     latest.current = next;
+    setLive(next);
+  };
+  const finish = (final: number) => {
+    setLive(null);
+    onEnd?.(final);
   };
 
   const commitTyped = (text: string) => {
@@ -95,7 +103,7 @@ export function Knob({ label, ariaLabel, value, min, max, step, neutral, scale =
     if (parsed === null || parsed === undefined || !Number.isFinite(parsed)) return;
     const clamped = notchToValue(valueToNotch(parsed, min, max, step, scale), min, max, step, scale);
     set(clamped);
-    onEnd?.(clamped);
+    finish(clamped);
   };
 
   const C = 28;
@@ -127,16 +135,17 @@ export function Knob({ label, ariaLabel, value, min, max, step, neutral, scale =
           setActive(false);
           if (tap.current.release(event.clientX, event.clientY, event.timeStamp)) {
             set(neutral);
-            onEnd?.(neutral);
+            finish(neutral);
             return;
           }
+          setLive(null);
           if (moved) { onEnd?.(latest.current); return; }
           // A single still tap: wait out a possible second tap, then offer typing.
           if (toText && fromText) {
             typeTimer.current = window.setTimeout(() => { typeTimer.current = null; setTyping(toText(latest.current)); }, DOUBLE_TAP_MS);
           }
         }}
-        onPointerCancel={() => { if (drag.current) { drag.current = null; setActive(false); onEnd?.(latest.current); } }}
+        onPointerCancel={() => { if (drag.current) { drag.current = null; setActive(false); finish(latest.current); } }}
         onKeyDown={(event) => {
           if (disabled) return;
           const delta = event.key === 'ArrowUp' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowDown' || event.key === 'ArrowLeft' ? -1 : 0;
@@ -144,7 +153,7 @@ export function Knob({ label, ariaLabel, value, min, max, step, neutral, scale =
           event.preventDefault();
           const next = notchToValue(valueToNotch(latest.current, min, max, step, scale) + delta, min, max, step, scale);
           set(next);
-          onEnd?.(next);
+          finish(next);
         }}
       >
         <svg width={C * 2} height={C * 2} viewBox={`0 0 ${C * 2} ${C * 2}`} aria-hidden="true">
