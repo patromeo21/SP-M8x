@@ -617,7 +617,19 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         ? rangeFromPercent(padSettings.startPct, padSettings.endPct, buffer.length)
         : sliceRange(padSettings.sliceMarkers, resolvedSlice, buffer.length);
       if (!range) { setTransportMessage(`Pad ${padId} has no valid slice — hit not recorded.`); return; }
-      const recordTrack = projectController.recordTrackForPad(padId);
+      // Third-hit rule (step 5d): a new pad on a full step (2 hits) spills to the bank partner track on
+      // the same step; if that is full too, nothing is recorded (STEP FULL).
+      const homeTrack = projectController.recordTrackForPad(padId);
+      let recordTrack = homeTrack;
+      if (!projectController.hasStackRoom(position.patternIndex, position.step, homeTrack, instrumentId)) {
+        const partner = projectController.spillTrackFor(homeTrack);
+        if (!projectController.hasStackRoom(position.patternIndex, position.step, partner, instrumentId)) {
+          setTransportMessage(`⚠️ STEP FULL: T${homeTrack + 1} and T${partner + 1} already hold 2 hits on step ${position.step.toString(16).toUpperCase().padStart(2, '0')}. Not recorded.`);
+          return;
+        }
+        recordTrack = partner;
+      }
+      const spilled = recordTrack !== homeTrack;
       const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[recordTrack]?.steps[position.step];
       const capture = resolvedSlice === undefined ? undefined : liveSliceCapture(
         resolvedSlice,
@@ -670,8 +682,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(recordedEvent.sliceIndex === undefined ? {} : { sliceIndex: recordedEvent.sliceIndex }),
           }, recordedEvent, seed);
-      if (track !== projectController.getSelectedTrackIndex()) markTakeTrack(track);
-      setTransportMessage('');
+      if (track !== projectController.getSelectedTrackIndex() || spilled) markTakeTrack(track);
+      setTransportMessage(spilled ? `⚠️ SPILL: ${padId} → T${track + 1} (T${homeTrack + 1} step full).` : '');
       if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
       return track;
     }, semitoneOffset, pointerTime, sliceIndex, playThrough);

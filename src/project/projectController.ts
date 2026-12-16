@@ -279,7 +279,8 @@ const PHRASE_LENGTH = 32;
 const TRACK_COUNT = 8;
 const TABLE_PAGE_TICKS = 128;
 const TABLE_PAGES = 4;
-const MAX_RECORDED_EVENTS_PER_STEP = 3;
+/** Stage 6 step 5d (owner 2026-12-14/15): at most 2 hits per step, M8-style restraint (was 3). */
+const MAX_RECORDED_EVENTS_PER_STEP = 2;
 
 const VOICE_SLOT_CODES = new Set<string>(['ECH', 'BND', 'OFF']);
 const PUNCH_IN_SLOT_CODES = new Set<string>(['PM', 'LOF', 'BC', 'OFF']);
@@ -379,8 +380,9 @@ function migrateStep(value: unknown): TrackerStepItem {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phrase step.');
   // Old FX names (DL, PS, LF, FL) take their Stage 4.4e-6a names, on the step and its stacked events.
   const renamed = renameFxCells(value as Record<string, unknown>);
+  // Stage 6 step 5d: a step holds at most 2 hits; older saves with 3 drop the third on load.
   const step = Array.isArray(renamed.events)
-    ? { ...renamed, events: (renamed.events as Record<string, unknown>[]).map((event) => renameFxCells(event)) }
+    ? { ...renamed, events: (renamed.events as Record<string, unknown>[]).slice(0, MAX_RECORDED_EVENTS_PER_STEP).map((event) => renameFxCells(event)) }
     : renamed;
   if (typeof step.note !== 'string') throw new Error('Invalid phrase note.');
   if (
@@ -2139,8 +2141,9 @@ class ProjectController {
    * step row shows. A new hit joins the stack underneath, typed or live, in any order. A typed step
    * with no stack becomes the stack's first hit when `seed` (that typed hit, stamped from its pad) is
    * given. The same pad on the same note replaces its entry instead of doubling (a different note on
-   * the same pad stacks, so one pad can still play a chord). A full stack drops its oldest
-   * non-primary hit. Each hit plays its own pad, so its MOD and sound table still apply.
+   * the same pad stacks, so one pad can still play a chord). A full stack (2 hits since step 5d) swaps
+   * its second hit; live recording checks hasStackRoom first and spills instead (third-hit rule).
+   * Each hit plays its own pad, so its MOD and sound table still apply.
    */
   private stackHit(previous: TrackerStepItem, event: StepEvent, seed: StepEvent | undefined): TrackerStepItem {
     const typedPrimary = !previous.events?.length && previous.instrumentId !== null &&
@@ -2180,6 +2183,26 @@ class ProjectController {
    * (stacking rules, 2026-12-08). `seed` is the step's typed hit, stamped from its pad, for a step
    * that has no stack yet.
    */
+  /**
+   * Third-hit rule (Stage 6 step 5d, owner 2026-12-15): can this pad be recorded onto this step without
+   * pushing anything out? True for an empty step (or an OFF row), a step with one hit, or a step that
+   * already holds this pad (it replaces its own hit, MPC Replace style).
+   */
+  public hasStackRoom(patternIndex: number, stepIndex: number, trackIndex: number, padId: number): boolean {
+    const step = this.state.tracker.patterns[patternIndex]?.tracks[trackIndex]?.steps[stepIndex];
+    if (!step) return false;
+    if (step.events?.length) {
+      return step.events.length < MAX_RECORDED_EVENTS_PER_STEP || step.events.some((event) => event.padId === padId);
+    }
+    // A plain typed note counts as one hit; this pad replaces it if it is the same pad.
+    return true;
+  }
+
+  /** Stage 6 step 5d: the other track of a pad bank's pair (T1-T2, T3-T4, T5-T6, T7-T8). */
+  public spillTrackFor(trackIndex: number): number {
+    return trackIndex ^ 1;
+  }
+
   public addStepEvent(patternIndex: number, stepIndex: number, trackIndex: number, event: StepEvent, seed?: StepEvent): void {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);

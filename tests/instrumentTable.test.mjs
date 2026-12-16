@@ -795,9 +795,11 @@ test('stack editing: each pad in a stack gets its own note, volume and FX; remov
   projectController.setPadPolyphonic('A2', true);
   projectController.setPadPolyphonic('A3', true);
   const track = projectController.getSelectedTrackIndex();
+  // Stage 6 step 5d: a step holds 2 hits (was 3); the third recorded here swaps the second.
   for (const [padIndex, note] of [[0, 'C-4'], [1, 'E-4'], [2, 'G-4']]) projectController.recordPolyphonicHit(0, 9, track, event(padIndex, note));
   const stepAt = () => projectController.getState().tracker.patterns[0].tracks[track].steps[9];
-  assert.equal(stepAt().events.length, 3);
+  assert.equal(stepAt().events.length, 2);
+  assert.deepEqual(stepAt().events.map((e) => e.padId), [0, 2], 'the primary stays; the newest hit takes the second place');
   projectController.updateStepEvent(0, 9, track, 1, { note: 'F-4', velocity: 40, fx2: 'PIT', fx2Value: 99, fx3: 'BC', fx3Value: 127 });
   const edited = stepAt().events[1];
   assert.deepEqual([edited.note, edited.velocity, edited.fx2, edited.fx2Value, edited.fx3, edited.fx3Value], ['F-4', 40, 'PIT', 48, 'BC', 127],
@@ -806,11 +808,8 @@ test('stack editing: each pad in a stack gets its own note, volume and FX; remov
   assert.equal(stepAt().events[1].fx2, undefined, 'OFF clears the cell');
   assert.throws(() => projectController.updateStepEvent(0, 9, track, 7, { velocity: 1 }), /No such pad/);
   projectController.removeStepEvent(0, 9, track, 0);
-  assert.equal(stepAt().events.length, 2);
-  assert.deepEqual([stepAt().instrumentId, stepAt().note], [1, 'F-4'], 'the step follows the first pad left');
-  projectController.removeStepEvent(0, 9, track, 0);
+  assert.deepEqual([stepAt().instrumentId, stepAt().note], [2, 'F-4'], 'the step follows the first pad left');
   assert.equal(stepAt().events, undefined, 'one pad left: a plain step again');
-  assert.equal(stepAt().instrumentId, 2);
 });
 
 test('table identity: USED BY lists pads and steps; PLAYING VIA names the driver; linked pads share a playhead (Stage 4.6d)', () => {
@@ -975,18 +974,19 @@ test('stacking rules: typed and live hits stack in any order, the first stays pr
   // The same pad on the same note replaces its entry; a different note on that pad stacks (a chord).
   projectController.recordLiveHit(0, s2, track, { note: 'E-4', instrumentId: 4, velocity: 70 }, hit(4, 'E-4', 70));
   assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.velocity]), [[3, 100], [4, 70]], 'same pad, same note: replaced, not doubled');
+  // Stage 6 step 5d: 2 hits per step (was 3), so the stack is full here; a new note swaps the second hit.
   projectController.recordLiveHit(0, s2, track, { note: 'G-4', instrumentId: 4, velocity: 100 }, hit(4, 'G-4'));
-  assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.note]), [[3, 'C-4'], [4, 'E-4'], [4, 'G-4']], 'same pad, new note: a chord');
+  assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.note]), [[3, 'C-4'], [4, 'G-4']], 'same pad, new note on a full step: swaps the second hit');
   projectController.updateStep(0, s2, { note: 'A-4' }, track);
-  assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.note]), [[3, 'A-4'], [4, 'E-4'], [4, 'G-4']], 'the primary note changes, the stack stays');
+  assert.deepEqual(stepAt(s2).events.map((e) => [e.padId, e.note]), [[3, 'A-4'], [4, 'G-4']], 'the primary note changes, the stack stays');
 
-  // A full stack drops its oldest non-primary hit, never the primary.
+  // A full stack drops its non-primary hit, never the primary.
   projectController.addStepEvent(0, s2, track, hit(5));
-  assert.deepEqual(stepAt(s2).events.map((e) => e.padId), [3, 4, 5], 'the primary survives a full stack');
+  assert.deepEqual(stepAt(s2).events.map((e) => e.padId), [3, 5], 'the primary survives a full stack');
 
   // Each hit has its own offset; the primary's offset is also the step's SUB.
   projectController.updateStepEvent(0, s2, track, 1, { subTickOffset: 3 });
-  assert.deepEqual(stepAt(s2).events.map((e) => e.subTickOffset), [0, 3, 0], 'only the second hit moves');
+  assert.deepEqual(stepAt(s2).events.map((e) => e.subTickOffset), [0, 3], 'only the second hit moves');
   assert.equal(stepAt(s2).subTickOffset, 0, 'the step SUB follows the primary only');
   // MTT since 3c: the range is -48 (D0) to +47 (2F); was -8..+8 eighths.
   projectController.updateStepEvent(0, s2, track, 0, { subTickOffset: -60 });
