@@ -59,6 +59,11 @@ export class UndoRedoStack {
     return true;
   }
 
+  /** The latest recorded snapshot (what an aborted, unsaved take goes back to). */
+  public current(): UndoableProjectData | null {
+    return this.index >= 0 ? (JSON.parse(this.snapshots[this.index]) as UndoableProjectData) : null;
+  }
+
   public canUndo(): boolean {
     return this.index > 0;
   }

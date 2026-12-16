@@ -941,6 +941,14 @@ class ProjectController {
   private readOnly = false;
   private migrationBackup: string | null = null;
   private undoStack = new UndoRedoStack(16);
+  /**
+   * Takes (Stage 6 step 5c, owner 2026-12-15): while recording, each loop pass is one take and one
+   * undo step. Edits during an open take are gathered (no undo step each) until the pass is committed.
+   */
+  private takeOpen = false;
+  private takeDirty = false;
+  /** The newest undo step is a committed take, so DISCARD can remove exactly that pass. */
+  private lastStepIsTake = false;
   private selectedTrackIndex = 0;
   private liveEraseState: LivePadEraseState = createInitialLivePadEraseState('A');
 
@@ -1481,7 +1489,13 @@ class ProjectController {
   }
 
   private notify(recordHistory = true): void {
-    if (recordHistory) this.undoStack.push(this.state);
+    if (recordHistory) {
+      if (this.takeOpen) this.takeDirty = true;
+      else {
+        this.undoStack.push(this.state);
+        this.lastStepIsTake = false;
+      }
+    }
     this.saveToLocalStorage();
     this.notifyListeners();
   }
@@ -1505,8 +1519,55 @@ class ProjectController {
     this.state = candidate;
   }
 
+  /** Starts gathering recorded edits into one take (one loop pass). */
+  public openTake(): void {
+    if (this.readOnly) return;
+    this.takeOpen = true;
+    this.takeDirty = false;
+  }
+
+  /** Ends the current pass: anything recorded in it becomes one undo step. True if it held edits. */
+  public commitTake(): boolean {
+    if (!this.takeOpen || !this.takeDirty) return false;
+    this.undoStack.push(this.state);
+    this.takeDirty = false;
+    this.lastStepIsTake = true;
+    return true;
+  }
+
+  /** Commits the pass in progress and stops gathering (STOP, disarm). True if that pass held edits. */
+  public closeTake(): boolean {
+    const committed = this.commitTake();
+    this.takeOpen = false;
+    return committed;
+  }
+
+  /** ABORT: drops only the pass in progress (earlier passes stay) and stops gathering. */
+  public abortTake(): boolean {
+    const dirty = this.takeOpen && this.takeDirty;
+    this.takeOpen = false;
+    this.takeDirty = false;
+    const snapshot = dirty ? this.undoStack.current() : null;
+    if (!snapshot) return false;
+    this.restoreSnapshot(snapshot);
+    this.notify(false);
+    return true;
+  }
+
+  /** DISCARD after STOP: removes only the last recorded pass, if it is still the newest change. */
+  public discardLastTake(): boolean {
+    if (!this.lastStepIsTake || !this.undo()) return false;
+    this.lastStepIsTake = false;
+    return true;
+  }
+
+  public isTakeOpen(): boolean { return this.takeOpen; }
+  public lastChangeIsTake(): boolean { return this.lastStepIsTake; }
+
   public undo(): boolean {
+    this.commitTake();
     if (this.readOnly || !this.undoStack.undo((snapshot) => this.restoreSnapshot(snapshot))) return false;
+    this.lastStepIsTake = false;
     this.notify(false);
     return true;
   }

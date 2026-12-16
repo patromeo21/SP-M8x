@@ -147,12 +147,41 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const recordingTakeRef = useRef(false);
   const pausedTakeRef = useRef(false);
 
+  // Takes (step 5c, owner 2026-12-15): each loop pass while recording is one take and one undo step.
+  const [takeChoice, setTakeChoice] = useState(false);
+  const sessionTakesRef = useRef(0);
+  const lastPlayheadRef = useRef(-1);
+
   useEffect(() => {
     const taking = armed && playing;
     if (taking && !recordingTakeRef.current && !pausedTakeRef.current) setRecordedTakeTracks(new Set());
+    if (taking && !recordingTakeRef.current) {
+      if (!pausedTakeRef.current) sessionTakesRef.current = 0;
+      setTakeChoice(false);
+      projectController.openTake();
+    } else if (!taking && recordingTakeRef.current) {
+      if (projectController.closeTake()) sessionTakesRef.current++;
+      // KEEP / DISCARD after STOP (not after a pause or a disarm mid-play).
+      if (!playing && !paused && sessionTakesRef.current > 0 && projectController.lastChangeIsTake()) setTakeChoice(true);
+    }
     recordingTakeRef.current = taking;
     pausedTakeRef.current = paused;
   }, [armed, paused, playing]);
+
+  // KEEP is the default: any later change (an edit, UNDO, a new take) closes the choice.
+  useEffect(() => {
+    if (!takeChoice) return undefined;
+    return projectController.subscribe(() => {
+      if (!projectController.lastChangeIsTake()) setTakeChoice(false);
+    });
+  }, [takeChoice]);
+
+  // A phrase wrap while recording ends the pass: what it recorded becomes one take.
+  useEffect(() => {
+    const previous = lastPlayheadRef.current;
+    lastPlayheadRef.current = playhead;
+    if (recordingRef.current && playhead >= 0 && previous > playhead && projectController.commitTake()) sessionTakesRef.current++;
+  }, [playhead]);
 
   const markTakeTrack = useCallback((trackIndex: number) => {
     setRecordedTakeTracks((tracks) => {
@@ -535,6 +564,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       ? context.currentTime + (pointerTime - performance.now()) / 1000 : undefined;
     // CALIBRATE (step 5a): every pad tap during the run counts, measured the same way a recorded hit is.
     if (calibrationRef.current && context) calibrationRef.current.taps.push(captureTime ?? context.currentTime);
+    // Count-in bypass (step 5c, SP-404 style): a pad hit during the count-in starts the take at once.
+    if (recordingRef.current && context && trackerEngine.isCountingIn()) trackerEngine.skipCountIn(captureTime ?? context.currentTime);
 
     const syncedErase = projectController.syncLiveEraseTransport({ isRecording: recordingRef.current, activeBus: resolveActiveBus() });
     const eraseCandidate: LivePadEraseState = syncedErase.isEraseHeld
@@ -783,6 +814,20 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
           <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport} className="transport-control text-amber-300">PAUSE</button>
           <button type="button" onClick={stopTransport} className="transport-control text-rose-300">STOP</button>
           <button type="button" aria-pressed={armed} onClick={() => setArmed(!armed)} className={`transport-control ${armed ? 'text-rose-300' : 'text-zinc-400'}`}>{armed ? 'PHRASE REC ARMED' : 'PHRASE REC'}</button>
+          {/* ABORT (step 5c): stops and removes only the pass in progress. */}
+          {armed && playing && (
+            <button type="button" onClick={() => { projectController.abortTake(); stopTransport(); setTransportMessage('ABORT: the pass in progress was removed.'); }}
+              className="transport-control text-rose-300" aria-label="Abort the pass in progress">ABORT</button>
+          )}
+          {takeChoice && (
+            <span className="flex items-center gap-1 text-amber-300" aria-label="Last take">TAKE:
+              <button type="button" className="transport-control text-zinc-200" onClick={() => setTakeChoice(false)}>KEEP</button>
+              <button type="button" className="transport-control text-rose-300" onClick={() => {
+                setTakeChoice(false);
+                setTransportMessage(projectController.discardLastTake() ? 'DISCARD: the last pass was removed.' : 'Nothing to discard: the last pass was already changed.');
+              }}>DISCARD</button>
+            </span>
+          )}
           {/* REC QUANT (step 5b): snaps recorded hits and let-go OFFs to the grid; follows the groove. */}
           <label className="flex items-center gap-1 text-zinc-400">REC QUANT
             <select aria-label="Record quantize" value={recQuant} className="bg-zinc-900 text-zinc-200 border border-zinc-700 px-1"

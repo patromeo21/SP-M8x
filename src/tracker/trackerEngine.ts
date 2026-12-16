@@ -506,6 +506,34 @@ export class TrackerEngine {
     }
   }
 
+  /** True while the one-bar count-in is still running (playback has not reached step 00 yet). */
+  public isCountingIn(): boolean {
+    const context = audioEngine.getContext();
+    return this.playing && this.countInActive && !!context && context.currentTime < this.transportStart;
+  }
+
+  /**
+   * Count-in bypass (Stage 6 step 5c, SP-404 style): a pad hit during the count-in starts playback
+   * at once; `time` becomes step 00, so the hit is the downbeat. False when there is no count-in.
+   */
+  public skipCountIn(time: number): boolean {
+    const context = audioEngine.getContext();
+    if (!context || !this.isCountingIn()) return false;
+    const start = Math.max(context.currentTime, Number.isFinite(time) ? time : context.currentTime);
+    trackerBridge.cancelPending();
+    audioEngine.cancelMetronomeClicks();
+    this.countInActive = false;
+    this.startTime = start;
+    this.transportStart = start;
+    this.nextStep = 0;
+    this.trackClockStep = -1;
+    this.clearTrackRhythm();
+    this.lastDisplayedStep = -1;
+    this.lastDisplayedSubtick = -1;
+    this.tick();
+    return true;
+  }
+
   public setMetronome(enabled: boolean, volume = this.metronomeVolume): void {
     this.metronomeEnabled = enabled;
     this.metronomeVolume = Math.max(0, Math.min(1, volume));
