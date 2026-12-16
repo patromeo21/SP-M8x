@@ -30,7 +30,7 @@ export function MixerTrackFaders() {
   }, []);
 
   return (
-    <div className="mixer-tracks flex gap-4 mt-4">
+    <div className="mixer-tracks mixer-strips" aria-label="Track channel strips">
       {saved.map((volume, index) => {
         const shown = live[index] ?? volume;
         const moved = Math.abs(shown - volume) > 0.001;
@@ -38,18 +38,21 @@ export function MixerTrackFaders() {
         const soloed = trackIsOn(mutes, 'solo', index);
         const silenced = muted || isTrackSoloedOut(mutes, index);
         return (
-          <div key={index} className={`flex flex-col gap-2 text-xs transition-opacity ${silenced ? 'opacity-45' : ''}`}>
-            <label className="flex flex-col gap-2" title={moved ? 'Moved by a VT command; STOP returns it to the fader.' : undefined}>TRACK {index + 1}
-              <NeutralRange aria-label={`Track ${index + 1} volume`} min="0" max="1" step="0.01" value={shown}
+          // Channel strip (hardware UI 2026-12-16, Octatrack / MPC mixer refs): name, level, tall fader, M / S.
+          <div key={index} className={`channel-strip ${silenced ? 'is-silenced' : ''}`}
+            title={moved ? 'Moved by a VT command; STOP returns it to the fader.' : undefined}>
+            <span className="channel-name">TRK {index + 1}</span>
+            <span className={`channel-level ${moved ? 'is-vt' : ''}`}>{Math.round(shown * 100)}%{moved ? ' VT' : ''}</span>
+            <div className="channel-fader-well">
+              <NeutralRange aria-label={`Track ${index + 1} volume`} className="channel-fader" min="0" max="1" step="0.01" value={shown}
                 onNeutral={() => { projectController.setTrackVolume(index, 1); audioEngine.setTrackVolume(index, 1); }}
                 onChange={(event) => {
                   const value = Number(event.target.value);
                   projectController.setTrackVolume(index, value);
                   audioEngine.setTrackVolume(index, value);
                 }} />
-              <span className={moved ? 'text-amber-300' : undefined}>{Math.round(shown * 100)}%{moved ? ' VT' : ''}</span>
-            </label>
-            <div className="flex gap-1" title="Tap: latch. Hold: only while held.">
+            </div>
+            <div className="channel-keys" title="Tap: latch. Hold: only while held.">
               <LitButton kind="mute" on={muted} label="M" ariaLabel={`Mute track ${index + 1}`} onSet={setTrack('mute', index)} isOn={trackOn('mute', index)} />
               <LitButton kind="solo" on={soloed} label="S" ariaLabel={`Solo track ${index + 1}`} onSet={setTrack('solo', index)} isOn={trackOn('solo', index)} />
             </div>

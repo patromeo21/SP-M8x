@@ -1163,3 +1163,75 @@ input,
   width: 48px;
   height: 48px;
 }
+
+/* ==========================================================================
+   Hardware UI (owner-approved 2026-12-16): MIXER channel strips
+   Octatrack MKII / MPC mixer refs: eight strips across, a tall fader in a recessed well,
+   lit M / S keys at the foot. A silenced strip dims.
+   ========================================================================== */
+.mixer-strips {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  --fader-height: clamp(160px, 38dvh, 420px);
+}
+.channel-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border: 1px solid #2a2118;
+  border-radius: 6px;
+  background: linear-gradient(#14110d, #0c0a08);
+  transition: opacity 120ms;
+  min-width: 0;
+}
+.channel-strip.is-silenced {
+  opacity: 0.45;
+}
+.channel-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+}
+.channel-level {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #e4e4e7;
+}
+.channel-level.is-vt {
+  color: #fbbf24;
+}
+/* The well is the fader's height; the slider inside is turned upright. */
+.channel-fader-well {
+  position: relative;
+  width: 44px;
+  height: var(--fader-height);
+  border-radius: 6px;
+  background: #070605;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.9);
+}
+.channel-fader {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--fader-height);
+  max-width: none;
+  min-width: var(--fader-height);
+  height: 44px;
+  margin: 0;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  accent-color: #f59e0b;
+  touch-action: none;
+}
+.channel-keys {
+  display: flex;
+  gap: 4px;
+}
+.channel-keys button {
+  min-width: 26px;
+  min-height: 26px;
+}
