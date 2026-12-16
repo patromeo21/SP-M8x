@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
-import { computeNormalizeGain } from '../audio/normalize';
+import { computeNormalizeGain, migrateNormalizeGain, NORMALIZE_TARGET_DB } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
 import { resolveModulators, tickSeconds } from '../project/instruments';
 import { buildInstrumentTableModulation, noteWindowSeconds, tablePslTicks } from '../tracker/tableModulation';
@@ -102,7 +102,7 @@ function storedPad(slot: PadSlot): StoredPad {
     playbackMode: legacyPlaybackMode(slot.triggerMode), triggerMode: slot.triggerMode, plyMode: slot.plyMode,
     ...(slot.loopStartFrame === undefined ? {} : { loopStartFrame: slot.loopStartFrame }),
     sliceMarkers: slot.sliceMarkers,
-    ...(slot.normalizeGain === undefined ? {} : { normalizeGain: slot.normalizeGain }),
+    ...(slot.normalizeGain === undefined ? {} : { normalizeGain: slot.normalizeGain, normalizeTargetDb: NORMALIZE_TARGET_DB }),
   };
 }
 
@@ -153,8 +153,10 @@ export function usePadBank(): PadBankApi {
         if (pad.startPct < 0 || pad.endPct > 100 || pad.startPct >= pad.endPct) {
           throw new Error(`Saved slice for ${pad.id} is invalid.`);
         }
-        const migrated = migrateStoredPad(pad);
-        restored[pad.id] = { ...restored[pad.id], ...migrated, buffer: null, loading: false };
+        const { normalizeTargetDb, ...migrated } = migrateStoredPad(pad);
+        // Master headroom step: gains saved for the old -1 dBFS target drop to -12 dBFS.
+        const normalizeGain = migrateNormalizeGain(migrated.normalizeGain, normalizeTargetDb);
+        restored[pad.id] = { ...restored[pad.id], ...migrated, normalizeGain, buffer: null, loading: false };
       }
       slotsRef.current = restored;
       setSlots(restored);

@@ -196,10 +196,10 @@ test('master volume sits after the character stage and meters read the true outp
   }
 });
 
-test('import normalization: peak to -1 dBFS, bounded, applied at the pad gain stage (Stage 3.5)', async () => {
+test('import normalization: peak to -12 dBFS (owner 2026-12-15 headroom; was -1), bounded, applied at the pad gain stage (Stage 3.5)', async () => {
   const { computeNormalizeGain, sanitizeNormalizeGain } = await import(asModuleUrl(await compile('../src/audio/normalize.ts')));
   const mono = (values) => ({ numberOfChannels: 1, getChannelData: () => new Float32Array(values) });
-  const target = 10 ** (-1 / 20);
+  const target = 10 ** (-12 / 20);
   assert.ok(Math.abs(computeNormalizeGain(mono([0, 0.5, -0.25])) - target / 0.5) < 1e-6, 'quiet sample is raised');
   assert.ok(Math.abs(computeNormalizeGain(mono([0, -1.2, 0.3])) - target / 1.2) < 1e-6, 'hot sample is lowered');
   assert.equal(computeNormalizeGain(mono([0, 0, 0])), 1, 'silence is left alone');

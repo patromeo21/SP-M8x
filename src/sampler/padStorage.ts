@@ -18,6 +18,8 @@ export interface StoredPad {
   sliceMarkers?: number[];
   /** Import normalization gain (Stage 3.5); missing = not normalized. */
   normalizeGain?: number;
+  /** Peak target (dBFS) the gain was made for; missing = the old -1 dBFS target. */
+  normalizeTargetDb?: number;
 }
 
 const DATABASE = 'sp-m8x-samples';

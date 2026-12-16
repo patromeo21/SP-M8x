@@ -31,7 +31,7 @@ import {
   type MacroFxControl,
   type MacroFxControls,
 } from '../fx/fxEngine';
-import { makeSafetyClampCurve, makeTapeSaturationCurve } from '../fx/dspMath';
+import { compressorMakeupDb, makeSafetyClampCurve, makeTapePeakCurve } from '../fx/dspMath';
 import { createDefaultAHDSRParams, normalizeAHDSR, pinEnvelopeLevel, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
 import type { PlyMode } from '../types';
 import type { PunchInSlotFxCode } from '../project/projectController';
@@ -144,6 +144,10 @@ const clamp = (value: number, min: number, max: number): number =>
 /** Modulation curves start one sample-ish after the note start (Stage 4.3). */
 const MOD_CURVE_START_OFFSET = 0.0001;
 
+const MASTER_GLUE_THRESHOLD_DB = -12;
+const MASTER_GLUE_RATIO = 4;
+/** Cancels the compressor's automatic makeup gain, so the glue adds no level. */
+export const MASTER_GLUE_MAKEUP_TRIM = 10 ** (-compressorMakeupDb(MASTER_GLUE_THRESHOLD_DB, MASTER_GLUE_RATIO) / 20);
 /** Input level into the master character stage (Stage 3.6). */
 const MASTER_CHARACTER_INPUT_TRIM = 0.8;
 
@@ -241,19 +245,23 @@ class AudioEngine {
       this.metronomeOscillator.connect(this.metronomeGain).connect(this.masterInput);
       this.metronomeOscillator.start();
 
-      // SP-M8x master chain:
-      // masterInput -> tubeWarmthGain -> glue compressor -> tape saturation -> fast peak compressor
-      //   -> masterGain (volume) -> safety clamp -> out (meters and capture read the true output)
+      // SP-M8x master chain (neutral since the master headroom step, owner 2026-12-15):
+      // masterInput -> tubeWarmthGain -> glue compressor -> makeup trim -> light peak tape
+      //   -> fast peak compressor -> masterGain (volume) -> safety clamp -> out
+      // (meters and capture read the true output). Quiet material passes at unity.
       const glue = this.ctx.createDynamicsCompressor();
-      glue.threshold.value = -12;
+      glue.threshold.value = MASTER_GLUE_THRESHOLD_DB;
       glue.knee.value = 6;
-      glue.ratio.value = 4;
+      glue.ratio.value = MASTER_GLUE_RATIO;
       glue.attack.value = 0.003;
       glue.release.value = 0.15;
+      // Web Audio adds automatic makeup gain to every compressor; this trim takes it back out.
+      const glueTrim = this.ctx.createGain();
+      glueTrim.gain.setValueAtTime(MASTER_GLUE_MAKEUP_TRIM, this.ctx.currentTime);
       const tape = this.ctx.createWaveShaper();
-      tape.curve = makeTapeSaturationCurve(3.5);
+      tape.curve = makeTapePeakCurve();
       tape.oversample = '2x';
-      this.masterInput.connect(this.tubeWarmthGain).connect(glue).connect(tape);
+      this.masterInput.connect(this.tubeWarmthGain).connect(glue).connect(glueTrim).connect(tape);
       const limiter = createMasterLimiterNode(this.ctx);
       tape.connect(limiter);
       const safetyShaper = createSafetySaturationNode(this.ctx);

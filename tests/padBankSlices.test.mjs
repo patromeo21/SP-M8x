@@ -245,12 +245,12 @@ test('restored slices share a single decode and each receives the buffer', async
     await assert.rejects(render().copyPad('A1', 'A4'), /occupied/);
     await render().copyPad('A1', 'B16');
     assert.equal(render().slots.B16.buffer, buffer, 'copy supports a destination in another bank');
-    // Stage 3.5: file imports are peak-normalized to -1 dBFS; other sources keep their level.
+    // Stage 3.5: file imports are peak-normalized (to -12 dBFS since the owner's 2026-12-15 headroom step; was -1); other sources keep their level.
     const peakBuffer = {
       length: 4, sampleRate: 100, duration: 0.04, numberOfChannels: 1,
       getChannelData: () => new Float32Array([0, 0.5, -0.25, 0]),
     };
-    const expectedGain = 10 ** (-1 / 20) / 0.5;
+    const expectedGain = 10 ** (-12 / 20) / 0.5;
     render().loadSample('C1', peakBuffer, 'imported', new Blob(['imported']), { normalize: true });
     assert.ok(Math.abs(render().slots.C1.normalizeGain - expectedGain) < 1e-9, 'an imported file stores its gain');
     assert.ok(Math.abs(normalizeGains.get('C1') - expectedGain) < 1e-9, 'the engine receives the import gain');

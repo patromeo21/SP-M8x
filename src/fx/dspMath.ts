@@ -74,3 +74,40 @@ export const DSPMath = {
     return Math.abs(val) < 1e-15 ? 0 : val;
   },
 };
+
+/** Cache of the light peak-only tape curve (master headroom step). */
+let tapePeakCurve: Float32Array<ArrayBuffer> | null = null;
+/** Below this level (-6 dBFS) the master tape passes audio unchanged. */
+export const TAPE_PEAK_KNEE = 0.5;
+
+/**
+ * Light master tape (owner 2026-12-15, "light, peaks only"): unity gain below the knee,
+ * so normal levels pass untouched; above it, peaks round off smoothly (slope stays 1 at
+ * the knee) toward a ceiling under the safety clamp. Adds no level.
+ */
+export function makeTapePeakCurve(): Float32Array<ArrayBuffer> {
+  if (tapePeakCurve) return tapePeakCurve;
+  const curve = new Float32Array(new ArrayBuffer(TAPE_CURVE_SAMPLES * 4));
+  const width = 1 - TAPE_PEAK_KNEE;
+  for (let i = 0; i < TAPE_CURVE_SAMPLES; ++i) {
+    const x = (i * 2) / (TAPE_CURVE_SAMPLES - 1) - 1;
+    const magnitude = Math.abs(x);
+    const shaped = magnitude <= TAPE_PEAK_KNEE
+      ? magnitude
+      : TAPE_PEAK_KNEE + width * Math.tanh((magnitude - TAPE_PEAK_KNEE) / width);
+    curve[i] = Math.sign(x) * shaped;
+  }
+  tapePeakCurve = curve;
+  return curve;
+}
+
+/**
+ * Automatic makeup gain (dB) a Web Audio DynamicsCompressorNode adds: the spec raises the
+ * output by (1 / full-range gain) ^ 0.6, where full-range gain is the gain on a 0 dBFS input.
+ * Knee ignored (it moves this by well under 1 dB at the master glue settings).
+ */
+export function compressorMakeupDb(thresholdDb: number, ratio: number): number {
+  if (!(thresholdDb < 0) || !(ratio > 1)) return 0;
+  const fullRangeGainDb = thresholdDb * (1 - 1 / ratio);
+  return -0.6 * fullRangeGainDb;
+}
