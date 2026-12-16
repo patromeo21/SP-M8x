@@ -6,6 +6,8 @@
 import { useEffect, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { NudgeValue } from '../components/NudgeValue';
+import { LitButton, usePerformanceMutes } from '../components/MuteSolo';
+import { isTrackSoloedOut, trackIsOn, withTrack, type MuteKind } from '../audio/performanceMutes';
 import { percentUnit } from '../components/units';
 import { projectController } from '../project/projectController';
 import { DEFAULT_MACRO_FX_CONTROLS, DJ_FILTER_OFF, DJ_FILTER_TYPE_LABELS, djFilterType } from './fxEngine';
@@ -15,6 +17,11 @@ const savedVolumes = (): number[] => projectController.getState().settings.track
 export function MixerTrackFaders() {
   const [saved, setSaved] = useState<number[]>(savedVolumes);
   const [live, setLive] = useState<readonly number[]>(() => audioEngine.getLiveTrackVolumes());
+  // Step 8: live MUTE / SOLO per track (tap = latch, hold = momentary; performance only, not saved).
+  const mutes = usePerformanceMutes();
+  const setTrack = (kind: MuteKind, index: number) => (on: boolean) =>
+    audioEngine.setPerformanceMutes(withTrack(audioEngine.getPerformanceMutes(), kind, index, on));
+  const trackOn = (kind: MuteKind, index: number) => () => trackIsOn(audioEngine.getPerformanceMutes(), kind, index);
   useEffect(() => {
     const unsubscribeProject = projectController.subscribe(() => setSaved(savedVolumes()));
     const unsubscribeLive = audioEngine.subscribeLiveTrackVolumes(setLive);
@@ -26,16 +33,25 @@ export function MixerTrackFaders() {
       {saved.map((volume, index) => {
         const shown = live[index] ?? volume;
         const moved = Math.abs(shown - volume) > 0.001;
+        const muted = trackIsOn(mutes, 'mute', index);
+        const soloed = trackIsOn(mutes, 'solo', index);
+        const silenced = muted || isTrackSoloedOut(mutes, index);
         return (
-          <label key={index} className="flex flex-col gap-2 text-xs" title={moved ? 'Moved by a VT command; STOP returns it to the fader.' : undefined}>TRACK {index + 1}
-            <input aria-label={`Track ${index + 1} volume`} type="range" min="0" max="1" step="0.01" value={shown}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                projectController.setTrackVolume(index, value);
-                audioEngine.setTrackVolume(index, value);
-              }} />
-            <span className={moved ? 'text-amber-300' : undefined}>{Math.round(shown * 100)}%{moved ? ' VT' : ''}</span>
-          </label>
+          <div key={index} className={`flex flex-col gap-2 text-xs transition-opacity ${silenced ? 'opacity-45' : ''}`}>
+            <label className="flex flex-col gap-2" title={moved ? 'Moved by a VT command; STOP returns it to the fader.' : undefined}>TRACK {index + 1}
+              <input aria-label={`Track ${index + 1} volume`} type="range" min="0" max="1" step="0.01" value={shown}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  projectController.setTrackVolume(index, value);
+                  audioEngine.setTrackVolume(index, value);
+                }} />
+              <span className={moved ? 'text-amber-300' : undefined}>{Math.round(shown * 100)}%{moved ? ' VT' : ''}</span>
+            </label>
+            <div className="flex gap-1" title="Tap: latch. Hold: only while held.">
+              <LitButton kind="mute" on={muted} label="M" ariaLabel={`Mute track ${index + 1}`} onSet={setTrack('mute', index)} isOn={trackOn('mute', index)} />
+              <LitButton kind="solo" on={soloed} label="S" ariaLabel={`Solo track ${index + 1}`} onSet={setTrack('solo', index)} isOn={trackOn('solo', index)} />
+            </div>
+          </div>
         );
       })}
     </div>

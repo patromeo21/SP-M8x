@@ -7,6 +7,8 @@ import type { BankId } from '../project/projectController';
 import type { PadPlayMode } from './chromatic';
 import { projectController } from '../project/projectController';
 import { padIdToInstrumentId } from './padIds';
+import { isPadSoloedOut, latchOrHold, padIsOn, withPad, type MuteKind } from '../audio/performanceMutes';
+import { litClass, usePerformanceMutes } from '../components/MuteSolo';
 
 export type { PadPlayMode };
 
@@ -70,6 +72,14 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   activePatternIndex, activeStepIndex, activeSubtickIndex,
 }) => {
   const [deleteMode, setDeleteMode] = useState(false);
+  // Step 8: MPC Pad Mute-style modes. While MUTE or SOLO is on, pads mute / solo instead of playing
+  // (tap = latch, hold = momentary). Performance only, never saved.
+  const [perfMode, setPerfMode] = useState<MuteKind | null>(null);
+  const mutes = usePerformanceMutes();
+  const pressPerf = (kind: MuteKind, padId: string) => latchOrHold(
+    () => padIsOn(audioEngine.getPerformanceMutes(), kind, padId),
+    (on) => audioEngine.setPerformanceMutes(withPad(audioEngine.getPerformanceMutes(), kind, padId, on)),
+  );
   const [selectedForDelete, setSelectedForDelete] = useState<string[]>([]);
   const [confirmPending, setConfirmPending] = useState(false);
   const [copySourcePadId, setCopySourcePadId] = useState<string | null>(null);
@@ -321,6 +331,18 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     <div className="pad-bank-manager flex flex-col gap-2 min-h-0">
       <div className="pad-utility-bar flex flex-wrap items-center justify-between gap-1 text-[9px] font-mono">
         <div className="flex items-center gap-1">
+          {(['mute', 'solo'] as const).map((kind) => {
+            const count = (kind === 'mute' ? mutes.padMute : mutes.padSolo).length;
+            return (
+              <button key={kind} type="button" aria-pressed={perfMode === kind}
+                aria-label={kind === 'mute' ? 'Pad mute mode' : 'Pad solo mode'}
+                title={kind === 'mute' ? 'Pads mute instead of playing. Tap a pad: latch. Hold: only while held.' : 'Pads solo instead of playing. Tap a pad: latch. Hold: only while held.'}
+                onClick={() => setPerfMode((current) => (current === kind ? null : kind))}
+                className={`rounded border px-2 py-0.5 font-bold transition-[background-color,box-shadow] duration-75 ${litClass(kind, perfMode === kind)}`}>
+                {kind === 'mute' ? 'MUTE' : 'SOLO'}{count > 0 ? ` ${count}` : ''}
+              </button>
+            );
+          })}
           <button type="button" disabled={!storageReady || !selectedPadId} aria-label={`Clear pad ${selectedPadId}`} onClick={handleClearPadClick} className="compact-block-button px-2 py-0.5 font-bold text-amber-300 disabled:opacity-40">CLR</button>
           <button type="button" aria-pressed={effectiveEraseHeld} aria-label="Hold to erase pad steps or subticks"
             onClick={() => setEraseState(!effectiveEraseHeld, selectedPadId || null)}
@@ -422,6 +444,13 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           const isCopyTarget = copyTargetPadIds.includes(padId);
           const isMultiPicked = multiActive && multiPadIds.includes(padId);
           const linkOwner = padLinks[padId] ?? null;
+          // Step 8: muted pads glow red and dim, soloed pads glow amber, pads a solo leaves out fade.
+          const padMuted = padIsOn(mutes, 'mute', padId);
+          const padSoloed = padIsOn(mutes, 'solo', padId);
+          const perfLook = padSoloed ? ' ring-2 ring-amber-300 shadow-[0_0_14px_3px_rgba(251,191,36,0.6)]'
+            : padMuted ? ' ring-2 ring-rose-500 shadow-[0_0_12px_2px_rgba(244,63,94,0.55)] opacity-60'
+            : isPadSoloedOut(mutes, padId) ? ' opacity-35'
+            : perfMode ? ' border-dashed' : '';
           const sharedBy = Object.values(padLinks).some((owner) => owner === padId);
           const hasSample = Boolean(slot?.buffer || slot?.sampleKey);
           const padSlice = sliView ? sliceIfPresent(padSliceNumber(padId, slicePage), labelSliceCount) : null;
@@ -429,6 +458,12 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           return (
             <button key={padId} type="button"
               onPointerDown={(event) => {
+                if (perfMode) {
+                  releasePadPointer(event.pointerId);
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  activePadPointersRef.current.set(event.pointerId, pressPerf(perfMode, padId));
+                  return;
+                }
                 if (effectiveEraseHeld) projectController.setLiveErasePadHold(true, padId);
                 if (!deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) {
                   releasePadPointer(event.pointerId);
@@ -451,6 +486,11 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                 releasePadHold();
               }}
               onClick={(event) => {
+                if (perfMode) {
+                  // Keyboard press in a MUTE / SOLO mode: toggle (pointer presses are handled on down).
+                  if (event.detail === 0) audioEngine.setPerformanceMutes(withPad(audioEngine.getPerformanceMutes(), perfMode, padId, !padIsOn(audioEngine.getPerformanceMutes(), perfMode, padId)));
+                  return;
+                }
                 if (event.detail !== 0 && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) return;
                 handlePadPress(padId, padIndex);
               }}
@@ -463,9 +503,11 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
                       : padSlice !== null ? 'border-cyan-800 bg-cyan-950/50 text-cyan-100' : 'border-zinc-900 bg-zinc-950/40 text-zinc-700')
                     : isSelected ? 'border-amber-400 bg-zinc-800/90 text-zinc-100'
                       : hasSample ? 'border-zinc-700 bg-zinc-900/90 text-zinc-200' : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
-              }`}>
+              }${perfLook}`}>
               <div className="flex items-center justify-between text-[9px] font-bold">
-                <span>{padId}{sidechainSourcePad === padId && <span className="ml-1 text-cyan-300" aria-label={`${padId} is the sidechain source`}>SC</span>}</span>
+                <span>{padId}{sidechainSourcePad === padId && <span className="ml-1 text-cyan-300" aria-label={`${padId} is the sidechain source`}>SC</span>}
+                  {padMuted && <span className="ml-1 rounded bg-rose-600 px-1 text-white" aria-label={`${padId} muted`}>M</span>}
+                  {padSoloed && <span className="ml-1 rounded bg-amber-400 px-1 text-black" aria-label={`${padId} soloed`}>S</span>}</span>
                 <span>{sliView ? '' : padLabel(padId, idx)}</span>
               </div>
               {sliView ? (

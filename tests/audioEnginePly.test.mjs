@@ -92,6 +92,7 @@ test('PLY boundaries, intro loops, rate-aware position, and Gate ownership', asy
       .replace("'../types'", `'${typesUrl}'`)
       .replace("'./normalize'", `'${normalizeUrl}'`)
       .replace("'./modulation'", `'${modulationUrl}'`)
+      .replace("'./performanceMutes'", `'${asModuleUrl(await compile('../src/audio/performanceMutes.ts'))}'`)
       .replace("'./voiceColour'", `'${asModuleUrl(await compile('../src/audio/voiceColour.ts'))}'`);
     const { audioEngine } = await import(asModuleUrl(source));
     const context = await audioEngine.initialize();

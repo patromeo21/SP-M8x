@@ -35,6 +35,7 @@ import { compressorMakeupDb, makeSafetyClampCurve, makeTapePeakCurve } from '../
 import { createDefaultAHDSRParams, normalizeAHDSR, pinEnvelopeLevel, scheduleAHDSR, validateAHDSR, type AHDSRParams } from './ahdsr';
 import type { PlyMode } from '../types';
 import type { PunchInSlotFxCode } from '../project/projectController';
+import { emptyPerformanceMutes, isHeard, type PerformanceMutes } from './performanceMutes';
 
 declare global {
   interface Window {
@@ -201,6 +202,9 @@ class AudioEngine {
   private trackVolumes = Array.from({ length: 8 }, () => 1);
   private mixerTrackVolumes = Array.from({ length: 8 }, () => 1);
   private readonly liveTrackVolumeListeners = new Set<(volumes: readonly number[]) => void>();
+  /** Step 8: live MUTE / SOLO for tracks and pads (performance only, never saved). */
+  private performanceMutes: PerformanceMutes = emptyPerformanceMutes();
+  private readonly performanceMuteListeners = new Set<(state: PerformanceMutes) => void>();
   /** MIXER DJ filter CUT and where DJC commands have left it (80 = off). */
   private djFilterCut = 0x80;
   private liveDjFilterCut = 0x80;
@@ -766,7 +770,7 @@ class AudioEngine {
     }
     this.fxPool.prepare(slot, targetGainTime, normalizePadKey(padId));
     holdAudioParam(slot.trackGain.gain, targetGainTime);
-    slot.trackGain.gain.setValueAtTime(this.trackVolumes[trackIndex], targetGainTime);
+    slot.trackGain.gain.setValueAtTime(this.trackVolumes[trackIndex] * this.heardFactor(trackIndex, normalizePadKey(padId)), targetGainTime);
     slot.padGain.gain.setValueAtTime(
       clamp(options.padVolume ?? 1, 0, 1) * this.getPadNormalization(padId),
       targetGainTime,
@@ -1317,8 +1321,38 @@ class AudioEngine {
       }
       const time = Math.max(now, at, voice.startTime);
       holdAudioParam(voice.slot.trackGain.gain, time);
-      voice.slot.trackGain.gain.setTargetAtTime(value, time, 0.005);
+      voice.slot.trackGain.gain.setTargetAtTime(value * this.heardFactor(trackIndex, voice.padId), time, 0.005);
     }
+  }
+
+  /** Step 8: 1 when a hit on this track and pad is heard under the live mutes / solos, else 0. */
+  private heardFactor(trackIndex: number, padId: string): number {
+    return isHeard(this.performanceMutes, trackIndex, padId) ? 1 : 0;
+  }
+
+  public getPerformanceMutes(): PerformanceMutes {
+    return this.performanceMutes;
+  }
+
+  /** Step 8: new live mutes / solos; ringing voices follow at once with a 5 ms fade (no click). */
+  public setPerformanceMutes(next: PerformanceMutes): void {
+    this.performanceMutes = next;
+    const now = this.ctx?.currentTime;
+    if (now !== undefined) {
+      for (const voice of this.activeVoices.values()) {
+        if (voice.slot.generationId !== voice.generationId) continue;
+        const time = Math.max(now, voice.startTime);
+        holdAudioParam(voice.slot.trackGain.gain, time);
+        voice.slot.trackGain.gain.setTargetAtTime(
+          this.trackVolumes[voice.trackIndex] * this.heardFactor(voice.trackIndex, voice.padId), time, 0.005);
+      }
+    }
+    for (const listener of this.performanceMuteListeners) listener(next);
+  }
+
+  public subscribePerformanceMutes(listener: (state: PerformanceMutes) => void): () => void {
+    this.performanceMuteListeners.add(listener);
+    return () => { this.performanceMuteListeners.delete(listener); };
   }
 
   /** Track volumes as they play now (MIXER faders moved by VT commands). */
@@ -1609,7 +1643,7 @@ class AudioEngine {
     voice.trackIndex = trackIndex;
     const time = Math.max(this.ctx.currentTime, voice.startTime);
     holdAudioParam(voice.slot.trackGain.gain, time);
-    voice.slot.trackGain.gain.setValueAtTime(this.trackVolumes[trackIndex], time);
+    voice.slot.trackGain.gain.setValueAtTime(this.trackVolumes[trackIndex] * this.heardFactor(trackIndex, voice.padId), time);
     this.setSlotBus(voice.slot, trackIndex, time);
   }
 
