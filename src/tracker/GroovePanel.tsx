@@ -17,7 +17,7 @@ const steps = (ticks: number) => (ticks / M8_TICKS_PER_STEP).toFixed(2).replace(
 export function GroovePanel({ onClose }: { onClose: () => void }) {
   const [grooves, setGrooves] = useState(() => projectController.getGrooves());
   const [songGroove, setSongGroove] = useState(() => projectController.getDefaultGroove());
-  const [editing, setEditing] = useState(() => Math.max(1, projectController.getDefaultGroove()));
+  const [editing, setEditing] = useState(() => projectController.getDefaultGroove());
   const [error, setError] = useState('');
   useEffect(() => projectController.subscribe(() => {
     setGrooves(projectController.getGrooves());
@@ -25,7 +25,6 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
   }), []);
 
   const rows = grooves[editing] ?? [M8_TICKS_PER_STEP, M8_TICKS_PER_STEP];
-  const locked = editing === 0;
   const cycle = grooveCycleTicks(rows);
   const swing = swingPercent(rows);
 
@@ -71,7 +70,7 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
           <label className="flex items-center gap-2" title="How many rows before the groove repeats ('--' after the last).">
             <span>ROWS</span>
             <NudgeValue label="Groove rows" value={rows.length} min={1} max={MAX_GROOVE_ROWS} digits={2} defaultValue={2}
-              disabled={locked} onChange={() => undefined}
+              onChange={() => undefined}
               onEditEnd={(length) => saveRows(Array.from({ length }, (_, index) => rows[index] ?? M8_TICKS_PER_STEP))} />
           </label>
         </div>
@@ -82,7 +81,7 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
               {index < rows.length ? (
                 <>
                   <NudgeValue label={`Groove ${hex(editing)} row ${hex(index)}`} value={rows[index]} min={0} max={255} digits={2}
-                    defaultValue={M8_TICKS_PER_STEP} disabled={locked} onChange={() => undefined}
+                    defaultValue={M8_TICKS_PER_STEP} onChange={() => undefined}
                     onEditEnd={(value) => saveRows(rows.map((row, at) => (at === index ? value : row)))} />
                   <span className="text-zinc-500">{rows[index] === 0 ? 'skip' : `${steps(rows[index])} st`}</span>
                 </>
@@ -91,7 +90,6 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="text-zinc-400">
-          {locked ? 'Groove 00 is always straight (06 06). ' : ''}
           One pass: {hex(cycle)} ticks = {steps(cycle)} steps{cycle % 24 === 0 ? ` (${cycle / 24} beat${cycle === 24 ? '' : 's'})` : ''}
           {swing !== null ? ` · swing ${swing}%` : ''}
         </div>

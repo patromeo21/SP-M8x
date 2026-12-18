@@ -34,7 +34,7 @@ import {
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
-import { clampMtt, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP } from './timingGrid';
+import { clampMtt, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
@@ -286,7 +286,7 @@ export class TrackerBridge {
     if (!isNote && !hasFx) return;
     const ctx = audioEngine.getContext();
     const when = Number.isFinite(time) ? time + clampMtt(step.subTickOffset) * (Math.max(0.001, stepDuration) / MTT_PER_STEP) : (ctx?.currentTime ?? 0);
-    const tickSeconds = Math.max(0.001, stepDuration) / TICKS_PER_STEP;
+    const tickSeconds = this.tickSecondsFor(stepDuration);
     const cellValue = (code: string): number | undefined => {
       const cell = cells.find(([cellCode]) => cellCode === code);
       if (!cell) return undefined;
@@ -367,7 +367,7 @@ export class TrackerBridge {
       return isVoiceCommand(code) ? code : undefined;
     };
     // Note commands (Stage 4.4e-3) in any FX cell: OFF, KIL, DEL, RET.
-    const tickSeconds = safeDuration / TICKS_PER_STEP;
+    const tickSeconds = this.tickSecondsFor(safeDuration);
     const noteCommands = [
       toNoteCommand(voiceCode(event?.fx, step.fx), event?.fxValue ?? (primary ? step.fxValue : undefined)),
       toNoteCommand(voiceCode(event?.fx2, step.fx2), event?.fx2Value ?? (primary ? step.fx2Value : undefined)),
@@ -641,6 +641,24 @@ export class TrackerBridge {
     const hop = this.hops.get(trackId);
     this.hops.delete(trackId);
     return hop;
+  }
+
+  /**
+   * Groove parity A (owner 2026-12-18): the length of a straight (06) step at the transport's tempo.
+   * Every tick value (DEL, KIL, OFF, RET, PSL, table ticks) uses this fixed tick, so a swung 07 row
+   * gets 7 ticks of the same length instead of 6 stretched ones. Null (no transport tempo yet, or a
+   * direct call) falls back to the step's own length, which is the same thing on a straight step.
+   */
+  private straightStepSeconds: number | null = null;
+
+  /** The transport's tempo, for the fixed tick (null clears it). */
+  setTempo(bpm: number | null): void {
+    this.straightStepSeconds = bpm !== null && Number.isFinite(bpm) && bpm > 0 ? 60 / bpm / 4 : null;
+  }
+
+  /** Seconds per M8 tick: fixed at the transport tempo, else from this step's own length. */
+  private tickSecondsFor(stepDuration: number): number {
+    return tickSecondsOf(this.straightStepSeconds ?? Math.max(0.001, stepDuration));
   }
 
   /** GGR played on the last scheduled step (first track wins), for the transport to switch grooves. */

@@ -2,7 +2,8 @@
  * M8 grooves (Stage 6 step 3b-1, owner 2026-12-13): the song keeps 32 grooves. Each is a list of
  * 1-16 rows; a row is how many M8 ticks its step lasts (06 = a straight step), 00 skips the step,
  * and the list ends where the rows end ('--' on screen). Steps take rows in turn, so a groove of
- * 07 05 swings every pair of steps. Groove 00 is always straight (06 06). No presets.
+ * 07 05 swings every pair of steps. Groove 00 starts straight (06 06) and is editable like any other
+ * (M8, owner 2026-12-18). No presets.
  */
 
 import { M8_TICKS_PER_STEP } from './timingGrid';
@@ -19,11 +20,11 @@ export function isValidGroove(rows: unknown): rows is number[] {
     rows.some((value) => value > 0);
 }
 
-/** 32 grooves from a save: unusable or missing ones become straight; groove 00 is always straight. */
+/** 32 grooves from a save: unusable or missing ones become straight. */
 export function normalizeGrooves(raw: unknown): number[][] {
   const list = Array.isArray(raw) ? raw : [];
   return Array.from({ length: GROOVE_COUNT }, (_, index) =>
-    index > 0 && isValidGroove(list[index]) ? [...(list[index] as number[])] : [...STRAIGHT_GROOVE]);
+    isValidGroove(list[index]) ? [...(list[index] as number[])] : [...STRAIGHT_GROOVE]);
 }
 
 /** Ticks from the groove's start to the start of step `step` (rows repeat). */

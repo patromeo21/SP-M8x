@@ -76,7 +76,11 @@ export function m8TicksFromOld(oldTicks: number): number {
   return oldTicks === 0 ? 0 : Math.sign(oldTicks) * size;
 }
 
-/** Seconds per tick for a step of this length. */
+/**
+ * Seconds per M8 tick, from the length of a STRAIGHT (06) step. A tick has one fixed length at a
+ * tempo (M8: 24 ticks per quarter note); a groove row only says how many ticks its step lasts, so
+ * never pass a grooved step's length here (groove parity A, owner 2026-12-18).
+ */
 export function tickSeconds(stepSeconds: number): number {
   return stepSeconds / TICKS_PER_STEP;
 }

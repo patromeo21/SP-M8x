@@ -241,7 +241,7 @@ export class TrackerEngine {
   private savedGroove(id: number): number[] {
     const grooves = (projectController.getState().settings as { grooves?: unknown }).grooves;
     const rows = Array.isArray(grooves) ? grooves[id] : undefined;
-    return id > 0 && isValidGroove(rows) ? [...rows] : [...STRAIGHT_GROOVE];
+    return isValidGroove(rows) ? [...rows] : [...STRAIGHT_GROOVE];
   }
 
   private savedDefaultGroove(): number {
@@ -316,6 +316,7 @@ export class TrackerEngine {
     const context = await audioEngine.initialize();
     if (generation !== this.generation) return;
     this.playing = true;
+    trackerBridge.setTempo?.(bpm);
     this.paused = false;
     this.startTime = context.currentTime + 0.08 + (countIn ? this.countInDuration : 0);
     this.transportStart = this.startTime;
@@ -427,6 +428,7 @@ export class TrackerEngine {
     this.clearTimer();
     this.clearTrackRhythm();
     trackerBridge.cancelPending();
+    trackerBridge.setTempo?.(null);
     audioEngine.stopAllVoices();
     audioEngine.cancelMetronomeClicks();
     if (wasActive) this.stopListeners.forEach((listener) => listener());
@@ -484,6 +486,7 @@ export class TrackerEngine {
     const context = audioEngine.getContext();
     const position = this.playing && context && context.currentTime >= this.transportStart ? this.positionAtTime(context.currentTime) : null;
     this.bpm = bpm;
+    if (this.playing) trackerBridge.setTempo?.(bpm);
     if (position && context) {
       trackerBridge.cancelPending();
       audioEngine.cancelMetronomeClicks();
@@ -857,7 +860,15 @@ export class TrackerEngine {
   /** After a track's step: GRV, RMX and GGR that played on it. */
   private applyTrackFlow(trackIndexes: readonly number[], stepEnds: (track: number) => number, length: number): void {
     const groove = trackerBridge.takeGroove?.();
-    if (groove !== undefined) this.switchGroove(groove, this.nextStep + (this.processingSongStep ? 1 : 0));
+    if (groove !== undefined) {
+      this.switchGroove(groove, this.nextStep + (this.processingSongStep ? 1 : 0));
+      // GGR (M8: "sets the groove for all tracks"): a track on its own clock takes groove XX too,
+      // from its own next step, keeping its own phase. A GRV on the same step still wins below.
+      for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+        const clock = this.trackClocks[trackIndex];
+        if (clock) this.trackClocks[trackIndex] = this.makeTrackClock(groove, this.clockTime(clock, clock.nextCount));
+      }
+    }
     for (const trackIndex of trackIndexes) {
       const grv = trackerBridge.takeTrackGroove?.(trackIndex);
       if (grv !== undefined) {

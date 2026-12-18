@@ -57,11 +57,11 @@ async function run(engine, seconds, bpm = 120) {
   return times;
 }
 
-test('grooves: 32 of them, groove 00 always straight, bad saves become straight; swing and late steps', () => {
+test('grooves: 32 of them, groove 00 editable like the rest (M8, owner 2026-12-18), bad saves become straight; swing and late steps', () => {
   const grooves = m.normalizeGrooves([[7, 5], [7, 5], [0, 0], 'x', [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6]]);
   assert.equal(grooves.length, 32);
-  assert.deepEqual(grooves.slice(0, 5), [[6, 6], [7, 5], [6, 6], [6, 6], [6, 6]],
-    'groove 00 stays 06 06; all-00, non-lists and 17 rows are not grooves');
+  assert.deepEqual(grooves.slice(0, 5), [[7, 5], [7, 5], [6, 6], [6, 6], [6, 6]],
+    'groove 00 keeps its saved rows; all-00, non-lists and 17 rows are not grooves');
   assert.equal(m.isValidGroove([8, 8, 8, 0]), true, 'a skipped row is fine');
   assert.equal(m.isValidGroove([0]), false, 'a groove needs a step that takes time');
   assert.equal(m.isValidGroove([6, 256]), false);
@@ -73,12 +73,14 @@ test('grooves: 32 of them, groove 00 always straight, bad saves become straight;
   assert.equal(m.grooveCycleTicks([5, 5, 5, 5, 4]), 24, 'Chris Dave: five hits in one beat');
 });
 
-test('the song keeps its grooves: 01-1F editable, 00 locked, a song groove 00-1F', () => {
+test('the song keeps its grooves: 00-1F editable (groove 00 too, M8), a song groove 00-1F', () => {
   assert.deepEqual(projectController.getGrooves()[0], [6, 6]);
   assert.equal(projectController.getDefaultGroove(), 0);
   projectController.setGrooveRows(3, [7, 5]);
   assert.deepEqual(projectController.getGrooves()[3], [7, 5]);
-  assert.throws(() => projectController.setGrooveRows(0, [7, 5]), /straight/);
+  projectController.setGrooveRows(0, [7, 5]);
+  assert.deepEqual(projectController.getGrooves()[0], [7, 5], 'groove 00 is editable (M8 manual: "Swing 1" edits groove 00)');
+  projectController.setGrooveRows(0, [6, 6]);
   assert.throws(() => projectController.setGrooveRows(3, [0, 0]), /above 00/);
   assert.throws(() => projectController.setGrooveRows(32, [6, 6]));
   projectController.setDefaultGroove(3);
@@ -88,7 +90,8 @@ test('the song keeps its grooves: 01-1F editable, 00 locked, a song groove 00-1F
   copy.settings.grooves[0] = [9, 3];
   copy.settings.defaultGroove = 99;
   projectController.importProjectJson(copy);
-  assert.deepEqual(projectController.getGrooves()[0], [6, 6], 'a save cannot bend groove 00');
+  assert.deepEqual(projectController.getGrooves()[0], [9, 3], 'a saved groove 00 loads as saved');
+  projectController.setGrooveRows(0, [6, 6]);
   assert.deepEqual(projectController.getGrooves()[3], [7, 5]);
   assert.equal(projectController.getDefaultGroove(), 0, 'a bad song groove falls back to 00');
 });

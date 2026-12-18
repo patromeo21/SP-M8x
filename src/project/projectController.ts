@@ -1099,10 +1099,10 @@ class ProjectController {
     return this.state.settings.defaultGroove ?? 0;
   }
 
-  /** Sets one groove's rows (step 3b-1). Groove 00 stays straight; a groove needs a step that takes time. */
+  /** Sets one groove's rows (step 3b-1; groove 00 editable since 2026-12-18, M8). A groove needs a step that takes time. */
   public setGrooveRows(id: number, rows: number[]): void {
     this.assertWritable();
-    if (!Number.isInteger(id) || id < 1 || id >= GROOVE_COUNT) throw new RangeError('Grooves 01-1F can be edited; groove 00 is always straight.');
+    if (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT) throw new RangeError('Grooves run 00-1F.');
     if (!isValidGroove(rows)) throw new RangeError('A groove has 1-16 rows of 00-FF ticks, and at least one row above 00.');
     const grooves = this.getGrooves();
     grooves[id] = [...rows];
