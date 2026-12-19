@@ -34,7 +34,7 @@ import {
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
-import { clampMtt, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
+import { clampMttToRow, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
@@ -276,7 +276,7 @@ export class TrackerBridge {
     const note = typeof step.note === 'string' ? step.note.trim() : '';
     // A bare OFF releases the ringing note (and its GATE / LEGATO hold).
     if (note.toUpperCase() === 'OFF') {
-      const offAt = Number.isFinite(time) ? time + clampMtt(step.subTickOffset) * (Math.max(0.001, stepDuration) / MTT_PER_STEP) : time;
+      const offAt = Number.isFinite(time) ? time + this.mttShift(step.subTickOffset, stepDuration) : time;
       this.stopGateVoice(last.gateKey, offAt);
       audioEngine.releaseVoiceAt(last.voiceId, offAt);
       return;
@@ -285,7 +285,7 @@ export class TrackerBridge {
     const hasFx = cells.some(([code]) => typeof code === 'string' && code !== '' && code !== 'OFF');
     if (!isNote && !hasFx) return;
     const ctx = audioEngine.getContext();
-    const when = Number.isFinite(time) ? time + clampMtt(step.subTickOffset) * (Math.max(0.001, stepDuration) / MTT_PER_STEP) : (ctx?.currentTime ?? 0);
+    const when = Number.isFinite(time) ? time + this.mttShift(step.subTickOffset, stepDuration) : (ctx?.currentTime ?? 0);
     const tickSeconds = this.tickSecondsFor(stepDuration);
     const cellValue = (code: string): number | undefined => {
       const cell = cells.find(([cellCode]) => cellCode === code);
@@ -356,8 +356,8 @@ export class TrackerBridge {
 
     const ctx = audioEngine.getContext();
     const safeDuration = Math.max(0.001, stepDuration);
-    // MTT (step 3c): 48ths of this step, early or late.
-    const clampedOffset = this.rmxOnGrid ? 0 : clampMtt(event?.subTickOffset ?? step.subTickOffset);
+    // MTT (step 3c; part 2: fixed 1/8 ticks, one step of this row either way).
+    const mttSeconds = this.rmxOnGrid ? 0 : this.mttShift(event?.subTickOffset ?? step.subTickOffset, stepDuration);
     const baseTime = Number.isFinite(time) ? time : (ctx?.currentTime ?? 0);
     // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
     // pads use only their own FX. Track-scope commands never reach a voice.
@@ -396,7 +396,7 @@ export class TrackerBridge {
       [voiceCode(event?.fx3, step.fx3), event?.fx3Value ?? (primary ? step.fx3Value : undefined)],
     ]);
     const delayTicks = noteCommand('DEL')?.value ?? 0;
-    const shiftedTime = baseTime + (clampedOffset * safeDuration) / MTT_PER_STEP + delayTicks * tickSeconds;
+    const shiftedTime = baseTime + mttSeconds + delayTicks * tickSeconds;
 
     if (ctx && shiftedTime < ctx.currentTime - safeDuration) return;
     const when = ctx ? Math.max(ctx.currentTime, shiftedTime) : Math.max(0, shiftedTime);
@@ -659,6 +659,17 @@ export class TrackerBridge {
   /** Seconds per M8 tick: fixed at the transport tempo, else from this step's own length. */
   private tickSecondsFor(stepDuration: number): number {
     return tickSecondsOf(this.straightStepSeconds ?? Math.max(0.001, stepDuration));
+  }
+  /**
+   * Seconds a hit's MTT moves it on a row `stepDuration` long (groove parity A2): MTT counts 1/8 ticks,
+   * a fixed time while the transport plays, up to one step of the row either way. With no transport
+   * tempo (direct calls) the row counts as straight: 48ths of it, as before.
+   */
+  private mttShift(raw: unknown, stepDuration: number): number {
+    const row = Math.max(0.001, stepDuration);
+    const unit = (this.straightStepSeconds ?? row) / MTT_PER_STEP;
+    const rowUnits = stepDuration > 0 ? row / unit : 0;
+    return clampMttToRow(raw, rowUnits) * unit;
   }
 
   /** GGR played on the last scheduled step (first track wins), for the transport to switch grooves. */

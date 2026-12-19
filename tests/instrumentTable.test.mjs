@@ -995,10 +995,11 @@ test('stacking rules: typed and live hits stack in any order, the first stays pr
   projectController.updateStepEvent(0, s2, track, 1, { subTickOffset: 3 });
   assert.deepEqual(stepAt(s2).events.map((e) => e.subTickOffset), [0, 3], 'only the second hit moves');
   assert.equal(stepAt(s2).subTickOffset, 0, 'the step SUB follows the primary only');
-  // MTT since 3c: the range is -48 (D0) to +47 (2F); was -8..+8 eighths.
-  projectController.updateStepEvent(0, s2, track, 0, { subTickOffset: -60 });
-  assert.equal(stepAt(s2).events[0].subTickOffset, -48, 'clamped to -48 (D0)');
-  assert.equal(stepAt(s2).subTickOffset, -48, 'the step MTT shows the primary offset');
+  // MTT since 3c; since groove parity A2 (owner 2026-12-18) the saved range is -128 (80) to +127 (7F),
+  // and playback limits it to one step of its row. Was -48..+47, and -8..+8 eighths before that.
+  projectController.updateStepEvent(0, s2, track, 0, { subTickOffset: -160 });
+  assert.equal(stepAt(s2).events[0].subTickOffset, -128, 'clamped to -128 (80)');
+  assert.equal(stepAt(s2).subTickOffset, -128, 'the step MTT shows the primary offset');
   projectController.updateStep(0, s2, { subTickOffset: 2 }, track);
   assert.equal(stepAt(s2).events[0].subTickOffset, 2, 'the step SUB nudges the primary');
   projectController.removeStepEvent(0, s2, track, 0);

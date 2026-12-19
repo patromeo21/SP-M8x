@@ -10,7 +10,7 @@ import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
 import { condPercentToCha } from './condToCha';
 import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
-import { holdTbxStops, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
+import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt } from '../tracker/timingGrid';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
@@ -239,6 +239,8 @@ export interface ProjectSettings {
    * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them).
    */
   commandSet?: 'm8-v1' | 'm8-v2' | 'm8-v3' | 'm8-v4' | 'm8-v5';
+  /** Groove parity part 2: phrase MTT counts fixed 1/8 ticks. Absent = 48ths of a step, converted once on load. */
+  mttUnits?: 'ticks-v1';
   fxControls?: MacroFxControls;
   /** Shared delay send settings (Stage 5 T3); missing or malformed loads the defaults. */
   sendDelay?: SendDelaySettings;
@@ -558,6 +560,12 @@ function migrateProject(state: ProjectState): boolean {
   const defaultGroove = state.settings.defaultGroove;
   if (defaultGroove !== undefined && (!Number.isInteger(defaultGroove) || defaultGroove < 0 || defaultGroove >= GROOVE_COUNT)) {
     delete state.settings.defaultGroove;
+    changed = true;
+  }
+  // Groove parity part 2: MTT on swung song-groove rows moves to fixed 1/8 ticks once.
+  if (state.settings.mttUnits !== 'ticks-v1') {
+    migrateMttToTicks(state, normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0]);
+    state.settings.mttUnits = 'ticks-v1';
     changed = true;
   }
   const djFilterCut = state.settings.djFilterCut;
@@ -1031,6 +1039,7 @@ class ProjectController {
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
         commandSet: 'm8-v5',
+        mttUnits: 'ticks-v1',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
           lofi: [...DEFAULT_MACRO_FX_CONTROLS.lofi],

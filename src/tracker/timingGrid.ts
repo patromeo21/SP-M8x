@@ -5,7 +5,8 @@
  * 768 per bar). Since step 3a every tick value (DEL, RET, KIL, OFF, PSL, TIC, MOD envelope and
  * LFO ticks, sidechain HOLD / RELEASE / OFFSET) counts M8 ticks, 6 per straight step; saved
  * values convert once on load (m8TicksFromOld). Since step 3c a phrase step's timing nudge is the MTT
- * column: 48ths of a step, the engine's own resolution (saved SUB eighths convert once, x 6). The
+ * column; since groove parity part 2 (owner 2026-12-18) one MTT unit is 1/8 of an M8 tick, a fixed
+ * time at a tempo (48 in a straight step, the engine's own resolution), on any groove row. The
  * RMX (DJFX LOOPER) tick modes keep eighths of a step (they are modes, not values).
  *
  * Every "ticks per step" figure in the app comes from here; no module keeps its own 8.
@@ -31,12 +32,19 @@ export const POSITIONS_PER_SUB_TICK = POSITIONS_PER_STEP / SUB_TICKS_PER_STEP;
 export const RMX_EIGHTHS_PER_STEP = 8;
 
 /**
- * MTT (step 3c, owner 2026-12-13/14): a phrase step's timing nudge in 48ths of the step, M8 style.
- * Late 01-2F, early FF-D0 (wrapped hex: FF = 1/48 early, D0 = a whole step early).
+ * MTT (step 3c; groove parity part 2, owner 2026-12-18): a phrase step's timing nudge in 1/8 M8 ticks
+ * (M8 manual: MTT counts subticks, 8 per tick), so a value is the same time on any groove row. M8 wrapped
+ * hex: 01-7F late, FF-80 early (FF = 1/8 tick early). How far a hit can move is one step of its own row
+ * (mttRowLimits); the saved value is kept whole.
  */
 export const MTT_PER_STEP = POSITIONS_PER_STEP;
-export const MTT_EARLIEST = -MTT_PER_STEP;
-export const MTT_LATEST = MTT_PER_STEP - 1;
+/** MTT units in one M8 tick. */
+export const MTT_PER_TICK = POSITIONS_PER_M8_TICK;
+export const MTT_EARLIEST = -128;
+export const MTT_LATEST = 127;
+/** The MTT range before part 2 (48ths of a step), kept for converting older saves. */
+const OLD_MTT_EARLIEST = -48;
+const OLD_MTT_LATEST = 47;
 
 /** A saved MTT value, whole and in range (anything else is 00). */
 export function clampMtt(raw: unknown): number {
@@ -46,10 +54,35 @@ export function clampMtt(raw: unknown): number {
 
 /** An old SUB nudge (eighths of a step) as MTT: x 6, exact; +8 (a whole step late) becomes 2F. */
 export function mttFromOldSub(oldSub: number): number {
-  return clampMtt(oldSub * (MTT_PER_STEP / SUB_TICKS_PER_STEP));
+  return Math.max(OLD_MTT_EARLIEST, Math.min(OLD_MTT_LATEST, clampMtt(oldSub * (MTT_PER_STEP / SUB_TICKS_PER_STEP))));
 }
 
-/** MTT as M8 wrapped hex: 05 late, FF = 1/48 early, 00 on time. */
+/**
+ * How far MTT reaches on a row `rowUnits` long (its ticks x 8): one step of the row either way, within
+ * 80-7F (groove parity A2, owner 2026-12-18). A skipped row (00) has no room: 00.
+ */
+export function mttRowLimits(rowUnits: number): { earliest: number; latest: number } {
+  const units = Number.isFinite(rowUnits) ? Math.max(0, Math.round(rowUnits)) : 0;
+  if (units === 0) return { earliest: 0, latest: 0 };
+  return { earliest: Math.max(MTT_EARLIEST, -units), latest: Math.min(MTT_LATEST, units - 1) };
+}
+
+/** A saved MTT as it plays on a row `rowUnits` long. */
+export function clampMttToRow(value: unknown, rowUnits: number): number {
+  const { earliest, latest } = mttRowLimits(rowUnits);
+  return Math.max(earliest, Math.min(latest, clampMtt(value)));
+}
+
+/**
+ * An MTT saved before part 2 (48ths of a step on a row of `rowTicks`) in fixed 1/8 ticks, so it lands
+ * where it did: x rowTicks / 6. Straight rows are unchanged.
+ */
+export function mttFromStepShare(value: number, rowTicks: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(rowTicks) || rowTicks <= 0) return clampMtt(value);
+  return clampMtt((value * rowTicks) / M8_TICKS_PER_STEP);
+}
+
+/** MTT as M8 wrapped hex: 05 late, FF = 1/8 tick early, 00 on time. */
 export function mttHex(value: number): string {
   const v = clampMtt(value);
   return (v < 0 ? 256 + v : v).toString(16).toUpperCase().padStart(2, '0');

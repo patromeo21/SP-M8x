@@ -3,13 +3,16 @@
  * A recorded hit (and a recorded let-go OFF) snaps to the nearest grid point while recording only, and
  * is written as a normal step plus MTT, so it can still be nudged by hand. OFF keeps the raw 48ths.
  *
- * The grid follows the groove: positions are counted in steps as the phrase plays them (a hit's MTT
- * is already a share of its own, grooved step), so 1/16 lands on the swung steps and finer grids split
- * each swung step evenly. A track on its own GRV records onto its own rows, so it follows its own groove.
+ * The grid follows the groove: positions are counted in steps as the phrase plays them, so 1/16 lands
+ * on the swung steps and finer grids split each swung step evenly. MTT counts fixed 1/8 ticks (groove
+ * parity A2), so the hit's row lengths (rowUnits: the row before, its row, the next) turn it into a
+ * share of its step and back. A track on its own GRV records onto its own rows, so it follows its own groove.
  *
  * Prior-art check: the same snapping math as Koala / MPC record quantize; nothing worth importing.
  */
 import { clampMtt, MTT_PER_STEP } from './timingGrid';
+
+const STRAIGHT_ROWS: readonly [number, number, number] = [MTT_PER_STEP, MTT_PER_STEP, MTT_PER_STEP];
 
 export type RecQuant = 'off' | '1/4' | '1/8' | '1/16' | '1/32' | '1/64' | '1/128' | '1/8T' | '1/16T' | '1/32T';
 
@@ -58,16 +61,26 @@ export function saveRecQuant(value: RecQuant): void {
  * A recorded position snapped to the grid. A snap past the phrase's last step wraps to row 00 (the
  * next pass), the way a late hit at the end of the bar lands on the downbeat.
  */
-export function quantizeRecordPosition(step: number, mtt: number, length: number, grid: RecQuant): { step: number; subTickOffset: number } {
+export function quantizeRecordPosition(
+  step: number, mtt: number, length: number, grid: RecQuant,
+  rowUnits: readonly [number, number, number] = STRAIGHT_ROWS,
+): { step: number; subTickOffset: number } {
   const safeLength = Math.max(1, Math.floor(length));
   if (grid === 'off') return { step, subTickOffset: clampMtt(mtt) };
+  const [before, here, after] = rowUnits.map((units) => (Number.isFinite(units) && units > 0 ? units : 0));
   const size = REC_QUANT_STEPS[grid];
-  const position = step + clampMtt(mtt) / MTT_PER_STEP;
-  const snapped = Math.round(position / size) * size;
-  // Exact grid points in 48ths (every grid here lands on whole 48ths).
-  const positions = Math.round(snapped * MTT_PER_STEP);
-  let row = Math.floor(positions / MTT_PER_STEP);
-  const offset = positions - row * MTT_PER_STEP;
+  const nudge = clampMtt(mtt);
+  // A late MTT is a share of its own row; an early one, of the row before (where it sounds).
+  const share = nudge >= 0 ? (here > 0 ? nudge / here : 0) : (before > 0 ? nudge / before : 0);
+  const snapped = Math.round((step + share) / size) * size;
+  let row = Math.floor(snapped + 1e-9);
+  const fraction = Math.max(0, snapped - row);
+  const rowLength = row === step - 1 ? before : row === step ? here : row === step + 1 ? after : MTT_PER_STEP;
+  let offset = Math.round(fraction * rowLength);
+  if (rowLength > 0 && offset >= rowLength) {
+    row += 1;
+    offset = 0;
+  }
   row = ((row % safeLength) + safeLength) % safeLength;
   return { step: row, subTickOffset: offset };
 }

@@ -20,7 +20,8 @@ import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
 import { trackerEngine } from './trackerEngine';
-import { clampMtt, MTT_EARLIEST, MTT_LATEST, mttHex, parseMtt } from './timingGrid';
+import { clampMtt, MTT_EARLIEST, MTT_LATEST, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
+import { normalizeGrooves } from './grooves';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, showHelpMessage } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
@@ -95,8 +96,14 @@ function clampSubtickOffset(raw: unknown): number {
   return clampMtt(raw);
 }
 
-/** MTT colours (owner 2026-12-13): early and late each get their own colour; 00 stays plain. */
-function mttTone(value: number): string {
+/**
+ * MTT colours (owner 2026-12-13): early and late each get their own colour; 00 stays plain. Red warns
+ * (groove parity A2): past one step of its row on the song groove (it plays at the row's limit), or more
+ * than half its row early (at slow tempos the hit can land late, at the moment it is scheduled).
+ */
+function mttTone(value: number, rowUnits: number): string {
+  const { earliest, latest } = mttRowLimits(rowUnits);
+  if (value > latest || value < earliest || value < -rowUnits / 2) return 'text-red-400';
   if (value < 0) return 'text-emerald-300';
   if (value > 0) return 'text-yellow-300';
   return '';
@@ -327,6 +334,7 @@ export function PhraseTableEditor({
         <PhraseRows
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
+          songGroove={normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0]}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad}
@@ -350,10 +358,12 @@ export function PhraseTableEditor({
 }
 
 function PhraseRows({
-  pattern, patternIndex, trackIndex, slots, activeStep, playing, delayedSteps,
+  pattern, patternIndex, trackIndex, slots, songGroove, activeStep, playing, delayedSteps,
   transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
+  /** The song groove's rows (ticks), for the MTT range warning. */
+  songGroove: readonly number[];
   activeStep: number; playing: boolean; delayedSteps: readonly boolean[];
   transportBusy: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
@@ -398,7 +408,7 @@ function PhraseRows({
   return (
     <div className="phrase-grid-scroll phrase-sequencer-list flex-1 min-h-0" aria-label="Vertical phrase steps">
       <div className="phrase-grid-header phrase-sequencer-grid" style={PHRASE_GRID_TEMPLATE}>
-        <span>STEP</span><span title="MTT: 48ths of a step. 01-2F late, FF-D0 early.">MTT</span><span>TBL</span><span>TBX</span><span>NOTE</span><span>INST / POLY</span>
+        <span>STEP</span><span title="MTT: 1/8 ticks (30 = a straight step). 01-7F late, FF-80 early, up to one step of the row. Red: past the row, or more than half a row early.">MTT</span><span>TBL</span><span>TBX</span><span>NOTE</span><span>INST / POLY</span>
         <span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>COND</span>
       </div>
       {steps.slice(page * 16, page * 16 + 16).map((step, row) => {
@@ -415,6 +425,7 @@ function PhraseRows({
         const fx2 = normalizeVoiceFx(step.fx2);
         const fx3 = normalizePunchFx3(step.fx3);
         const microOffset = clampSubtickOffset(step.subTickOffset);
+        const rowUnits = (songGroove[index % songGroove.length] ?? 6) * MTT_PER_TICK;
         // MTT works on any row with something in it (Stage 6 step 4): a hit, OFF, a bare note or FX.
         const rowUsed = Boolean(padId) || (typeof step.note === 'string' && step.note.trim() !== '' && step.note !== '---')
           || [step.fx, step.fx2, step.fx3].some((code) => typeof code === 'string' && code !== '');
@@ -474,12 +485,12 @@ function PhraseRows({
                 </span>
               ))}
             </div>
-            {/* MTT (Stage 6 step 3c, was SUB): 48ths of a step, M8 wrapped hex (01-2F late, FF-D0 early),
-                drag up / down one 48th at a time and release to set it; double-tap resets to 00, long-press types it. */}
+            {/* MTT (Stage 6 step 3c, was SUB; groove parity A2): 1/8 ticks, M8 wrapped hex (01-7F late, FF-80 early),
+                drag up / down one 1/8 tick at a time and release to set it; double-tap resets to 00, long-press types it. */}
             <div className="phrase-microtiming-control flex items-center justify-center min-w-0" aria-label={`Phrase MTT step ${index + 1}`}
               onClick={(e) => e.stopPropagation()}>
               <NudgeValue label={`Step ${index + 1} MTT`} value={microOffset} min={MTT_EARLIEST} max={MTT_LATEST} defaultValue={0} digits={2}
-                format={mttHex} parse={parseMtt} valueClassName={mttTone(microOffset)} fineDrag
+                format={mttHex} parse={parseMtt} valueClassName={mttTone(microOffset, rowUnits)} fineDrag
                 disabled={!rowUsed}
                 // The step saves once, on release, so a drag is one undo step.
                 onChange={() => undefined}
@@ -671,7 +682,7 @@ function PhraseRows({
                 <div className="phrase-microtiming-control flex items-center justify-between gap-0.5 min-w-0" aria-label={`MTT of ${evPadId} on step ${index + 1}`}>
                   <button type="button" className="px-1 shrink-0" aria-label={`Move ${evPadId} on step ${index + 1} earlier`}
                     onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) - 1 })}>−</button>
-                  <button type="button" className={`phrase-micro-zero px-1 tabular-nums min-w-0 truncate ${mttTone(clampSubtickOffset(ev.subTickOffset))}`}
+                  <button type="button" className={`phrase-micro-zero px-1 tabular-nums min-w-0 truncate ${mttTone(clampSubtickOffset(ev.subTickOffset), rowUnits)}`}
                     aria-label={`Reset ${evPadId} on step ${index + 1} MTT to 00`}
                     onClick={() => update({ subTickOffset: 0 })}>
                     {mttHex(clampSubtickOffset(ev.subTickOffset))}

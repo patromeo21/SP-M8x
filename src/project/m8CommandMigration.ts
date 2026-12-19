@@ -22,7 +22,7 @@
  * Cells are moved, never dropped. Things that can't be kept exactly are listed in `notes`.
  */
 
-import { m8TicksFromOld, mttFromOldSub } from '../tracker/timingGrid';
+import { m8TicksFromOld, mttFromOldSub, mttFromStepShare } from '../tracker/timingGrid';
 import { echFromOld } from '../fx/echoTimes';
 
 interface ModSlotLike {
@@ -422,6 +422,36 @@ export function migrateToEchXy(state: EchStateLike): boolean {
   }
   for (const table of state.tracker?.tables ?? []) {
     for (const row of table.steps ?? []) if (row && echCells(row, bpm)) changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Groove parity part 2 (owner 2026-12-18): MTT moves from 48ths of its step to fixed 1/8 ticks. A saved
+ * MTT on a swung row converts once (x row ticks / 6) so it lands where it did, reading the song groove's
+ * row for each step (step N plays row N mod the groove's length). Straight and skipped rows are unchanged;
+ * a step a GRV track or GGR plays on another groove keeps its value.
+ */
+export function migrateMttToTicks(state: MttStateLike, songGroove: readonly number[]): boolean {
+  if (songGroove.length === 0 || songGroove.every((ticks) => ticks === 6 || ticks === 0)) return false;
+  let changed = false;
+  for (const pattern of state.tracker?.patterns ?? []) {
+    for (const track of pattern.tracks ?? []) {
+      (track.steps ?? []).forEach((step, index) => {
+        if (!step) return;
+        const ticks = songGroove[index % songGroove.length];
+        if (ticks === 6 || ticks === 0) return;
+        for (const holder of [step, ...(step.events ?? [])]) {
+          const value = holder.subTickOffset;
+          if (typeof value !== 'number' || value === 0) continue;
+          const next = mttFromStepShare(value, ticks);
+          if (next !== value) {
+            holder.subTickOffset = next;
+            changed = true;
+          }
+        }
+      });
+    }
   }
   return changed;
 }

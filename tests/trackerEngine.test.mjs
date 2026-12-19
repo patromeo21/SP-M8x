@@ -92,7 +92,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     assert.equal(calls[0][2], 0.125);
     assert.deepEqual(metronomeCalls, [[12.58, 0.15, true]]);
     assert.equal(tracker.recordPosition(12.55), null);
-    assert.deepEqual(tracker.recordPosition(12.58 + 0.125 * 0.7), { step: 1, subTickOffset: -14, patternIndex: 0 }); // MTT 48ths since 3c (was -2 eighths): -0.3 step
+    assert.deepEqual(tracker.recordPosition(12.58 + 0.125 * 0.7), { step: 1, subTickOffset: -14, patternIndex: 0, rowUnits: [48, 48, 48] }); // MTT since 3c (was -2 eighths): -0.3 step; 1/8 ticks since groove parity A2 (same on a straight row)
     context.currentTime = 12.56;
     interval.callback();
     assert.deepEqual(calls.map(([step]) => step), [0, 1]);
@@ -119,7 +119,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     context.currentTime = 14.581;
     interval.callback();
     assert.deepEqual(patterns, [1]);
-    assert.deepEqual(tracker.recordPosition(14.581), { step: 0, subTickOffset: 0, patternIndex: 1 });
+    assert.deepEqual(tracker.recordPosition(14.581), { step: 0, subTickOffset: 0, patternIndex: 1, rowUnits: [48, 48, 48] });
     const beforeJump = calls.length;
     context.currentTime = 20;
     interval.callback();
@@ -142,7 +142,9 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     const longStepDuration = 7 * 60 / 120 / 24;
     assert.deepEqual(
       grooveTracker.recordPosition(grooveTracker.startTime + longStepDuration * 0.7),
-      { step: 1, subTickOffset: -20, patternIndex: 0 }, // MTT since 3c (was -3 eighths): 2.1 ticks early on a 5-tick step
+      // Groove parity A2 (owner 2026-12-18): MTT counts fixed 1/8 ticks, so 2.1 ticks early is -17 (2.1 x 8) on
+      // any row (was -20, 48ths of the 5-tick step). Row lengths: the 07 row before, this 05 row, the next 07.
+      { step: 1, subTickOffset: -17, patternIndex: 0, rowUnits: [56, 40, 56] },
     );
     grooveTracker.setMetronome(true);
     context.currentTime = grooveTracker.startTime + 0.36;

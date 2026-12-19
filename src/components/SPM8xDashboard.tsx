@@ -9,7 +9,7 @@ import { usePadBank, useEngineStatus } from '../sampler/usePadBank';
 import { useInputRecorder } from '../sampler/useInputRecorder';
 import { audioEngine } from '../audio/audioEngine';
 import { MasterOutput } from '../audio/MasterOutput';
-import { trackerEngine } from '../tracker/trackerEngine';
+import { trackerEngine, type RecordedPosition } from '../tracker/trackerEngine';
 import { GroovePanel } from '../tracker/GroovePanel';
 import { grooveDelayedSteps } from '../tracker/grooves';
 import { trackerBridge } from '../tracker/trackerBridge';
@@ -114,9 +114,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [velMode, setVelMode] = useState<VelocityMode>(() => velocityMode());
   const [velFixed, setVelFixed] = useState<number>(() => fixedVelocity());
   /** A recorded position snapped to REC QUANT (hits and let-go OFFs; live erase stays raw). */
-  const quantized = useCallback(<T extends { step: number; subTickOffset: number; patternIndex: number }>(position: T): T => {
+  const quantized = useCallback(<T extends RecordedPosition>(position: T): T => {
     const length = projectController.getState().tracker.patterns[position.patternIndex]?.length ?? 16;
-    return { ...position, ...quantizeRecordPosition(position.step, position.subTickOffset, length, recQuantRef.current) };
+    return { ...position, ...quantizeRecordPosition(position.step, position.subTickOffset, length, recQuantRef.current, position.rowUnits) };
   }, []);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);

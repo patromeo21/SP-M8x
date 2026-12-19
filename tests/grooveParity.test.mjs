@@ -22,6 +22,9 @@ const bundle = await build({
       "export { audioEngine } from './src/audio/audioEngine.ts';",
       "export { projectController } from './src/project/projectController.ts';",
       "export { TrackerEngine } from './src/tracker/trackerEngine.ts';",
+      "export { mttRowLimits, mttFromStepShare } from './src/tracker/timingGrid.ts';",
+      "export { migrateMttToTicks } from './src/project/m8CommandMigration.ts';",
+      "export { quantizeRecordPosition } from './src/tracker/recordQuantize.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -30,6 +33,7 @@ const bundle = await build({
 });
 const m = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const { trackerBridge, audioEngine, projectController, TrackerEngine } = m;
+
 
 const TICK = 60 / 120 / 24; // one M8 tick at 120 BPM
 
@@ -150,4 +154,72 @@ test('GGR reaches a track on its own GRV clock, from that track\'s own next step
     clear();
     Object.assign(audioEngine, realEngine);
   }
+});
+
+// Part 2 (A2): MTT counts fixed 1/8 ticks, up to one step of its own row.
+test('A2: one MTT value is the same time on a straight, a swung and a long row; it reaches one step of its row', () => {
+  const originals = { getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
+    getPadInstrument: projectController.getPadInstrument, getState: projectController.getState };
+  const hits = [];
+  const plain = { volume: 1, fineTune: 0, pan: 0, lowpassHz: 20000, highpassHz: 20, resonance: 0, modSlots: [], tableTic: 1, table: null };
+  try {
+    audioEngine.getContext = () => ({ currentTime: 0, sampleRate: 100 });
+    audioEngine.getPadBuffer = () => ({ length: 100, sampleRate: 100, duration: 1 });
+    audioEngine.triggerPad = (padId, options) => { hits.push(options.scheduledTime); return `v${hits.length}`; };
+    projectController.getPadInstrument = () => plain;
+    projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [] } });
+    trackerBridge.setPadSettingsProvider(() => ({}));
+    trackerBridge.setTempo(120);
+    const hit = (mtt, rowTicks) => trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', subTickOffset: mtt }, 1, 0, undefined, rowTicks * TICK, false, 0);
+    hit(0x0a, 6); hit(0x0a, 7); hit(0x0a, 8);
+    const late = hits.map((time) => +((time - 1) / (TICK / 8)).toFixed(6));
+    assert.deepEqual(late, [10, 10, 10], 'MTT 0A = 10 eighth-ticks late on 06, 07 and 08 rows (35 ms at 88 BPM)');
+    hits.length = 0;
+    hit(0x7f, 6); hit(0x7f, 8); hit(-0x80, 8); hit(0x0a, 0);
+    assert.deepEqual(hits.map((time) => +((time - 1) / (TICK / 8)).toFixed(6)), [47, 63, -64, 0],
+      '7F stops at one step of its row (2F on 06, 3F on 08), 80 at one step early (C0 on 08); a skipped 00 row has no MTT');
+  } finally {
+    trackerBridge.setTempo(null);
+    Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
+    Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });
+    trackerBridge.setPadSettingsProvider(null);
+  }
+});
+
+test('A2: the row limits and the one-time load conversion', () => {
+  assert.deepEqual([6, 8, 16, 0].map((ticks) => m.mttRowLimits(ticks * 8)), [
+    { earliest: -48, latest: 47 }, { earliest: -64, latest: 63 }, { earliest: -128, latest: 127 }, { earliest: 0, latest: 0 },
+  ], 'one step of the row each way, inside 80-7F');
+  const state = { tracker: { patterns: [{ tracks: [{ steps: [
+    { subTickOffset: 12, events: [{ subTickOffset: 12 }, { subTickOffset: -6 }] }, { subTickOffset: 12 }, null, { subTickOffset: 0 },
+  ] }] }] } };
+  assert.equal(m.migrateMttToTicks(state, [7, 5]), true);
+  const [first, second] = state.tracker.patterns[0].tracks[0].steps;
+  assert.deepEqual([first.subTickOffset, first.events[0].subTickOffset, first.events[1].subTickOffset, second.subTickOffset], [14, 14, -7, 10],
+    'a quarter of a 07 row (12/48) is 14 eighth-ticks, of a 05 row 10: each hit stays where it was heard');
+  assert.equal(m.migrateMttToTicks(state, [6, 6]), false, 'a straight song groove changes nothing');
+});
+
+test('A2: a project saved before part 2 converts its swung MTT once on load; new projects need nothing', () => {
+  assert.equal(projectController.getState().settings.mttUnits, 'ticks-v1');
+  const old = structuredClone(projectController.getState());
+  delete old.settings.mttUnits;
+  old.settings.grooves = Array.from({ length: 32 }, (_, id) => (id === 1 ? [7, 5] : [6, 6]));
+  old.settings.defaultGroove = 1;
+  const at = old.settings.activePatternIndex;
+  old.tracker.patterns[at].tracks[0].steps[2] = { note: 'C-4', instrumentId: 0, subTickOffset: 24 };
+  projectController.importProjectJson(old);
+  assert.equal(projectController.getState().tracker.patterns[at].tracks[0].steps[2].subTickOffset, 28, 'half a 07 row: 18 -> 1C');
+  projectController.importProjectJson(structuredClone(projectController.getState()));
+  assert.equal(projectController.getState().tracker.patterns[at].tracks[0].steps[2].subTickOffset, 28, 'converted once');
+  projectController.setDefaultGroove(0);
+  projectController.setGrooveRows(1, [6, 6]);
+});
+
+test('A2: REC QUANT still follows the groove with MTT in fixed units', () => {
+  assert.deepEqual(m.quantizeRecordPosition(3, 25, 16, '1/32'), { step: 3, subTickOffset: 24 }, 'straight rows: as before');
+  assert.deepEqual(m.quantizeRecordPosition(0, 30, 16, '1/32', [40, 56, 40]), { step: 0, subTickOffset: 28 }, 'half a 07 row = 1C');
+  assert.deepEqual(m.quantizeRecordPosition(1, -20, 16, '1/32', [56, 40, 56]), { step: 0, subTickOffset: 28 },
+    'an early hit on a 05 row snaps to the middle of the 07 row before it');
+  assert.deepEqual(m.quantizeRecordPosition(1, 22, 16, '1/16', [56, 40, 56]), { step: 2, subTickOffset: 0 }, 'past half a 05 row: the next swung step');
 });

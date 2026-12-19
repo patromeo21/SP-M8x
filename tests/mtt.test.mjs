@@ -23,15 +23,15 @@ const bundle = await build({
 const m = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const { projectController } = m;
 
-test('MTT is 48ths of a step, D0 (a step early) to 2F (47/48 late)', () => {
-  assert.deepEqual([m.MTT_PER_STEP, m.MTT_EARLIEST, m.MTT_LATEST], [48, -48, 47]);
-  assert.deepEqual([-99, -48, 0, 47, 48, 2.4, Number.NaN, '5'].map(m.clampMtt), [-48, -48, 0, 47, 47, 2, 0, 0]);
+test('MTT is 1/8 ticks (48 in a straight step), saved 80 to 7F (groove parity A2, owner 2026-12-18; was D0-2F)', () => {
+  assert.deepEqual([m.MTT_PER_STEP, m.MTT_EARLIEST, m.MTT_LATEST], [48, -128, 127]);
+  assert.deepEqual([-200, -128, -48, 0, 47, 127, 128, 2.4, Number.NaN, '5'].map(m.clampMtt), [-128, -128, -48, 0, 47, 127, 127, 2, 0, 0]);
 });
 
 test('MTT shows and types as M8 wrapped hex', () => {
-  assert.deepEqual([0, 1, 0x2f, -1, -48, -12].map(m.mttHex), ['00', '01', '2F', 'FF', 'D0', 'F4']);
-  assert.deepEqual(['00', '2f', 'FF', 'd0', 'F4', '-01', '−0C'].map(m.parseMtt), [0, 47, -1, -48, -12, -1, -12]);
-  assert.deepEqual(['30', 'CF', '-31', 'zz', '100'].map(m.parseMtt), [null, null, null, null, null], 'out of range or not hex: no change');
+  assert.deepEqual([0, 1, 0x2f, -1, -48, -12, 127, -128].map(m.mttHex), ['00', '01', '2F', 'FF', 'D0', 'F4', '7F', '80']);
+  assert.deepEqual(['00', '2f', 'FF', 'd0', 'F4', '-01', '−0C', '30', '7F', '80'].map(m.parseMtt), [0, 47, -1, -48, -12, -1, -12, 48, 127, -128]);
+  assert.deepEqual(['-81', 'zz', '100'].map(m.parseMtt), [null, null, null], 'out of range or not hex: no change');
 });
 
 test('old SUB eighths become MTT x 6 (exact); +8 (a whole step late) becomes 2F', () => {

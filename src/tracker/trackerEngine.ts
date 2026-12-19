@@ -150,6 +150,17 @@ function passesTrig(trig: ConditionalTrig | undefined, cycle: number, fillActive
   return totalCycles <= 0 || (cycle % totalCycles) + 1 === matchCount;
 }
 
+/**
+ * Where a live hit records: a phrase row plus its MTT, and the MTT lengths (ticks x 8) of the row
+ * before, this row and the next, so REC QUANT can follow the groove.
+ */
+export interface RecordedPosition {
+  step: number;
+  subTickOffset: number;
+  patternIndex: number;
+  rowUnits: readonly [number, number, number];
+}
+
 export class TrackerEngine {
   private playing = false;
   private paused = false;
@@ -548,13 +559,16 @@ export class TrackerEngine {
    * Where a hit heard at `time` belongs (step 5a): the hit time moved back by this device's recording
    * offset, never before playback began, so a hit on the very first beat still records on step 00.
    */
-  public recordPositionHeard(time: number, offsetSeconds: number, track?: number): { step: number; subTickOffset: number; patternIndex: number } | null {
+  public recordPositionHeard(time: number, offsetSeconds: number, track?: number): RecordedPosition | null {
     const offset = Number.isFinite(offsetSeconds) && offsetSeconds > 0 ? offsetSeconds : 0;
     return this.recordPosition(Math.max(this.transportStart, time - offset), track);
   }
 
-  public recordPosition(time: number, track?: number): { step: number; subTickOffset: number; patternIndex: number } | null {
+  public recordPosition(time: number, track?: number): RecordedPosition | null {
     if (!this.playing || time < this.transportStart) return null;
+    // MTT in fixed 1/8 ticks (groove parity A2): the same time on any groove row.
+    const unit = 60 / this.bpm / 4 / MTT_PER_STEP;
+    const units = (seconds: number) => Math.round(seconds / unit);
     if (track !== undefined && this.trackClocks[track] && this.currentSegment) {
       const playing = this.rowAt(track, time);
       if (playing && playing.duration > 0) {
@@ -563,11 +577,13 @@ export class TrackerEngine {
         const nextRow = late / playing.duration >= 0.5;
         const anchor = nextRow ? playing.time + playing.duration : playing.time;
         const step = nextRow ? (playing.row + 1) % length : playing.row;
-        const offset = Math.round((time - anchor) / (playing.duration / MTT_PER_STEP));
+        const here = units(playing.duration);
         return {
           step,
-          subTickOffset: clampMtt(offset),
+          subTickOffset: clampMtt(units(time - anchor)),
           patternIndex: this.currentSegment.patternIndex,
+          // A track on its own clock: its neighbouring rows are taken as this row's length.
+          rowUnits: [here, here, here],
         };
       }
     }
@@ -576,14 +592,12 @@ export class TrackerEngine {
     const nearest = position.absoluteStep + (position.stepFraction >= 0.5 ? 1 : 0);
     const segment = this.segmentAt(nearest);
     if (!segment) return null;
-    const stepDuration = this.stepDuration(nearest);
-    // Raw 48ths (step 3c, owner choice A): the hit keeps its exact feel as MTT.
-    const subTickDuration = stepDuration / MTT_PER_STEP;
-    const subTickOffset = Math.round((time - this.stepTime(nearest)) / subTickDuration);
+    // Raw MTT (step 3c, owner choice A): the hit keeps its exact feel.
     return {
       step: (nearest - segment.startStep) % segment.length,
-      subTickOffset: clampMtt(subTickOffset),
+      subTickOffset: clampMtt(units(time - this.stepTime(nearest))),
       patternIndex: segment.patternIndex,
+      rowUnits: [units(this.stepDuration(nearest - 1)), units(this.stepDuration(nearest)), units(this.stepDuration(nearest + 1))],
     };
   }
 
