@@ -25,6 +25,7 @@ const bundle = await build({
       "export { mttRowLimits, mttFromStepShare } from './src/tracker/timingGrid.ts';",
       "export { migrateMttToTicks } from './src/project/m8CommandMigration.ts';",
       "export { quantizeRecordPosition } from './src/tracker/recordQuantize.ts';",
+      "export { grooveDelayedSteps, grooveSpeed, groovePositions, normalizeGroovePpq, straightRow } from './src/tracker/grooves.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname,
     loader: 'ts',
@@ -222,4 +223,43 @@ test('A2: REC QUANT still follows the groove with MTT in fixed units', () => {
   assert.deepEqual(m.quantizeRecordPosition(1, -20, 16, '1/32', [56, 40, 56]), { step: 0, subTickOffset: 28 },
     'an early hit on a 05 row snaps to the middle of the 07 row before it');
   assert.deepEqual(m.quantizeRecordPosition(1, 22, 16, '1/16', [56, 40, 56]), { step: 2, subTickOffset: 0 }, 'past half a 05 row: the next swung step');
+});
+
+// Part 3: PPQ per groove (M8 manual: 24, 48, 96 or 192).
+test('P3: PPQ sets the size of a groove tick; rows stay as typed', () => {
+  assert.deepEqual([24, 48, 96, 192].map(m.straightRow), [6, 12, 24, 48], 'a straight row: 06, 0C, 18, 30');
+  assert.deepEqual(m.groovePositions([13, 11], 48), [52, 44], '0D 0B at 48: 54% of a straight pair (96 positions)');
+  assert.deepEqual(m.groovePositions([7, 5], 24), [56, 40]);
+  assert.equal(m.grooveSpeed([7, 5], 48), 2, '07 05 left at 48 plays twice as fast');
+  assert.equal(m.grooveSpeed([13, 11], 48), 1);
+  assert.equal(m.grooveSpeed([8, 8, 8, 0], 24), 1, 'M8 triplets: 3 hits in a beat, the phrase still takes a beat per 4 steps');
+  assert.deepEqual(m.grooveDelayedSteps([13, 11], 48).slice(0, 4), [false, true, false, true], 'swing marks follow the PPQ');
+  assert.deepEqual(m.normalizeGroovePpq([48, 7, '96', 192]).slice(0, 5), [48, 24, 24, 192, 24], 'unknown values load as 24');
+});
+
+test('P3: the project keeps each groove\'s PPQ; changing it keeps the rows; PLAY uses it', async () => {
+  assert.equal(projectController.getGroovePpq().length, 32);
+  assert.throws(() => projectController.setGroovePpq(1, 50), /24, 48, 96 or 192/);
+  projectController.setGrooveRows(1, [7, 5]);
+  projectController.setGroovePpq(1, 48);
+  assert.deepEqual(projectController.getGrooves()[1], [7, 5], 'rows stay as typed');
+  assert.equal(projectController.getGroovePpq()[1], 48);
+  projectController.setGrooveRows(1, [13, 11]);
+  fakeTransport();
+  try {
+    clear();
+    projectController.setPatternLength(index, 16);
+    projectController.setDefaultGroove(1);
+    const times = (await play(new TrackerEngine(120), 0.6)).filter(([track]) => track === 0).map(([, , time]) => time);
+    assert.ok(Math.abs(times[1] - times[0] - 6.5 * TICK) < 1e-9, '0D at PPQ 48 = 6.5 M8 ticks');
+    assert.ok(Math.abs(times[2] - times[1] - 5.5 * TICK) < 1e-9, '0B at PPQ 48 = 5.5 M8 ticks (54% swing)');
+    const saved = structuredClone(projectController.getState());
+    projectController.importProjectJson(saved);
+    assert.equal(projectController.getGroovePpq()[1], 48, 'PPQ survives a reload');
+  } finally {
+    projectController.setDefaultGroove(0);
+    projectController.setGroovePpq(1, 24);
+    projectController.setGrooveRows(1, [6, 6]);
+    Object.assign(audioEngine, realEngine);
+  }
 });

@@ -121,12 +121,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
-  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows));
+  const [delayedSteps, setDelayedSteps] = useState(() => { const groove = trackerEngine.getGroove(); return grooveDelayedSteps(groove.rows, groove.ppq); });
   const [grooveOpen, setGrooveOpen] = useState(false);
   const [grooveId, setGrooveId] = useState(() => trackerEngine.getGroove().id);
-  useEffect(() => trackerEngine.subscribeGroove((id, rows) => {
+  useEffect(() => trackerEngine.subscribeGroove((id, rows, ppq) => {
     setGrooveId(id);
-    setDelayedSteps(grooveDelayedSteps(rows));
+    setDelayedSteps(grooveDelayedSteps(rows, ppq));
   }), []);
   // A stopped transport shows the song groove of whatever project is loaded.
   useEffect(() => projectController.subscribe(() => { if (!trackerEngine.isPlaying()) trackerEngine.refreshGroove(); }), []);

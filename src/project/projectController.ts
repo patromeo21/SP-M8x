@@ -9,7 +9,7 @@ import { UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
 import { condPercentToCha } from './condToCha';
-import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
+import { GROOVE_COUNT, isGroovePpq, isValidGroove, normalizeGroovePpq, normalizeGrooves, type GroovePpq } from '../tracker/grooves';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt } from '../tracker/timingGrid';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
@@ -248,6 +248,8 @@ export interface ProjectSettings {
   djFilterCut?: number;
   /** M8 grooves (Stage 6 step 3b-1): 32 lists of 1-16 rows of ticks (00 skips). Missing = all straight. */
   grooves?: number[][];
+  /** Groove parity part 3: each groove's PPQ (24, 48, 96 or 192); absent = all 24. */
+  groovePpq?: GroovePpq[];
   /** The song groove: what every track plays until a GGR (00-1F). Missing = 00. */
   defaultGroove?: number;
   /** Sidechain bus 1 (Stage 5 T5); missing or malformed loads the defaults (off). */
@@ -556,6 +558,11 @@ function migrateProject(state: ProjectState): boolean {
     const grooves = normalizeGrooves(state.settings.grooves);
     if (JSON.stringify(grooves) !== JSON.stringify(state.settings.grooves)) changed = true;
     state.settings.grooves = grooves;
+  }
+  if (state.settings.groovePpq !== undefined) {
+    const ppq = normalizeGroovePpq(state.settings.groovePpq);
+    if (JSON.stringify(ppq) !== JSON.stringify(state.settings.groovePpq)) changed = true;
+    state.settings.groovePpq = ppq;
   }
   const defaultGroove = state.settings.defaultGroove;
   if (defaultGroove !== undefined && (!Number.isInteger(defaultGroove) || defaultGroove < 0 || defaultGroove >= GROOVE_COUNT)) {
@@ -1106,6 +1113,23 @@ class ProjectController {
 
   public getDefaultGroove(): number {
     return this.state.settings.defaultGroove ?? 0;
+  }
+
+  /** Each groove's PPQ (groove parity part 3; 24 where none is saved). */
+  public getGroovePpq(): GroovePpq[] {
+    return normalizeGroovePpq(this.state.settings.groovePpq);
+  }
+
+  /** Sets one groove's PPQ. The rows stay as typed (owner plan: no automatic conversion). */
+  public setGroovePpq(id: number, ppq: number): void {
+    this.assertWritable();
+    if (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT) throw new RangeError('Grooves run 00-1F.');
+    if (!isGroovePpq(ppq)) throw new RangeError('PPQ is 24, 48, 96 or 192.');
+    const all = this.getGroovePpq();
+    if (all[id] === ppq) return;
+    all[id] = ppq;
+    this.state.settings.groovePpq = all;
+    this.notify(false);
   }
 
   /** Sets one groove's rows (step 3b-1; groove 00 editable since 2026-12-18, M8). A groove needs a step that takes time. */

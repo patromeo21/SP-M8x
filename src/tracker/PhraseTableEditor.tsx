@@ -21,7 +21,7 @@ import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
 import { trackerEngine } from './trackerEngine';
 import { clampMtt, MTT_EARLIEST, MTT_LATEST, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
-import { normalizeGrooves } from './grooves';
+import { normalizeGroovePpq, normalizeGrooves, positionsPerGrooveTick } from './grooves';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, showHelpMessage } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
@@ -335,6 +335,7 @@ export function PhraseTableEditor({
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
           songGroove={normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0]}
+          songGroovePpq={normalizeGroovePpq(state.settings.groovePpq)[state.settings.defaultGroove ?? 0]}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad}
@@ -358,12 +359,13 @@ export function PhraseTableEditor({
 }
 
 function PhraseRows({
-  pattern, patternIndex, trackIndex, slots, songGroove, activeStep, playing, delayedSteps,
+  pattern, patternIndex, trackIndex, slots, songGroove, songGroovePpq, activeStep, playing, delayedSteps,
   transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
   /** The song groove's rows (ticks), for the MTT range warning. */
   songGroove: readonly number[];
+  songGroovePpq: number;
   activeStep: number; playing: boolean; delayedSteps: readonly boolean[];
   transportBusy: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
@@ -425,7 +427,7 @@ function PhraseRows({
         const fx2 = normalizeVoiceFx(step.fx2);
         const fx3 = normalizePunchFx3(step.fx3);
         const microOffset = clampSubtickOffset(step.subTickOffset);
-        const rowUnits = (songGroove[index % songGroove.length] ?? 6) * MTT_PER_TICK;
+        const rowUnits = songGroove.length > 0 ? songGroove[index % songGroove.length] * positionsPerGrooveTick(songGroovePpq) : 6 * MTT_PER_TICK;
         // MTT works on any row with something in it (Stage 6 step 4): a hit, OFF, a bare note or FX.
         const rowUsed = Boolean(padId) || (typeof step.note === 'string' && step.note.trim() !== '' && step.note !== '---')
           || [step.fx, step.fx2, step.fx3].some((code) => typeof code === 'string' && code !== '');

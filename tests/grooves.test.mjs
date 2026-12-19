@@ -114,7 +114,7 @@ test('the song groove times every step; 00 rows are skipped; the click stays on 
   assert.equal(engine.getGroove().id, 2);
   projectController.setDefaultGroove(0);
   engine.refreshGroove();
-  assert.deepEqual(engine.getGroove(), { id: 0, rows: [6, 6] }, 'a stopped transport shows the song groove');
+  assert.deepEqual(engine.getGroove(), { id: 0, rows: [6, 6], ppq: 24 }, 'a stopped transport shows the song groove (and its PPQ since groove parity part 3)');
 });
 
 test('GGR switches every track from the next step; STOP goes back to the song groove', async () => {

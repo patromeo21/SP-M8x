@@ -3,7 +3,7 @@ import { audioEngine } from '../audio/audioEngine';
 import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode, RMX_TICKS_PER_STEP, type FxBus, type RmxMode } from '../fx/fxEngine';
 import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
-import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
+import { DEFAULT_GROOVE_PPQ, GROOVE_COUNT, groovePositions, isValidGroove, normalizeGroovePpq, positionsPerGrooveTick, STRAIGHT_GROOVE } from './grooves';
 import { clampMtt, heardTime, MTT_PER_STEP, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
 
 const LOOKAHEAD_SECONDS = 0.1;
@@ -185,7 +185,8 @@ export class TrackerEngine {
   /** Positions before each row of one pass, and the length of a whole pass. */
   private readonly groovePrefix = new Float64Array(17);
   private grooveCycle = 0;
-  private readonly grooveListeners = new Set<(id: number, rows: readonly number[]) => void>();
+  private readonly grooveListeners = new Set<(id: number, rows: readonly number[], ppq: number) => void>();
+  private groovePpq: number = DEFAULT_GROOVE_PPQ;
   private readonly positionBuffer: TransportPosition = { absoluteStep: 0, stepFraction: 0 };
   private metronomeEnabled = false;
   private metronomeVolume = 0.15;
@@ -255,16 +256,25 @@ export class TrackerEngine {
     return isValidGroove(rows) ? [...rows] : [...STRAIGHT_GROOVE];
   }
 
+  /** A groove's PPQ as saved (24 where a save has none; a straight fallback groove counts at 24). */
+  private savedGroovePpq(id: number): number {
+    const grooves = (projectController.getState().settings as { grooves?: unknown }).grooves;
+    if (!isValidGroove(Array.isArray(grooves) ? grooves[id] : undefined)) return DEFAULT_GROOVE_PPQ;
+    return normalizeGroovePpq((projectController.getState().settings as { groovePpq?: unknown }).groovePpq)[id] ?? DEFAULT_GROOVE_PPQ;
+  }
+
   private savedDefaultGroove(): number {
     const id = (projectController.getState().settings as { defaultGroove?: unknown }).defaultGroove;
     return typeof id === 'number' && Number.isInteger(id) && id >= 0 && id < GROOVE_COUNT ? id : 0;
   }
 
-  private loadGrooveRows(rows: number[]): void {
+  private loadGrooveRows(rows: number[], ppq: number = DEFAULT_GROOVE_PPQ): void {
     this.grooveRows = rows;
+    this.groovePpq = ppq;
+    const each = positionsPerGrooveTick(ppq);
     this.groovePrefix[0] = 0;
     for (let row = 0; row < rows.length; row++) {
-      this.groovePositions[row] = rows[row] * POSITIONS_PER_TICK;
+      this.groovePositions[row] = rows[row] * each;
       this.groovePrefix[row + 1] = this.groovePrefix[row] + this.groovePositions[row];
     }
     this.grooveCycle = this.groovePrefix[rows.length];
@@ -276,19 +286,20 @@ export class TrackerEngine {
    */
   private switchGroove(id: number, fromStep: number): void {
     const rows = this.savedGroove(id);
+    const ppq = this.savedGroovePpq(id);
     const keepTime = this.playing ? this.stepTime(fromStep) : 0;
     this.grooveId = id;
-    this.loadGrooveRows(rows);
+    this.loadGrooveRows(rows, ppq);
     if (this.playing) this.startTime = keepTime - this.elapsedAtStep(fromStep);
-    this.grooveListeners.forEach((listener) => listener(id, rows));
+    this.grooveListeners.forEach((listener) => listener(id, rows, ppq));
   }
 
   /** The groove playing now (the song groove until a GGR changes it). */
-  public getGroove(): { id: number; rows: readonly number[] } {
-    return { id: this.grooveId, rows: this.grooveRows };
+  public getGroove(): { id: number; rows: readonly number[]; ppq: number } {
+    return { id: this.grooveId, rows: this.grooveRows, ppq: this.groovePpq };
   }
 
-  public subscribeGroove(listener: (id: number, rows: readonly number[]) => void): () => void {
+  public subscribeGroove(listener: (id: number, rows: readonly number[], ppq: number) => void): () => void {
     this.grooveListeners.add(listener);
     return () => { this.grooveListeners.delete(listener); };
   }
@@ -803,8 +814,7 @@ export class TrackerEngine {
 
   /** A track's own clock for groove `id`, its count 0 at `origin`. */
   private makeTrackClock(id: number, origin: number): TrackClock {
-    const rows = this.savedGroove(id);
-    const positions = rows.map((ticks) => ticks * POSITIONS_PER_TICK);
+    const positions = groovePositions(this.savedGroove(id), this.savedGroovePpq(id));
     const prefix = [0];
     for (const length of positions) prefix.push(prefix[prefix.length - 1] + length);
     return { grooveId: id, positions, prefix, cycle: prefix[positions.length], origin, nextCount: 0 };
