@@ -781,7 +781,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'panel' ? (
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
-          <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo} />
+          <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo}
+            playing={playing || starting} onPlayStop={() => (playing || starting ? stopTransport() : startTransport())}
+            onOpenPhrase={() => setCurrentTab('phrase')} onOpenGroove={() => setGrooveOpen(true)}
+            canUndo={projectController.canUndo()} onUndo={handleUndo}
+            eraseHeld={liveEraseState.isEraseHeld}
+            onEraseHold={(held) => setLiveEraseState(held ? projectController.setLiveEraseHold(true, padBank.selectedPadId) : projectController.setLiveEraseHold(false))}
+            recQuant={recQuant} onRecQuant={(next) => { setRecQuant(next); saveRecQuant(next); }}
+            velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}
+            padBank={padBank} />
         ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}

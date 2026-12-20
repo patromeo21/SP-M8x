@@ -310,3 +310,7 @@
 .fx-panel .slider { position: relative; border-radius: 4px; background: #0b0d11; border: 1px solid #30353d; touch-action: none; cursor: ns-resize; }
 .fx-panel .slider .thumb { position: absolute; left: 2px; right: 2px; border-radius: 3px; background: linear-gradient(90deg, #cfd4dc 0%, #8f96a1 45%, #f0f2f5 50%, #7d8490 55%, #b9c0c9 100%); border: 1px solid #16181c; box-shadow: 0 2px 4px rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: #24201a; writing-mode: vertical-rl; }
 .fx-panel .slider .mark { position: absolute; left: 0; right: 0; font-size: 7px; text-align: center; color: #8f96a3; }
+/* 2b: typing a BPM on the LED (hold the LED) */
+.fx-panel .led-type { width: 86px; background: transparent; border: 0; border-bottom: 1px solid var(--red); outline: none; text-align: center;
+  font-family: var(--font-led); font-size: 24px; color: var(--red); text-shadow: 0 0 6px var(--red-glow); }
+.fx-panel .btn:disabled { opacity: .45; cursor: default; }

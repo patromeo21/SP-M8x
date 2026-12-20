@@ -6,10 +6,21 @@
  * The panel is drawn at 1080 x 740 and scaled to fit, so every v5 size stays exact.
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { projectController, type PhraseLength } from '../project/projectController';
+import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
+import type { VelocityMode } from '../tracker/recordVelocity';
+import { ResamplePanel } from '../sampler/ResamplePanel';
+import { EVEN_SLICE_COUNTS } from '../sampler/sliceEdit';
+import type { PadBankApi } from '../sampler/usePadBank';
 import './panel.css';
 
 const PANEL_W = 1080;
 const PANEL_H = 740;
+
+const PHRASE_LENGTHS: readonly PhraseLength[] = [16, 32, 48, 64];
+/** CHOP counts the jog picks from (even slices, up to every pad). */
+const CHOP_COUNTS = EVEN_SLICE_COUNTS.filter((count) => count <= 64);
+const quantLabel = (q: RecQuant) => (q === 'off' ? 'OFF' : q);
 
 const slots = (count: number, key: string) => Array.from({ length: count }, (_, index) => <span key={`${key}${index}`} className="slot" aria-hidden="true" />);
 
@@ -19,51 +30,94 @@ function ledBpm(bpm: number): string {
 }
 
 /**
- * JOG / VALUE: drag up for coarse steps (1 BPM), sideways for fine (0.1 BPM); faster drags move
- * further (owner 2026-12-15: hardware-style knobs with drag-velocity acceleration).
+ * JOG / VALUE turns whatever the LED shows (owner 2026-12-20): BPM by default (drag up = 1 BPM,
+ * sideways = 0.1), or one step through a list while LENGTH is held or CHOP is picking a count.
+ * Calibrated so a whole range needs no more than a turn or so: a few px per step, and faster drags
+ * move further (drag-velocity acceleration, owner 2026-12-15).
  */
-function useJog(value: number, onChange: (next: number) => void) {
-  const drag = useRef<{ x: number; y: number; t: number; value: number; moved: number } | null>(null);
+function useJog(onSteps: (steps: number, fine: boolean, accel: number) => void, pxPerStep: number) {
+  const drag = useRef<{ x: number; y: number; t: number; moved: number } | null>(null);
   const [angle, setAngle] = useState(0);
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, y: event.clientY, t: event.timeStamp, value, moved: 0 };
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already gone */ }
+    drag.current = { x: event.clientX, y: event.clientY, t: event.timeStamp, moved: 0 };
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d) return;
     const dx = event.clientX - d.x;
     const dy = d.y - event.clientY;
-    const dt = Math.max(1, event.timeStamp - d.t);
     const fine = Math.abs(dx) > Math.abs(dy);
     const distance = fine ? dx : dy;
-    const speed = Math.abs(distance) / dt; // px per ms
-    const accel = speed > 1.2 ? 4 : speed > 0.5 ? 2 : 1;
-    const PX_PER_STEP = 6;
-    const steps = Math.trunc((d.moved + distance) / PX_PER_STEP);
-    if (steps === 0) return;
-    d.moved = d.moved + distance - steps * PX_PER_STEP;
+    const speed = Math.abs(distance) / Math.max(1, event.timeStamp - d.t); // px per ms
+    const accel = speed > 1.4 ? 5 : speed > 0.6 ? 2 : 1;
+    const steps = Math.trunc((d.moved + distance) / pxPerStep);
     d.x = event.clientX;
     d.y = event.clientY;
     d.t = event.timeStamp;
-    const next = Math.round((d.value + steps * (fine ? 0.1 : 1) * accel) * 10) / 10;
-    d.value = next;
-    setAngle((a) => a + steps * (fine ? 4 : 12));
-    onChange(next);
+    if (steps === 0) { d.moved += distance; return; }
+    d.moved = d.moved + distance - steps * pxPerStep;
+    setAngle((value) => value + steps * 10);
+    onSteps(steps, fine, accel);
   };
   const end = () => { drag.current = null; };
   return { angle, handlers: { onPointerDown, onPointerMove, onPointerUp: end, onPointerCancel: end } };
 }
 
-export function MainPanel({ bpm, onBpmChange, onTapTempo }: {
+export interface PanelControls {
   bpm: number;
   onBpmChange: (bpm: number) => void;
   onTapTempo: () => void;
-}) {
+  playing: boolean;
+  onPlayStop: () => void;
+  onOpenPhrase: () => void;
+  onOpenGroove: () => void;
+  canUndo: boolean;
+  onUndo: () => void;
+  eraseHeld: boolean;
+  onEraseHold: (held: boolean) => void;
+  recQuant: RecQuant;
+  onRecQuant: (next: RecQuant) => void;
+  velMode: VelocityMode;
+  onVelMode: (next: VelocityMode) => void;
+  padBank: PadBankApi;
+}
+
+export function MainPanel(props: PanelControls) {
+  const { bpm, onBpmChange, onTapTempo, padBank } = props;
   const host = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [tapLit, setTapLit] = useState(false);
-  const jog = useJog(bpm, onBpmChange);
+  // What the LED and jog are on: BPM, the phrase length (LENGTH held), or a CHOP count being picked.
+  const [mode, setMode] = useState<'bpm' | 'length' | 'chop'>('bpm');
+  const [chopIndex, setChopIndex] = useState(() => CHOP_COUNTS.indexOf(16));
+  const [message, setMessage] = useState('');
+  const [typing, setTyping] = useState<string | null>(null);
+  const [resampleOpen, setResampleOpen] = useState(false);
+  const holdTimer = useRef<number | null>(null);
+  const patternIndex = projectController.getState().settings.activePatternIndex;
+  const phraseLength = projectController.getState().tracker.patterns[patternIndex]?.length ?? 16;
+  const pad = padBank.selectedPad;
+  const padSli = Boolean(projectController.getState().sampler.pads[pad.id]?.sliActive);
+
+  const jog = useJog((steps, fine, accel) => {
+    if (mode === 'length') {
+      if (props.playing) { setMessage('STOP FIRST'); return; }
+      // Read the length live: several jog steps can land before the panel redraws.
+      const index = projectController.getState().settings.activePatternIndex;
+      const length = projectController.getState().tracker.patterns[index]?.length ?? 16;
+      const at = PHRASE_LENGTHS.indexOf(length as PhraseLength);
+      const next = PHRASE_LENGTHS[Math.max(0, Math.min(PHRASE_LENGTHS.length - 1, at + Math.sign(steps)))];
+      if (next !== length) projectController.setPatternLength(index, next);
+      return;
+    }
+    if (mode === 'chop') {
+      setChopIndex((at) => Math.max(0, Math.min(CHOP_COUNTS.length - 1, at + Math.sign(steps))));
+      return;
+    }
+    const live = projectController.getState().settings.bpm;
+    onBpmChange(Math.round((live + steps * (fine ? 0.1 : 1) * accel) * 10) / 10);
+  }, mode === 'bpm' ? 5 : 14);
 
   useEffect(() => {
     const element = host.current;
@@ -74,6 +128,54 @@ export function MainPanel({ bpm, onBpmChange, onTapTempo }: {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  const ledValue = mode === 'length' ? String(phraseLength) : mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
+  const ledSub = message || (mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : 'BPM / VALUE');
+  useEffect(() => {
+    if (!message) return undefined;
+    const timer = window.setTimeout(() => setMessage(''), 1400);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  // Hold the LED to type a BPM (owner 2026-12-20).
+  const ledDown = () => {
+    if (mode !== 'bpm') return;
+    holdTimer.current = window.setTimeout(() => setTyping(ledBpm(bpm)), 450);
+  };
+  const ledUp = () => { if (holdTimer.current !== null) window.clearTimeout(holdTimer.current); holdTimer.current = null; };
+  const commitTyping = () => {
+    if (typing === null) return;
+    const value = Number(typing.trim());
+    if (typing.trim() && Number.isFinite(value)) onBpmChange(value);
+    setTyping(null);
+  };
+
+  const setTrigger = (triggerMode: 'one-shot' | 'gate' | 'legato') => {
+    if (pad.buffer) padBank.updatePad(pad.id, { triggerMode });
+  };
+  const toggleSlice = () => {
+    if (!pad.buffer) { setMessage('NO SAMPLE'); return; }
+    const on = !padSli;
+    projectController.updatePadMetadata(pad.id, { sliActive: on });
+    if (on) {
+      if (padBank.padPlayMode !== 'BANK_64') padBank.setPadPlayMode('BANK_64');
+      if (pad.sliceMarkers.length < 2) void padBank.generateSliceMarkers(pad.id, 16).catch(() => setMessage('SLICE FAILED'));
+    }
+  };
+  const chop = () => {
+    if (!pad.buffer || !pad.sampleKey) { setMessage('NO SAMPLE'); return; }
+    if (mode !== 'chop') { setMode('chop'); return; }
+    const count = CHOP_COUNTS[chopIndex];
+    setMode('bpm');
+    const bank = pad.id[0] as 'A' | 'B' | 'C' | 'D';
+    padBank.chopToBank(pad.id, bank, count)
+      .then(() => setMessage(`CHOP ${count}`))
+      .catch((error: unknown) => setMessage(error instanceof Error && /empty pads/.test(error.message) ? 'NO ROOM' : 'CHOP FAILED'));
+  };
+  const nextQuant = () => {
+    const at = REC_QUANT_OPTIONS.indexOf(props.recQuant);
+    props.onRecQuant(REC_QUANT_OPTIONS[(at + 1) % REC_QUANT_OPTIONS.length]);
+  };
 
   const tap = () => {
     onTapTempo();
@@ -96,8 +198,15 @@ export function MainPanel({ bpm, onBpmChange, onTapTempo }: {
 
             <div className="top-center">
               <div className="bezel"><div className="halo"><div className="led-glass">
-                <div className="led-readout" role="status" aria-label={`Tempo ${ledBpm(bpm)} BPM`}>{ledBpm(bpm)}</div>
-                <div className="led-sub">BPM / VALUE</div>
+                {typing !== null ? (
+                  <input className="led-type" aria-label="Type a BPM" inputMode="decimal" autoFocus value={typing}
+                    onChange={(event) => setTyping(event.target.value)} onBlur={commitTyping}
+                    onKeyDown={(event) => { if (event.key === 'Enter') commitTyping(); if (event.key === 'Escape') setTyping(null); }} />
+                ) : (
+                  <div className="led-readout" role="status" aria-label={`${ledSub} ${ledValue}`} title="Hold to type a BPM"
+                    onPointerDown={ledDown} onPointerUp={ledUp} onPointerLeave={ledUp} onPointerCancel={ledUp}>{ledValue}</div>
+                )}
+                <div className="led-sub">{ledSub}</div>
               </div></div></div>
               <div className="center-low">
                 <div className="led-circle-wrap" style={{ gap: 3 }}>
@@ -119,14 +228,36 @@ export function MainPanel({ bpm, onBpmChange, onTapTempo }: {
             <div className="top-right">
               <div className="brand-row"><span className="brand-main">SP-M8x</span></div>
               <div className="bay">
-                <div className="bay-title"><span>SEQUENCER</span></div>
-                <div className="g4">{slots(4, 's')}</div>
+                <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
+                <div className="g4">
+                  <button type="button" className="btn icy" onClick={props.onOpenPhrase}>PHRASE</button>
+                  <button type="button" className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
+                    onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
+                  <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
+                  <button type="button" className={`btn green ${props.playing ? 'active' : ''}`} onClick={props.onPlayStop}>PLAY /<br />STOP</button>
+                </div>
               </div>
-              <div className="g4">{slots(4, 'e')}</div>
+              <div className="g4">
+                <button type="button" className={`btn ${props.eraseHeld ? 'active' : ''}`} title="Hold to erase"
+                  onPointerDown={() => props.onEraseHold(true)} onPointerUp={() => props.onEraseHold(false)} onPointerCancel={() => props.onEraseHold(false)}>ERASE</button>
+                <button type="button" className={`btn pink ${padSli ? 'active' : ''}`} onClick={toggleSlice}>SLICE</button>
+                <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
+                <button type="button" className="btn red" onClick={() => setResampleOpen(true)}>RESAMPLE</button>
+              </div>
               <div className="bay">
-                <div className="bay-title"><span>PAD / REC</span></div>
-                <div className="g3" style={{ marginBottom: 5 }}>{slots(3, 'r')}</div>
-                <div className="g5">{slots(5, 'm')}</div>
+                <div className="bay-title"><span>PAD / REC</span><span>PAD {pad.id}</span></div>
+                <div className="g3" style={{ marginBottom: 5 }}>
+                  <button type="button" className="btn icy" onClick={nextQuant}>REC QUANT<br />{quantLabel(props.recQuant)}</button>
+                  <button type="button" className={`btn ${props.velMode === 'zone' ? 'active' : ''}`} onClick={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}>VEL<br />{props.velMode === 'zone' ? 'ZONE' : 'FIXED'}</button>
+                  {slots(1, 'bpm')}
+                </div>
+                <div className="g5">
+                  <button type="button" className={`btn pink ${pad.triggerMode === 'one-shot' ? 'active' : ''}`} onClick={() => setTrigger('one-shot')}>1-SHOT</button>
+                  <button type="button" className={`btn pink ${pad.triggerMode === 'gate' ? 'active' : ''}`} onClick={() => setTrigger('gate')}>GATE</button>
+                  <button type="button" className={`btn pink ${pad.triggerMode === 'legato' ? 'active' : ''}`} onClick={() => setTrigger('legato')}>LEGATO</button>
+                  {slots(1, 'chrom')}
+                  <button type="button" className={`btn red ${mode === 'chop' ? 'active' : ''}`} onClick={chop}>CHOP</button>
+                </div>
               </div>
             </div>
           </section>
@@ -147,6 +278,11 @@ export function MainPanel({ bpm, onBpmChange, onTapTempo }: {
           </section>
         </div>
       </div>
+      {resampleOpen && (
+        <ResamplePanel selectedPadId={pad.id} getPadSettings={padBank.getPadSettings} onChopToEmptyPads={padBank.chopToBank}
+          onLoadSample={(padId, buffer, name, audio, options) => { padBank.loadSample(padId, buffer, name, audio, options); projectController.resetPadAdsr(padId, 'manual-reset'); }}
+          storageReady={padBank.storageReady} onClose={() => setResampleOpen(false)} />
+      )}
     </div>
   );
 }
