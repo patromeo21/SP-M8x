@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { projectController, type PhraseLength } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
+import { PanelFxBay } from './PanelFxBay';
 import { usePerformanceMutes } from '../components/MuteSolo';
 import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
 import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
@@ -318,7 +319,7 @@ export function MainPanel(props: PanelControls) {
 
           <section className="bottom-section">
             <div className="bottom-left">
-              <div className="bay fx-bay"><div className="bay-title"><span>EFFECTS</span></div></div>
+              <PanelFxBay />
             </div>
             <div className="bottom-right">
               <div className="pad-zone">

@@ -22,12 +22,12 @@ import {
   type RmxMode,
 } from './fxEngine';
 
-type Trigger = MacroFx | 'rmx' | 'tape';
-type ControlEffect = Exclude<MacroFx, 'mute'>;
+export type Trigger = MacroFx | 'rmx' | 'tape';
+export type ControlEffect = Exclude<MacroFx, 'mute'>;
 type Held = { bus: FxBus; effect: Trigger; amount: number; order: number; ready: boolean };
 type PendingControl = { effect: ControlEffect; slot: MacroFxControl; value: number };
 
-const triggers: { effect: Trigger; label: string }[] = [
+export const triggers: { effect: Trigger; label: string }[] = [
   { effect: 'filterDrive', label: 'DJ FILTER' },
   // DJFX LOOPER (SP-404's name; was RMX until 2026-12-14, when RMX became the M8 re-sync command). Live-only.
   { effect: 'rmx', label: 'DJFX LOOPER' },
@@ -38,8 +38,8 @@ const triggers: { effect: Trigger; label: string }[] = [
   { effect: 'tape', label: 'TAPE STOP' },
 ];
 const buses: FxBus[] = ['A', 'B', 'MST'];
-const rmxModeLabel = (mode: RmxMode): string => (typeof mode === 'number' ? String(mode) : mode);
-const rmxModeHelp = (mode: RmxMode): string => {
+export const rmxModeLabel = (mode: RmxMode): string => (typeof mode === 'number' ? String(mode) : mode);
+export const rmxModeHelp = (mode: RmxMode): string => {
   if (mode === 1) return '1 step loop';
   if (mode === 2) return '2 step loop';
   if (mode === 4) return '4 step loop';
@@ -49,8 +49,8 @@ const rmxModeHelp = (mode: RmxMode): string => {
   return 'shuffle: ticks 0 and 5 (long-short)';
 };
 const macroEffects: MacroFx[] = ['filterDrive', 'lofi', 'chorus', 'mute'];
-const controlEffects: ControlEffect[] = ['filterDrive', 'lofi', 'chorus'];
-const controlLabels: Record<ControlEffect, [string, string, string]> = {
+export const controlEffects: ControlEffect[] = ['filterDrive', 'lofi', 'chorus'];
+export const controlLabels: Record<ControlEffect, [string, string, string]> = {
   filterDrive: ['RES', 'GLIDE', 'TYPE'],
   lofi: ['BITS', 'RATE*', 'TONE'],
   chorus: ['RATE', 'MIX', 'WIDTH'],
@@ -65,7 +65,7 @@ function copyControls(controls: MacroFxControls): MacroFxControls {
 }
 
 /** CTRL readout: DJ FILTER GLIDE in seconds and TYPE by name; the rest in %. */
-function controlReadout(effect: ControlEffect, slot: MacroFxControl, value: number): string {
+export function controlReadout(effect: ControlEffect, slot: MacroFxControl, value: number): string {
   if (effect === 'filterDrive' && slot === 2) return `${djFilterGlide(value).toFixed(2)} s`;
   if (effect === 'filterDrive' && slot === 3) return DJ_FILTER_TYPE_LABELS[djFilterType(value)];
   return percentUnit(Math.round(value * 255), 255);
@@ -75,7 +75,11 @@ function controlKey(effect: ControlEffect, slot: MacroFxControl): string {
   return `${effect}:${slot}`;
 }
 
-export function FxStrip() {
+/**
+ * The punch-in FX logic (bus, held effects, CTRL 1-3, DJFX LOOPER length), shared by the SAMPLER
+ * dock (FxStrip) and the main panel's EFFECTS bay (2d, 2026-12-20). Mount one user at a time.
+ */
+export function usePunchInFx() {
   const [bus, setBus] = useState<FxBus>('MST');
   const [controlEffect, setControlEffect] = useState<ControlEffect>('filterDrive');
   const [length, setLength] = useState<RmxMode>(1);
@@ -297,6 +301,87 @@ export function FxStrip() {
     scheduleApply(0.01);
   };
 
+  const triggerDown = (effect: Trigger, event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    if (effect === 'filterDrive' || effect === 'lofi' || effect === 'chorus') {
+      selectControlEffect(effect);
+    }
+    if (pointers.current.has(event.pointerId)) return;
+    if (effect === 'rmx' && [...pointers.current.values()].some((held) => held.effect === 'rmx')) return;
+    if (effect === 'tape' && [...pointers.current.values()].some((held) => held.effect === 'tape')) return;
+
+    if (effect === 'rmx' && !trackerEngine.startRmx(bus, length)) {
+      setError('PRESS PLAY FOR DJFX LOOPER');
+      return;
+    }
+
+    const pointerId = event.pointerId;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const held: Held = {
+      bus,
+      effect,
+      amount: effect === 'mute' ? 255 : mapMacroFxAmount(event.clientX, bounds.left, bounds.width),
+      order: ++nextOrder.current,
+      ready: effect === 'rmx' || Boolean(audioEngine.getContext()),
+    };
+    pointers.current.set(event.pointerId, held);
+    refreshPressed();
+    setError('');
+    scheduleApply(0.01);
+    if (effect === 'tape' && held.ready) audioEngine.engageTapeStop(held.bus, held.amount / 255);
+
+    if (effect === 'rmx') return;
+    const currentGeneration = generation.current;
+    void audioEngine.initialize().then(() => {
+      if (
+        currentGeneration !== generation.current ||
+        pointers.current.get(pointerId) !== held
+      ) return;
+      const engageTape = effect === 'tape' && !held.ready;
+      held.ready = true;
+      if (engageTape) audioEngine.engageTapeStop(held.bus, held.amount / 255);
+      refreshPressed();
+      scheduleApply(0.01);
+    }).catch((failure: unknown) => {
+      console.error('[SP-M8x] Could not activate macro FX:', failure);
+      if (pointers.current.get(pointerId) === held) {
+        pointers.current.delete(pointerId);
+        refreshPressed();
+        scheduleApply(0.05);
+        setError('MACRO FX UNAVAILABLE');
+      }
+    });
+  };
+
+  const triggerMove = (effect: Trigger, event: ReactPointerEvent<HTMLButtonElement>) => {
+    const held = pointers.current.get(event.pointerId);
+    if (held && held.effect === effect) updateAmount(event, held);
+  };
+
+  const triggerRef = (effect: Trigger) => (element: HTMLButtonElement | null) => {
+    if (element) buttonRefs.current.set(effect, element);
+    else buttonRefs.current.delete(effect);
+  };
+
+  /** CTRL n of the effect: the value being dragged, or the saved one. */
+  const controlValue = (effect: ControlEffect, slot: MacroFxControl): number =>
+    controlDrafts.current.get(controlKey(effect, slot)) ?? projectController.getMacroFxControls()[effect][slot - 1];
+
+  return {
+    bus, moveBus, controlEffect, selectControlEffect, length, setLength, pressed, error, controlRevision,
+    controlValue, queueControlChange, finishControlChange, resetControl,
+    triggerDown, triggerMove, triggerEnd: end, triggerRef,
+  };
+}
+
+export function FxStrip() {
+  const {
+    bus, moveBus, controlEffect, selectControlEffect, length, setLength, pressed, error, controlRevision,
+    controlValue, queueControlChange, finishControlChange, resetControl,
+    triggerDown, triggerMove, triggerEnd, triggerRef,
+  } = usePunchInFx();
+
   return (
     <div className="macro-dock" aria-label="Performance macro dock">
       <div className="macro-presets-overlay">
@@ -318,9 +403,7 @@ export function FxStrip() {
           <div className="macro-ctrl-values" aria-label={`${controlEffect} CTRL 1 through 3`}>
             {([1, 2, 3] as const).map((slot) => {
               const label = controlLabels[controlEffect][slot - 1];
-              const saved = projectController.getMacroFxControls()[controlEffect][slot - 1];
-              const key = controlKey(controlEffect, slot);
-              const value = controlDrafts.current.get(key) ?? saved;
+              const value = controlValue(controlEffect, slot);
               const inactive = controlEffect === 'lofi' && slot === 2;
               const readOnly = projectController.isReadOnly();
               const disabled = inactive || readOnly;
@@ -382,73 +465,16 @@ export function FxStrip() {
           <button
             type="button"
             key={effect}
-            ref={(element) => {
-              if (element) buttonRefs.current.set(effect, element);
-              else buttonRefs.current.delete(effect);
-            }}
+            ref={triggerRef(effect)}
             aria-label={`${label} punch-in`}
             aria-pressed={pressed.some((held) => held.bus === bus && held.effect === effect)}
             data-control-selected={effect === controlEffect ? 'true' : undefined}
             className="macro-trigger"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              if (effect === 'filterDrive' || effect === 'lofi' || effect === 'chorus') {
-                selectControlEffect(effect);
-              }
-              if (pointers.current.has(event.pointerId)) return;
-              if (effect === 'rmx' && [...pointers.current.values()].some((held) => held.effect === 'rmx')) return;
-              if (effect === 'tape' && [...pointers.current.values()].some((held) => held.effect === 'tape')) return;
-
-              if (effect === 'rmx' && !trackerEngine.startRmx(bus, length)) {
-                setError('START PLAYBACK BEFORE RMX');
-                return;
-              }
-
-              const pointerId = event.pointerId;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              const bounds = event.currentTarget.getBoundingClientRect();
-              const held: Held = {
-                bus,
-                effect,
-                amount: effect === 'mute' ? 255 : mapMacroFxAmount(event.clientX, bounds.left, bounds.width),
-                order: ++nextOrder.current,
-                ready: effect === 'rmx' || Boolean(audioEngine.getContext()),
-              };
-              pointers.current.set(event.pointerId, held);
-              refreshPressed();
-              setError('');
-              scheduleApply(0.01);
-              if (effect === 'tape' && held.ready) audioEngine.engageTapeStop(held.bus, held.amount / 255);
-
-              if (effect === 'rmx') return;
-              const currentGeneration = generation.current;
-              void audioEngine.initialize().then(() => {
-                if (
-                  currentGeneration !== generation.current ||
-                  pointers.current.get(pointerId) !== held
-                ) return;
-                const engageTape = effect === 'tape' && !held.ready;
-                held.ready = true;
-                if (engageTape) audioEngine.engageTapeStop(held.bus, held.amount / 255);
-                refreshPressed();
-                scheduleApply(0.01);
-              }).catch((failure: unknown) => {
-                console.error('[SP-M8x] Could not activate macro FX:', failure);
-                if (pointers.current.get(pointerId) === held) {
-                  pointers.current.delete(pointerId);
-                  refreshPressed();
-                  scheduleApply(0.05);
-                  setError('MACRO FX UNAVAILABLE');
-                }
-              });
-            }}
-            onPointerMove={(event) => {
-              const held = pointers.current.get(event.pointerId);
-              if (held && held.effect === effect) updateAmount(event, held);
-            }}
-            onPointerUp={(event) => end(event.pointerId)}
-            onPointerCancel={(event) => end(event.pointerId)}
-            onLostPointerCapture={(event) => end(event.pointerId)}
+            onPointerDown={(event) => triggerDown(effect, event)}
+            onPointerMove={(event) => triggerMove(effect, event)}
+            onPointerUp={(event) => triggerEnd(event.pointerId)}
+            onPointerCancel={(event) => triggerEnd(event.pointerId)}
+            onLostPointerCapture={(event) => triggerEnd(event.pointerId)}
             onClick={() => {
               if (effect === 'filterDrive' || effect === 'lofi' || effect === 'chorus') {
                 selectControlEffect(effect);

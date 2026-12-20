@@ -314,3 +314,18 @@
 .fx-panel .led-type { width: 86px; background: transparent; border: 0; border-bottom: 1px solid var(--red); outline: none; text-align: center;
   font-family: var(--font-led); font-size: 24px; color: var(--red); text-shadow: 0 0 6px var(--red-glow); }
 .fx-panel .btn:disabled { opacity: .45; cursor: default; }
+
+/* 2d EFFECTS bay (2026-12-20): bus keys + CTRL 1-3 (or LOOPER length), six punch-in keys. */
+.fx-panel .fx-bay .bay-title .fx-error { color: var(--red); }
+.fx-panel .fx-top { display: grid; grid-template-columns: 44px 1fr; gap: 8px; align-items: center; margin-bottom: 6px; min-height: 84px; }
+.fx-panel .fx-bus { display: grid; gap: 4px; }
+.fx-panel .fx-bus .btn { min-height: 24px; }
+.fx-panel .fx-looper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.fx-panel .fx-bay .knob-row { margin-bottom: 0; }
+.fx-panel .knob-unit.is-active .knob-cap { box-shadow: 0 0 10px var(--amber-glow), 0 4px 8px rgba(0,0,0,0.68); }
+.fx-panel .knob-unit.is-disabled { opacity: 0.4; }
+.fx-panel .knob-sub { font-size: 6.5px; color: #9aa2ad; }
+.fx-panel .knob-read { font-family: var(--font-lcd); font-size: 8px; color: var(--amber); letter-spacing: 0; text-transform: none; }
+.fx-panel .fx-keys .btn { min-height: 34px; overflow: hidden; }
+.fx-panel .fx-key.sel { outline: 1.5px solid var(--amber); outline-offset: 1px; }
+.fx-panel .fx-key::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: var(--macro-fill, 0%); background: var(--amber); box-shadow: 0 0 6px var(--amber-glow); }
