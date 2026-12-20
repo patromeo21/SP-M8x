@@ -5,10 +5,11 @@
  * it has a function behind it ("no data, no control"), and empty places stay free for keys added later.
  * The panel is drawn at 1080 x 740 and scaled to fit, so every v5 size stays exact.
  */
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { projectController, type PhraseLength } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
 import { PanelFxBay } from './PanelFxBay';
+import { MenuFrame, type MenuPage } from './MenuFrame';
 import { PadBankManager } from '../sampler/PadBankManager';
 import { useSliPads } from '../sampler/useSliPads';
 import { usePerformanceMutes } from '../components/MuteSolo';
@@ -135,7 +136,6 @@ export interface PanelControls {
   onPlayStop: () => void;
   onOpenPhrase: () => void;
   onOpenGroove: () => void;
-  onOpenMixer: () => void;
   canUndo: boolean;
   onUndo: () => void;
   eraseHeld: boolean;
@@ -149,6 +149,11 @@ export interface PanelControls {
   padBank: PadBankApi;
   /** The app's recording-aware pad trigger (records live hits, live erase, CALIBRATE taps). */
   triggerPad: PadBankApi['triggerPad'];
+  /** PHRASE REC arm (the utility strip's ● REC), for the MENU footer. */
+  armed: boolean;
+  onToggleArm: () => void;
+  /** The existing views shown inside the MENU frame (step 3a). */
+  renderMenuPage: (page: MenuPage) => ReactNode;
 }
 
 export function MainPanel(props: PanelControls) {
@@ -161,6 +166,15 @@ export function MainPanel(props: PanelControls) {
   const [mode, setMode] = useState<'bpm' | 'length' | 'chop'>('bpm');
   const [chopIndex, setChopIndex] = useState(() => CHOP_COUNTS.indexOf(16));
   const [message, setMessage] = useState('');
+  // MENU (step 3a): the page open in the full-screen MENU frame, or null when the panel shows.
+  const [menuPage, setMenuPage] = useState<MenuPage | null>(null);
+  const lastMenuPage = useRef<MenuPage>('table');
+  const openMenu = (page: MenuPage) => {
+    // GROOVE keeps its own window for now (its MENU page comes with step 5).
+    if (page === 'groove') { props.onOpenGroove(); return; }
+    lastMenuPage.current = page;
+    setMenuPage(page);
+  };
   const sli = useSliPads(padBank, props.triggerPad);
   const snapHold = useRef<{ timer: number; reverted: boolean } | null>(null);
   const snapLastTap = useRef(0);
@@ -301,6 +315,17 @@ export function MainPanel(props: PanelControls) {
     window.setTimeout(() => setTapLit(false), 90);
   };
 
+  const padGrid = (
+    <PadBankManager look="panel" slots={padBank.slots} activeBank={padBank.activeBank} selectedPadId={padBank.selectedPadId}
+      padPlayMode={padBank.padPlayMode} chromaticRootOffset={padBank.chromaticRootOffset}
+      setPadPlayMode={sli.handleSetPadPlayMode} setChromaticRootOffset={padBank.setChromaticRootOffset}
+      triggerPad={sli.handleTriggerPad} deletePads={padBank.deletePads} copyPad={padBank.copyPad}
+      storageReady={padBank.storageReady} updatePad={padBank.updatePad}
+      sliActive={sliShown} setSliActive={sli.handleSetSliActive}
+      sliceNotes={sli.selectedPadSliceNotes} setSliceNotes={sli.setSliceNotes}
+      slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad} />
+  );
+
   return (
     <div ref={host} className="fx-panel" aria-label="Main panel">
       <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
@@ -312,7 +337,7 @@ export function MainPanel(props: PanelControls) {
             <div className="bay lcd-bay">
               <div className="bay-title"><span>DISPLAY</span></div>
               <div className="lcd-bezel"><div className="lcd-screen" aria-hidden="true" /></div>
-              <div className="q-row">{slots(3, 'q')}<div className="q-btns">{slots(3, 'qb')}</div></div>
+              <div className="q-row">{slots(3, 'q')}<div className="q-btns">{slots(3, 'qb')}<button type="button" className={`btn ${menuPage ? 'active' : ''}`} onClick={() => openMenu(lastMenuPage.current)}>MENU</button></div></div>
             </div>
 
             <div className="top-center">
@@ -381,7 +406,7 @@ export function MainPanel(props: PanelControls) {
             </div>
           </section>
 
-          <QuickStrip onOpenMixer={props.onOpenMixer} />
+          <QuickStrip onOpenMixer={() => openMenu('mixer')} />
 
           <section className="bottom-section">
             <div className="bottom-left">
@@ -399,14 +424,7 @@ export function MainPanel(props: PanelControls) {
                     SNAP<br /><span className="snap-sub">HOLD = REVERT</span>
                   </button>
                 </div>
-                <PadBankManager look="panel" slots={padBank.slots} activeBank={padBank.activeBank} selectedPadId={padBank.selectedPadId}
-                  padPlayMode={padBank.padPlayMode} chromaticRootOffset={padBank.chromaticRootOffset}
-                  setPadPlayMode={sli.handleSetPadPlayMode} setChromaticRootOffset={padBank.setChromaticRootOffset}
-                  triggerPad={sli.handleTriggerPad} deletePads={padBank.deletePads} copyPad={padBank.copyPad}
-                  storageReady={padBank.storageReady} updatePad={padBank.updatePad}
-                  sliActive={sliShown} setSliActive={sli.handleSetSliActive}
-                  sliceNotes={sli.selectedPadSliceNotes} setSliceNotes={sli.setSliceNotes}
-                  slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad} />
+                {padGrid}
               </div>
               <div className="utility-strip">
                 <button type="button" className="btn icy" onClick={props.onOpenPhrase}>PHRASE<br />▸</button>
@@ -422,6 +440,14 @@ export function MainPanel(props: PanelControls) {
           </section>
         </div>
       </div>
+      {menuPage && (
+        <MenuFrame page={menuPage} onPage={openMenu} onExit={() => setMenuPage(null)} body={props.renderMenuPage(menuPage)}
+          ledValue={ledBpm(bpm)} ledLabel="BPM" playing={props.playing} onPlayStop={props.onPlayStop}
+          armed={props.armed} onToggleArm={props.onToggleArm}
+          recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
+          velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}
+          snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid} />
+      )}
       {resampleOpen && (
         <ResamplePanel selectedPadId={pad.id} getPadSettings={padBank.getPadSettings} onChopToEmptyPads={padBank.chopToBank}
           onLoadSample={(padId, buffer, name, audio, options) => { padBank.loadSample(padId, buffer, name, audio, options); projectController.resetPadAdsr(padId, 'manual-reset'); }}

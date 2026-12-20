@@ -392,3 +392,43 @@
 .fx-panel .chassis.is-portrait .strip { grid-template-columns: repeat(8, minmax(0, 1fr)) 76px; gap: 4px; padding: 5px 6px; }
 .fx-panel .chassis.is-portrait .tk .sel-key .row { flex-direction: column; gap: 1px; line-height: 1; }
 .fx-panel .chassis.is-portrait .tk .hx { margin-left: 0; }
+
+/* ===== CSS step 3a: MENU frame, ported from the kept MENU 01-04 mock-ups (Orbitron -> --font-led) ===== */
+.fx-panel .q-btns { grid-template-columns: repeat(4, 1fr); }
+.fx-panel .q-row { grid-template-columns: repeat(3, 1fr) 1.45fr; }
+.fx-panel .menu { position: absolute; inset: 0; padding: 14px 16px 16px; border-radius: 16px; z-index: 40; display: none;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,0.032) 0px, rgba(255,255,255,0.032) 1px, rgba(0,0,0,0.025) 1px, rgba(0,0,0,0.025) 3px), linear-gradient(158deg, #eee8dc 0%, #d4ccc0 28%, #bab1a2 65%, #978f80 100%); grid-template-rows: 48px minmax(0, 1fr) 58px; gap: 8px; }
+.fx-panel .menu.open { display: grid; }
+.fx-panel .mbar, .fx-panel .mfoot { display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  background: linear-gradient(180deg, var(--slate-1) 0%, var(--slate-2) 100%); border: 1.5px solid #4c535e; border-radius: 8px;
+  box-shadow: inset 0 2px 7px rgba(0,0,0,.75), 0 1px 0 rgba(255,255,255,.4); }
+.fx-panel .crumb { font-size: 13px; font-weight: 800; letter-spacing: 1.2px; color: var(--silk); }
+.fx-panel .crumb span { color: #7de0ff; }
+.fx-panel .mstat { margin-left: auto; display: flex; gap: 6px; align-items: center; font-family: var(--font-lcd); font-size: 11px; color: var(--silk-dim); }
+.fx-panel .mstat-t { display: inline-flex; align-items: center; gap: 3px; }
+.fx-panel .mstat i { width: 9px; height: 9px; border-radius: 50%; background: #2f1414; border: 1px solid #0d0707; display: inline-block; }
+.fx-panel .mstat i.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.fx-panel .mled { min-width: 116px; height: 38px; border-radius: 19px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 38% 30%, #241013 0%, #090304 70%); border: 2px solid #8d949e; box-shadow: 0 0 9px rgba(0,195,255,.55), inset 0 0 6px rgba(0,195,255,.5); }
+.fx-panel .mled b { font-family: var(--font-led); font-weight: 800; font-size: 17px; line-height: 1; color: var(--red); text-shadow: 0 0 6px var(--red-glow); }
+.fx-panel .mled span { font-size: 7px; font-weight: 700; color: #84c9e8; letter-spacing: .8px; }
+.fx-panel .mbar .btn { min-height: 38px; padding: 4px 14px; }
+.fx-panel .mbody { display: grid; grid-template-columns: 214px minmax(0, 1fr); gap: 8px; min-height: 0; }
+.fx-panel .mlist { overflow-y: auto; scrollbar-width: none; padding: 6px; }
+.fx-panel .mlist::-webkit-scrollbar { display: none; }
+.fx-panel .mch { font-size: 9px; font-weight: 800; letter-spacing: 1.2px; color: #8f96a3; padding: 7px 4px 3px; }
+.fx-panel .mit { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 0 8px; margin-bottom: 3px; border-radius: 4px;
+  font-family: inherit; font-size: 11px; font-weight: 800; letter-spacing: .5px; color: #c8ced6; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06); cursor: pointer; text-align: left; }
+.fx-panel .mit b { font-family: var(--font-lcd); font-weight: 400; color: #6f7784; font-size: 10px; width: 18px; }
+.fx-panel .mit.on { background: linear-gradient(180deg, #2d5164 0%, #172e3a 100%); color: #b8ecff; border-color: var(--ice); box-shadow: 0 0 8px rgba(78,212,255,.35); }
+.fx-panel .mpage { padding: 8px 10px; min-height: 0; overflow: auto; font-family: var(--font-lcd); color: var(--text-primary); }
+.fx-panel .mfoot .btn { min-height: 42px; padding: 4px 12px; }
+.fx-panel .mfoot .btn:disabled { opacity: .45; }
+.fx-panel .mfoot .sp { flex: 1; }
+.fx-panel .padpop { position: absolute; right: 16px; bottom: 82px; width: 440px; height: 330px; z-index: 45; display: none; padding: 10px;
+  background: linear-gradient(180deg, var(--slate-1) 0%, var(--slate-2) 100%); border: 1.5px solid var(--ice); border-radius: 8px; box-shadow: 0 -10px 30px rgba(0,0,0,.6); }
+.fx-panel .padpop.show { display: grid; }
+.fx-panel .padpop .pad-matrix { height: 100%; }
+.fx-panel .padpop .sp-pad { aspect-ratio: auto; min-height: 0; }
+.fx-panel .menu .mpage, .fx-panel .menu .mpage * { max-width: 100%; }
+@media (orientation: portrait) { .fx-panel .mbody { grid-template-columns: 170px minmax(0, 1fr); } }

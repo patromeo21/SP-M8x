@@ -1,4 +1,5 @@
 import { MainPanel } from '../panel/MainPanel';
+import type { MenuPage } from '../panel/MenuFrame';
 import { SidechainPanel } from '../fx/SidechainPanel';
 import { silentMode } from '../audio/silentMode';
 import { SendDelayPanel } from '../fx/SendDelayPanel';
@@ -746,6 +747,31 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const visibleStep = paused && pausedPadTarget.snappedPhraseStep !== null ? pausedPadTarget.snappedPhraseStep : baseStep;
   const displayStepNumber = Math.max(0, visibleStep % 16).toString(16).toUpperCase().padStart(2, '0');
 
+  /** The existing views, shared by their tabs and the PANEL's MENU frame (CSS step 3a, 2026-12-20). */
+  const viewFor = (view: MenuPage): React.ReactNode => {
+    if (view === 'table') return (
+      <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
+        transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
+        queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} onAuditionPad={auditionPad} />
+    );
+    if (view === 'sampler') return <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />;
+    if (view === 'song') return <SongArrangementView isPlaying={playing} currentStep={visibleStep} />;
+    if (view === 'groove') return null;
+    return (
+      <>
+        <MixerTrackFaders />
+        <SendDelayPanel />
+        <DjFilterPanel />
+        {/* T5: the sidechain lives in a pop-up (bus 1). */}
+        <div className="mt-3">
+          <button type="button" className="compact-block-button px-3 py-1 text-cyan-300 font-bold"
+            title="Sidechain: a pad or track dips the target tracks." onClick={() => setSidechainOpen(true)}>SIDECHAIN</button>
+        </div>
+        {sidechainOpen && <SidechainPanel onClose={() => setSidechainOpen(false)} />}
+      </>
+    );
+  };
+
   const panelView = currentTab === 'panel';
   const savedLocally = padBank.storageReady && !padBank.storageError && !projectController.hasSaveError() && !['SAVING', 'DELETING'].includes(padBank.storageStatus);
   /**
@@ -799,11 +825,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       <button type="button" className={`pu-btn pu-more ${moreOpen ? 'is-on' : ''}`} aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}>⋯ MORE</button>
       {moreOpen && (
         <div className="pu-menu" role="menu" aria-label="More">
-          <div className="pu-menu-row"><span className="pu-label">VIEWS</span>
-            {(['phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => (
-              <button key={tab} type="button" className="pu-btn" onClick={() => { setMoreOpen(false); setCurrentTab(tab); }}>{tab.toUpperCase()} ▸</button>
-            ))}
-          </div>
           <div className="pu-menu-row"><span className="pu-label">EDIT</span>
             <button type="button" className="pu-btn" onClick={handleRedo} disabled={!projectController.canRedo()}>REDO</button>
             <button type="button" className="pu-btn" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD {padBank.selectedPadId}</button>
@@ -879,13 +900,14 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
           <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo}
             playing={playing || starting} onPlayStop={() => (playing || starting ? stopTransport() : startTransport())}
-            onOpenPhrase={() => setCurrentTab('phrase')} onOpenGroove={() => setGrooveOpen(true)} onOpenMixer={() => setCurrentTab('mixer')}
+            onOpenPhrase={() => setCurrentTab('phrase')} onOpenGroove={() => setGrooveOpen(true)}
             canUndo={projectController.canUndo()} onUndo={handleUndo}
             eraseHeld={liveEraseState.isEraseHeld} eraseTarget={liveEraseState.isPadHeld ? liveEraseState.targetPadId : null}
             onEraseHold={(held) => setLiveEraseState(held ? projectController.setLiveEraseHold(true, padBank.selectedPadId) : projectController.setLiveEraseHold(false))}
             recQuant={recQuant} onRecQuant={(next) => { setRecQuant(next); saveRecQuant(next); }}
             velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}
-            padBank={padBank} triggerPad={triggerPad} />
+            padBank={padBank} triggerPad={triggerPad}
+            armed={armed} onToggleArm={() => setArmed(!armed)} renderMenuPage={viewFor} />
         ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
@@ -894,28 +916,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
               recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
           </div>
-        ) : currentTab === 'table' ? (
-          <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
-            transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
-            queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} onAuditionPad={auditionPad} />
-        ) : currentTab === 'sampler' ? (
-          <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />
-        ) : (
+        ) : (currentTab === 'table' || currentTab === 'sampler') ? viewFor(currentTab) : (
           <section className="workspace-secondary flex-1 p-4 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl">
             <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
-            {currentTab === 'song' ? <SongArrangementView isPlaying={playing} currentStep={visibleStep} /> : (
-              <>
-              <MixerTrackFaders />
-              <SendDelayPanel />
-              <DjFilterPanel />
-              {/* T5: the sidechain lives in a pop-up (bus 1). */}
-              <div className="mt-3">
-                <button type="button" className="compact-block-button px-3 py-1 text-cyan-300 font-bold"
-                  title="Sidechain: a pad or track dips the target tracks." onClick={() => setSidechainOpen(true)}>SIDECHAIN</button>
-              </div>
-              {sidechainOpen && <SidechainPanel onClose={() => setSidechainOpen(false)} />}
-              </>
-            )}
+            {viewFor(currentTab === 'song' ? 'song' : 'mixer')}
           </section>
         )}
         {drawerOpen && (
