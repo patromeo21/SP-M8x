@@ -242,6 +242,17 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     setSlicePage(0);
   }, [effectiveSliActive, selectedPadId, setActiveBank]);
 
+  // NOTES (owner 2026-12-20, option B, unparks CHR/NOTES): however NOTES came on (the NOTES button, or
+  // automatically when a pad first gets slices: SLICE, CHOP or RESAMPLE SLICES), the CHR keys start at
+  // C-1 so the first key plays slice 1. Runs when the selected pad or its NOTES setting changes, so a
+  // root moved by hand afterwards stays where it was put.
+  const { chromaticRootOffset, setChromaticRootOffset } = padBank;
+  useEffect(() => {
+    if (!selectedPadSliceNotes || chromaticRootOffset === SLICE_NOTES_ROOT_OFFSET) return;
+    rootBeforeNotes.current = chromaticRootOffset;
+    setChromaticRootOffset(SLICE_NOTES_ROOT_OFFSET);
+  }, [selectedPadId, selectedPadSliceNotes]);
+
   const handleSetSliActive = useCallback(
     (active: boolean) => {
       projectController.updatePadMetadata(selectedPadId, { sliActive: active });
