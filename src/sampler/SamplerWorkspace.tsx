@@ -233,6 +233,15 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     Boolean(selectedPadSlot?.buffer) &&
     padBank.padPlayMode === 'BANK_64';
 
+  // SLI lays slices from A1 (slice 1) on, whichever bank the pad lives in, so when SLI turns on for a
+  // pad (or a pad with SLI on is selected) the pads jump to bank A, page 1, where slice 1 lands (owner 2026-12-20).
+  const setActiveBank = padBank.setActiveBank;
+  useEffect(() => {
+    if (!effectiveSliActive) return;
+    setActiveBank('A');
+    setSlicePage(0);
+  }, [effectiveSliActive, selectedPadId, setActiveBank]);
+
   const handleSetSliActive = useCallback(
     (active: boolean) => {
       projectController.updatePadMetadata(selectedPadId, { sliActive: active });
