@@ -1,34 +1,7 @@
 /* ==========================================================================
    SP-M8x GLOBAL INDUSTRIAL HARDWARE THEME (Dirtywave M8 / SP-404 Aesthetic)
    ========================================================================== */
-:root {
-  /* Core Surfaces */
-  --m8-bg-chassis: #0b0d10;
-  --m8-bg-panel: #0d0f12;
-  --m8-bg-header: #14181e;
-  --m8-bg-cell: #13171d;
-  --m8-bg-cell-active: #1b2430;
-  --m8-bg-control: #1c222b;
-
-  /* Borders */
-  --m8-border-subtle: #222832;
-  --m8-border-panel: #252b34;
-  --m8-border-strong: #303846;
-
-  /* Typography */
-  --m8-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --m8-text-primary: #f1f5f9;
-  --m8-text-secondary: #cbd5e1;
-  --m8-text-muted: #7c8799;
-  --m8-text-dim: #4b5565;
-
-  /* Hardware LED & Accent Colors */
-  --m8-accent-orange: #ff6b2b;
-  --m8-accent-cyan: #38bdf8;
-  --m8-accent-green: #38e58c;
-  --m8-accent-amber: #fbbf24;
-  --m8-accent-red: #ef4444;
-}
+/* Theme variables live in styles/tokens.css (CSS stage step 1). */
 
 /* Global Chassis & iPad 9th Gen Touch Baseline */
 html,
@@ -55,42 +28,6 @@ body,
 @tailwind utilities;
 
 @layer base {
-  :root {
-    color-scheme: dark;
-
-    /* Canonical palette & Instrument Display surfaces */
-    --bg-canvas: #12121C;
-    --bg-shell-deep: #09090b;
-    --text-inactive: #2a2a35;
-    --border-grid: #1f1f2e;
-    --text-primary: #f4f4f9;
-
-    /* Unified Primary Accents (Aliased to prevent competing blues) */
-    --accent-phrase: #22D3EE;
-    --accent-m8-cyan: var(--accent-phrase);
-
-    /* Secondary Diagram & SP-Style Accents */
-    --accent-table: #c084fc;
-    --accent-song: #4ade80;
-    --accent-amber: #f59e0b;
-    --accent-magenta: #f472b6;
-    --hardware-surface: #111318;
-    --hardware-recess: #08090c;
-    --hardware-border: #454955;
-    --hardware-border-active: #7b8493;
-    --led-cyan: #22d3ee;
-    --led-green: #4ade80;
-    --led-amber: #fbbf24;
-    --led-red: #fb7185;
-
-    /* Typography Stack with Robust Monospace Fallbacks */
-    --font-m8-big:
-      "M8BigFont", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-      "Liberation Mono", monospace;
-    --font-m8-standard:
-      "M8StandardFont", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-      "Liberation Mono", monospace;
-  }
   .bank-block, .pad-trigger { touch-action: none; }
 
   html,
@@ -1255,11 +1192,6 @@ input[type='range'] {
   accent-color: #f59e0b;
 }
 
-:root {
-  --accent-phrase: #fb923c;
-  --led-cyan: #fb923c;
-  --m8-accent-cyan: #fb923c;
-}
 /* Landscape sampler: a wider pad column, and its header wraps instead of clipping the page keys. */
 @media (orientation: landscape) and (min-width: 768px) {
   .sampler-full {

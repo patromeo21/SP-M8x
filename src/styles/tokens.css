@@ -1,0 +1,115 @@
+/* ==========================================================================
+   SP-M8x design tokens (CSS stage step 1, owner 2026-12-20)
+   The one place every colour, light state, font and chassis value lives. Tailwind reads these
+   (tailwind.config.js: panel-* colours, led / lcd / label / title fonts).
+   Look: the kept FUSION-8X main view (v5): champagne brushed chassis, slate and crimson bays,
+   ice-blue lit keys (accent A), amber for selection, teal LCD. SP-555 touch: a red 7-segment LED.
+   ========================================================================== */
+
+/* Fonts: self-hosted, all SIL Open Font License 1.1 (licences beside the files). */
+@font-face { font-family: 'DSEG7 Classic'; src: url('../assets/fonts/DSEG7Classic-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'DSEG7 Classic'; src: url('../assets/fonts/DSEG7Classic-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../assets/fonts/barlow-condensed-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../assets/fonts/barlow-condensed-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../assets/fonts/barlow-condensed-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../assets/fonts/barlow-condensed-latin-800-normal.woff2') format('woff2'); font-weight: 800; font-display: swap; }
+@font-face { font-family: 'Michroma'; src: url('../assets/fonts/michroma-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Share Tech Mono'; src: url('../assets/fonts/share-tech-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+
+  /* Fonts by job */
+  --font-led: 'DSEG7 Classic', ui-monospace, monospace;               /* SP-555-style 7-segment readout */
+  --font-lcd: 'Share Tech Mono', ui-monospace, Menlo, monospace;       /* LCD grids: phrase, menus */
+  --font-label: 'Barlow Condensed', 'Arial Narrow', Arial, sans-serif; /* key and panel labels */
+  --font-title: 'Michroma', 'Barlow Condensed', Arial, sans-serif;     /* section titles, model name */
+
+  /* FUSION-8X palette (v5) */
+  --edge: #655e53;
+  --slate-1: #2a2f37;
+  --slate-2: #191d23;
+  --crimson-1: #5a161e;
+  --crimson-2: #30090d;
+  --ice: #4ed4ff;
+  --ice-glow: rgba(78, 212, 255, 0.76);
+  --pink: #ff6b8b;
+  --pink-glow: rgba(255, 107, 139, 0.78);
+  --amber: #ffae38;
+  --amber-glow: rgba(255, 174, 56, 0.75);
+  --red: #ff2c2c;
+  --red-glow: rgba(255, 44, 44, 0.85);
+  --green: #2cff7b;
+  --lcd-bg: #0f3235;
+  --lcd-fg: #6effe8;
+  --lcd-glow: rgba(110, 255, 232, 0.52);
+  --silk: #f2f1ed;
+  --silk-dim: #b4b9c2;
+
+  /* Chassis: brushed champagne faceplate around the dark workspace, on a dark table */
+  --chassis-face:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.032) 0px, rgba(255, 255, 255, 0.032) 1px, rgba(0, 0, 0, 0.025) 1px, rgba(0, 0, 0, 0.025) 3px),
+    linear-gradient(158deg, #eee8dc 0%, #d4ccc0 28%, #bab1a2 65%, #978f80 100%);
+  --chassis-table: radial-gradient(circle at 50% 22%, #2c2925 0%, #121110 70%, #070708 100%);
+  --chassis-rim: 5px;
+  --chassis-radius: 12px;
+
+  /* Legacy variables. Every screen still uses these; CSS steps 2-5 move each part onto the
+     FUSION-8X tokens above. Values are exactly what the app had (the late orange override folded in),
+     so step 1 changes no colour inside the workspace. */
+  --m8-bg-chassis: #0b0d10;
+  --m8-bg-panel: #0d0f12;
+  --m8-bg-header: #14181e;
+  --m8-bg-cell: #13171d;
+  --m8-bg-cell-active: #1b2430;
+  --m8-bg-control: #1c222b;
+  --m8-border-subtle: #222832;
+  --m8-border-panel: #252b34;
+  --m8-border-strong: #303846;
+  --m8-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --m8-text-primary: #f1f5f9;
+  --m8-text-secondary: #cbd5e1;
+  --m8-text-muted: #7c8799;
+  --m8-text-dim: #4b5565;
+  --m8-accent-orange: #ff6b2b;
+  --m8-accent-cyan: #fb923c;
+  --m8-accent-green: #38e58c;
+  --m8-accent-amber: #fbbf24;
+  --m8-accent-red: #ef4444;
+  --bg-canvas: #12121C;
+  --bg-shell-deep: #09090b;
+  --text-inactive: #2a2a35;
+  --border-grid: #1f1f2e;
+  --text-primary: #f4f4f9;
+  --accent-phrase: #fb923c;
+  --accent-m8-cyan: var(--accent-phrase);
+  --accent-table: #c084fc;
+  --accent-song: #4ade80;
+  --accent-amber: #f59e0b;
+  --accent-magenta: #f472b6;
+  --hardware-surface: #111318;
+  --hardware-recess: #08090c;
+  --hardware-border: #454955;
+  --hardware-border-active: #7b8493;
+  --led-cyan: #fb923c;
+  --led-green: #4ade80;
+  --led-amber: #fbbf24;
+  --led-red: #fb7185;
+  --font-m8-big: "M8BigFont", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-m8-standard: "M8StandardFont", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+/* Chassis shell (step 1): the dark workspace sits inside a brushed faceplate rim, filling the
+   iPad's landscape Safari view (1080 x 740 after the browser bars) with no scrolling. */
+html, body { background: var(--chassis-table); }
+.app-shell.chassis {
+  height: 100%;
+  min-height: 0;
+  padding: var(--chassis-rim);
+  background: var(--chassis-face);
+  border-radius: var(--chassis-radius);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -2px 3px rgba(0, 0, 0, 0.25);
+}
+.app-shell.chassis > * { background-color: var(--bg-shell-deep); }
+.app-shell.chassis > :first-child { border-top-left-radius: calc(var(--chassis-radius) - 4px); border-top-right-radius: calc(var(--chassis-radius) - 4px); }
+.app-shell.chassis > :last-child { border-bottom-left-radius: calc(var(--chassis-radius) - 4px); border-bottom-right-radius: calc(var(--chassis-radius) - 4px); }

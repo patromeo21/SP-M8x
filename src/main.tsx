@@ -7,6 +7,7 @@ import { installAudioWake } from './audio/audioWake';
 import { silentMode } from './audio/silentMode';
 import { startSendDelaySync } from './fx/sendDelaySync';
 import { startSidechainSync } from './fx/sidechainSync';
+import './styles/tokens.css';
 import './index.css'; // Optional if you have global styles, or you can omit if using Tailwind via CDN/postcss
 import './styles/song-and-mixer.css';
 import './styles/phrase-viewport.css';
