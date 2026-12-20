@@ -1,3 +1,4 @@
+import { MainPanel } from '../panel/MainPanel';
 import { SidechainPanel } from '../fx/SidechainPanel';
 import { silentMode } from '../audio/silentMode';
 import { SendDelayPanel } from '../fx/SendDelayPanel';
@@ -44,7 +45,7 @@ import { currentHitVelocity, fixedVelocity, isVelocityMode, setFixedVelocity, se
 import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
-export type WorkspaceTab = 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
+export type WorkspaceTab = 'panel' | 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
 
 export interface SPM8xDashboardProps {
   initialTab?: WorkspaceTab;
@@ -72,7 +73,7 @@ function collectPatternPadIds(pattern: Pattern): string[] {
   return [...padIds];
 }
 
-export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'phrase', activeStep = -1 }) => {
+export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'panel', activeStep = -1 }) => {
   const [currentTab, setCurrentTab] = useState<WorkspaceTab>(initialTab);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidechainOpen, setSidechainOpen] = useState(false);
@@ -749,7 +750,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[var(--bg-canvas)] border-b border-[var(--border-grid)] shrink-0">
         <h1 className="text-xs font-black tracking-widest text-[var(--accent-phrase)]">SP-M8x <span className="text-zinc-500 font-normal">v0.9.2</span></h1>
         <nav className="workspace-nav flex items-center space-x-1 bg-zinc-950 p-1 rounded-lg border border-[var(--border-grid)]">
-          {(['phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => (
+          {(['panel', 'phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => (
             <button key={tab} type="button" aria-current={currentTab === tab ? 'page' : undefined} onClick={() => setCurrentTab(tab)}
               className={`px-3 py-1 text-[10px] font-bold tracking-wider rounded uppercase border ${currentTab === tab ? 'text-[var(--accent-phrase)] border-[var(--accent-phrase)] bg-cyan-950/40' : 'text-zinc-500 border-transparent'}`}>[ {tab} ]</button>
           ))}
@@ -778,7 +779,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'ph
         </div>
       </header>
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
-        {currentTab === 'phrase' ? (
+        {currentTab === 'panel' ? (
+          // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
+          <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo} />
+        ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
               transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
