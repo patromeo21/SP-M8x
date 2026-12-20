@@ -1,13 +1,14 @@
 /**
  * RESAMPLE screen (Stage 6 step 10, owner 2026-12-07 / 2026-12-20): RECORD the next 1, 2, 4 or 8
- * bars of MST, bus A or bus B, then preview the capture on a loop and SAVE it to a pad or DISCARD
- * it. Nothing is written until SAVE. Live MUTE / SOLO set before RECORD (tracks on the MIXER, pads
+ * bars of MST, bus A or bus B (the transport stops when it ends), then preview the capture on a loop
+ * and SAVE it to a pad or DISCARD it. Nothing is written until SAVE. Live MUTE / SOLO set before RECORD (tracks on the MIXER, pads
  * on the pad bar) decide what is in it. Plain controls for now; the kept mock-up ("SP-M8x step 10
  * RESAMPLE") is the look for the CSS stage. GRAB (skip-back) is hidden, owner 2026-12-20.
  */
 import { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { usePerformanceMutes } from '../components/MuteSolo';
+import { trackerEngine } from '../tracker/trackerEngine';
 import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
 import { RESAMPLE_SOURCES, replacedName, resolveTarget, tracksInCapture, type ResampleSource, type ResampleTarget } from './resampleTargets';
 import { useBounceToPad, type ResampleCapture } from './useBounceToPad';
@@ -69,7 +70,13 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, sto
   const [message, setMessage] = useState('');
   const stopPreview = useRef<(() => void) | null>(null);
   const mutes = usePerformanceMutes();
-  const record = useBounceToPad((captured) => { setCapture(captured); setMessage(''); });
+  // Owner 2026-12-20: the transport stops when the recording ends, so the take is heard alone in
+  // review (no beat playing over the preview). PLAY again to record another take.
+  const record = useBounceToPad((captured) => {
+    if (trackerEngine.isPlaying()) trackerEngine.stop();
+    setCapture(captured);
+    setMessage('');
+  });
 
   const endPreview = () => {
     stopPreview.current?.();

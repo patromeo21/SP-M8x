@@ -249,5 +249,6 @@ Smoke test at the end: groove feel, MTT nudges, loop wraps, takes, captures.
 - Mock-up kept: artifact "SP-M8x step 10 RESAMPLE" (the look for the CSS stage).
 - One RESAMPLE button replaces BOUNCE and SKIP on the sampler bar. RECORD the next 1 / 2 / 4 / 8 bars from the next bar line (the old bounce resampler); SOURCE MST, BUS A (T1-T4) or BUS B (T5-T8), tapped after the bus punch-in FX and PUNCH-MUTE; then the takeover: waveform, looping PREVIEW, SAVE TO (selected pad with amber REPLACES, next free pad A1-D16, or a bank's first free pad; full banks greyed) and SAVE / DISCARD. Nothing is written until SAVE; EXIT cancels a running recording and drops an unsaved capture.
 - Live MUTE / SOLO set before RECORD decide what is in it (tracks on the MIXER, pads on the pad bar); the screen shows which tracks are in.
+- ✅ Owner-checked 2026-12-20 (all 8 Quick Look checks). Fix after the check (owner): the transport stops when a recording ends, so the take is reviewed alone (no beat over the preview); PLAY again for another take.
 - GRAB / SKIP (skip-back) hidden, code kept: SKIP_BACK_VISIBLE in SamplerWorkbench.tsx brings it back; its always-on recorder only runs when shown.
 - Prior-art check: reuses the project's own bounce worklet and WAV encoder; no new library.
