@@ -45,3 +45,12 @@ test('SOURCE: MST takes every heard track, bus A T1-T4, bus B T5-T8; track mutes
   mutes = m.withPad(m.emptyPerformanceMutes(), 'mute', 'B6', true);
   assert.deepEqual(m.tracksInCapture('A', mutes).slice(0, 4), [true, true, true, true], 'a pad mute silences that pad, not its whole track');
 });
+
+test('SEND SLICES TO BANK carries on into the next banks past 16 slices, up to 64 pads, counting empty pads only', () => {
+  const filled = { C1: 'TAKE', D3: 'RIM' };
+  const get = (id) => ({ sampleKey: filled[id] ? 'k' : null, name: filled[id] ?? '' });
+  assert.deepEqual(m.sliceBanks('C', 16), ['C']);
+  assert.deepEqual(m.sliceBanks('C', 32), ['C', 'D', 'A', 'B'], 'C then D, wrapping to A and B');
+  assert.equal(m.emptyPadsFor(get, 'C', 16, 'C1'), 15, 'bank C less the SAVE TO pad');
+  assert.equal(m.emptyPadsFor(get, 'C', 32, 'C1'), 15 + 15 + 32, 'C, D (D3 taken), A, B');
+});

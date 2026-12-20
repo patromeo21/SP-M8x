@@ -35,6 +35,20 @@ export function nextFreePad(getPad: PadLookup): string | null {
   return null;
 }
 
+/**
+ * SEND SLICES TO BANK: the banks `count` slices land on from `bank` (that bank alone up to 16, then on
+ * into the next banks, D wrapping to A, the pad bank's chop order) and how many of their pads are
+ * empty, leaving out `exclude` (the SAVE TO pad, which fills first).
+ */
+export function sliceBanks(bank: BankId, count: number): BankId[] {
+  const all = BANKS.map((_, step) => BANKS[(BANKS.indexOf(bank) + step) % BANKS.length]);
+  return count > PADS_PER_BANK ? all : [bank];
+}
+
+export function emptyPadsFor(getPad: PadLookup, bank: BankId, count: number, exclude: string | null): number {
+  return sliceBanks(bank, count).flatMap(padIds).filter((id) => id !== exclude && getPad(id)?.sampleKey === null).length;
+}
+
 /** Where SAVE puts the capture, or null when that choice has no pad. */
 export function resolveTarget(target: ResampleTarget, selectedPadId: string, getPad: PadLookup): string | null {
   if (target.kind === 'selected') return getPad(selectedPadId) ? selectedPadId : null;

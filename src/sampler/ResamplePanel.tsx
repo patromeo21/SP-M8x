@@ -3,7 +3,8 @@
  * bars of MST, bus A or bus B (the transport stops when it ends), then preview the capture on a loop
  * and SAVE it to a pad or DISCARD it. Nothing is written until SAVE. Live MUTE / SOLO set before RECORD (tracks on the MIXER, pads
  * on the pad bar) decide what is in it. SLICES cuts the take on the beat grid as it saves (SLI plays
- * the slices); SEND TO BANK also puts each slice on its own empty pad (the CHOP to bank, empty pads only). Plain controls for now; the kept mock-up ("SP-M8x step 10
+ * the slices); SEND TO BANK also puts each slice on its own empty pad (the CHOP to bank, empty pads only; past 16
+ * slices it carries on into the next banks, up to 64). Plain controls for now; the kept mock-up ("SP-M8x step 10
  * RESAMPLE") is the look for the CSS stage. GRAB (skip-back) is hidden, owner 2026-12-20.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -13,7 +14,7 @@ import { heardTime } from '../tracker/timingGrid';
 import { trackerEngine } from '../tracker/trackerEngine';
 import type { BankId } from '../project/projectController';
 import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
-import { RESAMPLE_SOURCES, replacedName, resolveTarget, tracksInCapture, type ResampleSource, type ResampleTarget } from './resampleTargets';
+import { emptyPadsFor, RESAMPLE_SOURCES, replacedName, sliceBanks, resolveTarget, tracksInCapture, type ResampleSource, type ResampleTarget } from './resampleTargets';
 import { useBounceToPad, type ResampleCapture } from './useBounceToPad';
 import { BANKS } from './usePadBank';
 import type { PadBankApi } from './usePadBank';
@@ -22,7 +23,8 @@ const RECORD_BARS: readonly BounceBars[] = [1, 2, 4, 8];
 /** Slices per bar for each SLICES choice: the take is whole bars, so every cut lands on the grid. */
 const SLICE_GRID = [['OFF', 0], ['PER BAR', 1], ['PER BEAT', 4], ['PER 8TH', 8], ['PER 16TH', 16]] as const;
 type SliceGrid = (typeof SLICE_GRID)[number][1];
-const MAX_BANK_SLICES = 16;
+/** SEND SLICES TO BANK: past 16 slices the chop carries on into the next banks, up to every pad (64). */
+const MAX_BANK_SLICES = 64;
 const sourceLabel = (source: ResampleSource) => (source === 'MST' ? 'MST' : `BUS ${source}`);
 const sameTarget = (a: ResampleTarget, b: ResampleTarget) =>
   a.kind === b.kind && (a.kind !== 'bank' || (b.kind === 'bank' && a.bank === b.bank));
@@ -135,9 +137,9 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
   const padsOut = mutes.padMute.length + (mutes.padSolo.length > 0 ? 1 : 0);
 
   const sliceCount = capture ? capture.bars * sliceGrid : 0;
-  // Empty pads a bank can give the slices (the SAVE TO pad fills first, so it doesn't count).
-  const emptyIn = (bank: BankId) => Array.from({ length: 16 }, (_, index) => `${bank}${index + 1}`)
-    .filter((id) => id !== padId && getPadSettings(id)?.sampleKey === null).length;
+  // Past 16 slices the chop fills empty pads from the chosen bank on (D wraps to A), as the pad bank's chop does.
+  const emptyIn = (bank: BankId) => emptyPadsFor(getPadSettings, bank, sliceCount, padId);
+  const landsOn = (bank: BankId) => (sliceCount > 16 ? `${sliceBanks(bank, sliceCount).join('→')}` : bank);
   const bankSlicesAllowed = sliceCount > 1 && sliceCount <= MAX_BANK_SLICES;
   const sendOk = sendBank !== null && bankSlicesAllowed && emptyIn(sendBank) >= sliceCount;
 
@@ -289,8 +291,9 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
             </div>
             <span className="text-zinc-500 text-[10px]">
               {!capture || sliceCount < 2 ? 'pick SLICES first · each slice gets its own empty pad'
-                : sliceCount > MAX_BANK_SLICES ? `${sliceCount} slices: a bank holds 16 · fewer slices to send`
-                  : `needs ${sliceCount} empty pads · ` + BANKS.map((bank) => `${bank} ${emptyIn(bank)}`).join(' · ')}
+                : sliceCount > MAX_BANK_SLICES ? `${sliceCount} slices: there are 64 pads · play them with SLI (PG 2 has 65-128)`
+                  : sendBank ? `needs ${sliceCount} empty pads on ${landsOn(sendBank)} · ${emptyIn(sendBank)} empty`
+                    : `needs ${sliceCount} empty pads · from ` + BANKS.map((bank) => `${bank} ${emptyIn(bank)}`).join(' · ')}
             </span>
             <div className="grid grid-cols-2 gap-1 mt-2">
               <button type="button" disabled={!capture || !padId || !storageReady || saving || (sendBank !== null && !sendOk)} onClick={() => void save()}
