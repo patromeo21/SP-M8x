@@ -907,7 +907,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             recQuant={recQuant} onRecQuant={(next) => { setRecQuant(next); saveRecQuant(next); }}
             velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}
             padBank={padBank} triggerPad={triggerPad}
-            armed={armed} onToggleArm={() => setArmed(!armed)} renderMenuPage={viewFor} />
+            armed={armed} onToggleArm={() => setArmed(!armed)} renderMenuPage={viewFor}
+            renderPhrase={() => (
+              <PhraseTableEditor look="lcd" slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
+                transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
+                queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+                recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
+            )} />
         ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}

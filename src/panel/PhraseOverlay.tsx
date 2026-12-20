@@ -1,0 +1,122 @@
+/**
+ * PHRASE overlay (CSS step 3b, owner 2026-12-20, option A): the kept v5 phrase screen over the LED,
+ * jog, bays and T1-T8 strip, with the LCD, effects and pads left visible and live. The screen is the
+ * real phrase editor in the locked LCD look (every step in one scroll); the column holds CLOSE,
+ * FOLLOW, ⤢ (the full view) and the scroll slider. Portrait covers the bays and the strip.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { projectController } from '../project/projectController';
+
+const hex = (n: number) => Math.max(0, n).toString(16).toUpperCase().padStart(2, '0');
+
+interface Box { left: number; top: number; right: number; height: number }
+interface Side { left: number; top: number; width: number; height: number }
+
+export function PhraseOverlay({ body, portrait, onClose, onExpand }: {
+  body: ReactNode;
+  portrait: boolean;
+  onClose: () => void;
+  onExpand: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
+  const slider = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<Box | null>(null);
+  // Landscape: the strip's left part sits outside the screen, so the kept mock-up's track row covers it.
+  const [side, setSide] = useState<Side | null>(null);
+  const [track, setTrack] = useState(() => projectController.getSelectedTrackIndex());
+  useEffect(() => projectController.subscribe(() => setTrack(projectController.getSelectedTrackIndex())), []);
+  const [follow, setFollow] = useState(true);
+  const [thumb, setThumb] = useState({ top: 0, height: 40, label: '00–07' });
+
+  // Cover the LED / jog, the bays and the strip (landscape), or the bays and the strip (portrait).
+  useLayoutEffect(() => {
+    const chassis = root.current?.closest('.chassis');
+    if (!(chassis instanceof HTMLElement)) return;
+    const get = (selector: string) => chassis.querySelector(selector);
+    const section = get('.top-section'), center = get('.top-center'), right = get('.top-right'), strip = get('.strip');
+    if (!(section instanceof HTMLElement && center instanceof HTMLElement && right instanceof HTMLElement && strip instanceof HTMLElement)) return;
+    const left = portrait ? right.offsetLeft : center.offsetLeft;
+    const top = portrait ? right.offsetTop : section.offsetTop;
+    setBox({ left, top, right: chassis.offsetWidth - (right.offsetLeft + right.offsetWidth), height: strip.offsetTop + strip.offsetHeight - top });
+    setSide(portrait ? null : { left: strip.offsetLeft, top: strip.offsetTop, width: left - strip.offsetLeft - 8, height: strip.offsetHeight });
+  }, [portrait]);
+
+  const scroller = () => screen.current?.querySelector('.phrase-grid-scroll');
+  const rowHeight = (el: Element) => { const row = el.querySelector('.phrase-row'); return row instanceof HTMLElement && row.offsetHeight > 0 ? row.offsetHeight : 41; };
+
+  const syncThumb = () => {
+    const el = scroller(), track = slider.current;
+    if (!(el instanceof HTMLElement) || !track) return;
+    const max = el.scrollHeight - el.clientHeight;
+    const share = el.scrollHeight > 0 ? el.clientHeight / el.scrollHeight : 1;
+    const height = Math.max(24, track.clientHeight * share);
+    const top = max > 0 ? (el.scrollTop / max) * (track.clientHeight - height) : 0;
+    const first = Math.round(el.scrollTop / rowHeight(el));
+    const visible = Math.max(1, Math.floor(el.clientHeight / rowHeight(el)));
+    setThumb({ top, height, label: `${hex(first)}–${hex(first + visible - 1)}` });
+  };
+
+  useEffect(() => {
+    const el = scroller();
+    if (!(el instanceof HTMLElement)) return undefined;
+    el.addEventListener('scroll', syncThumb, { passive: true });
+    const frame = requestAnimationFrame(syncThumb);
+    return () => { el.removeEventListener('scroll', syncThumb); cancelAnimationFrame(frame); };
+  });
+
+  // FOLLOW: while on, the screen pages along with the playing step (M8 style, a page of rows at a time).
+  useEffect(() => {
+    if (!follow) return undefined;
+    const timer = window.setInterval(() => {
+      const el = scroller();
+      const playing = el?.querySelector('.phrase-row.is-playing');
+      if (!(el instanceof HTMLElement) || !(playing instanceof HTMLElement)) return;
+      const header = el.querySelector('.phrase-grid-header');
+      const top = playing.offsetTop - (header instanceof HTMLElement ? header.offsetHeight : 0);
+      if (top < el.scrollTop || playing.offsetTop + playing.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, top);
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [follow]);
+
+  const drag = useRef(false);
+  const moveTo = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = scroller(), track = slider.current;
+    if (!(el instanceof HTMLElement) || !track) return;
+    const rect = track.getBoundingClientRect();
+    const share = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    el.scrollTop = share * (el.scrollHeight - el.clientHeight);
+  };
+
+  return (
+    <>
+    {side && (
+      <div className="phr phr-side open" aria-label="Phrase track" style={{ left: side.left, top: side.top, width: side.width, height: side.height }}>
+        <div className="g8">
+          {Array.from({ length: 8 }, (_, index) => (
+            <button key={index} type="button" className={`btn icy ${track === index ? 'active' : ''}`} aria-pressed={track === index}
+              onClick={() => projectController.setSelectedTrackIndex(index)}>T{index + 1}</button>
+          ))}
+        </div>
+      </div>
+    )}
+    <div ref={root} className="phr phr-grid open phr-panel" aria-label="Phrase"
+      style={box ? { left: box.left, top: box.top, right: box.right, height: box.height } : undefined}>
+      <div className="phr-body">
+        <div ref={screen} className="phr-screen">{body}</div>
+        <div className="phr-col">
+          <button type="button" className="btn red" onClick={onClose}>CLOSE ▴</button>
+          <button type="button" className={`btn icy ${follow ? 'active' : ''}`} aria-pressed={follow} onClick={() => setFollow(!follow)}>FOLLOW</button>
+          <button type="button" className="btn icy" aria-label="Full phrase view" onClick={onExpand}>⤢</button>
+          <div ref={slider} className="slider" role="scrollbar" aria-label="Phrase rows" aria-orientation="vertical" aria-valuetext={thumb.label}
+            onPointerDown={(event) => { drag.current = true; setFollow(false); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ } moveTo(event); }}
+            onPointerMove={(event) => { if (drag.current) moveTo(event); }}
+            onPointerUp={() => { drag.current = false; }} onPointerCancel={() => { drag.current = false; }}>
+            <div className="thumb" style={{ top: thumb.top, height: thumb.height }}>{thumb.label}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </>
+  );
+}

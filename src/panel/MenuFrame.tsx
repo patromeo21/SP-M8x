@@ -5,7 +5,12 @@
  * listed; the step 5 pages and the value column join in step 5, CHAIN / LIVE in Stage 7.
  */
 import type { ReactNode, PointerEvent as ReactPointerEvent } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { BankId } from '../project/projectController';
+import { BANKS } from '../sampler/usePadBank';
+
+/** HOLD · PADS: slide this far (px) along the engraved track to latch the pads open. */
+const LOCK_SLIDE = 56;
 import { usePerformanceMutes } from '../components/MuteSolo';
 import { isTrackSoloedOut, trackIsOn } from '../audio/performanceMutes';
 
@@ -37,17 +42,39 @@ export interface MenuFrameProps {
   snapLit: boolean;
   onSnapDown: () => void;
   onSnapUp: () => void;
-  /** The pads, shown while HOLD · PADS is held. */
+  /** The pads, shown while HOLD · PADS is held (or latched). */
   pads: ReactNode;
+  activeBank: BankId;
+  onBank: (bank: BankId) => void;
 }
 
 export function MenuFrame(props: MenuFrameProps) {
   const mutes = usePerformanceMutes();
   const [padsShown, setPadsShown] = useState(false);
+  // HOLD · PADS (folded into 3b, owner 2026-12-20): hold = pads while held; press + slide along the
+  // engraved track to its end = latched open (key lit at the stop); tap the latched key = closed.
+  const [latched, setLatched] = useState(false);
+  const [slide, setSlide] = useState(0);
+  const press = useRef<{ x: number; wasLatched: boolean } | null>(null);
   let n = 0;
-  const hold = (shown: boolean) => (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (shown) { try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ } }
-    setPadsShown(shown);
+  const down = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+    press.current = { x: event.clientX, wasLatched: latched };
+    if (!latched) setPadsShown(true);
+  };
+  const move = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const held = press.current;
+    if (!held || held.wasLatched) return;
+    setSlide(Math.max(0, Math.min(LOCK_SLIDE, event.clientX - held.x)));
+  };
+  const up = () => {
+    const held = press.current;
+    press.current = null;
+    if (!held) return;
+    if (held.wasLatched) { setLatched(false); setSlide(0); setPadsShown(false); return; }
+    if (slide >= LOCK_SLIDE - 6) { setLatched(true); setSlide(LOCK_SLIDE); return; }
+    setSlide(0);
+    setPadsShown(false);
   };
   return (
     <div className="menu open" role="dialog" aria-label={`Menu: ${NAMES[props.page]}`}>
@@ -90,10 +117,25 @@ export function MenuFrame(props: MenuFrameProps) {
         <span className="sp" />
         <button type="button" className={`btn pink ${props.snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
           onPointerDown={props.onSnapDown} onPointerUp={props.onSnapUp}>SNAP</button>
-        <button type="button" className={`btn icy ${padsShown ? 'active' : ''}`} aria-pressed={padsShown}
-          onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerCancel={hold(false)} onLostPointerCapture={() => setPadsShown(false)}>HOLD · PADS</button>
+        <span className="pads-lock">
+          <span className="slider lock-track" aria-hidden="true" />
+          <button type="button" className={`btn icy ${padsShown ? 'active' : ''}`} aria-pressed={padsShown}
+            aria-label={latched ? 'Pads latched open: tap to close' : 'Hold for pads; slide right to keep them open'}
+            style={{ transform: `translateX(${slide}px)` }}
+            onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>HOLD · PADS</button>
+        </span>
       </footer>
-      {padsShown && <div className="padpop show">{props.pads}</div>}
+      {padsShown && (
+        <div className="padpop show">
+          <div className="bank-strip pop-banks">
+            {BANKS.map((bank) => (
+              <button key={bank} type="button" className={`btn icy ${props.activeBank === bank ? 'active' : ''}`}
+                aria-pressed={props.activeBank === bank} aria-label={`Bank ${bank}`} onClick={() => props.onBank(bank)}>{bank}</button>
+            ))}
+          </div>
+          {props.pads}
+        </div>
+      )}
     </div>
   );
 }

@@ -73,6 +73,8 @@ export interface EditorProps {
   onTrackViewed?: (trackIndex: number) => void;
   /** Plays a pad with its instrument table, without recording (Stage 4.4c-2). */
   onAuditionPad?: (padId: string) => void;
+  /** 'lcd': the main panel's PHRASE overlay (CSS step 3b): LCD look, every step in one scroll. */
+  look?: 'default' | 'lcd';
 }
 
 /** Any built command fits in any FX cell; the registry decides what a cell shows (Stage 4.4e-6a). */
@@ -139,7 +141,7 @@ function listSoundTables(): { number: number; label: string }[] {
 export function PhraseTableEditor({
   slots, activeStep, delayedSteps, transportPlaying, transportPaused,
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
-  recordedTakeTracks, onTrackViewed, onAuditionPad,
+  recordedTakeTracks, onTrackViewed, onAuditionPad, look = 'default',
 }: EditorProps) {
   // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
   const [tableView, setTableView] = useState<'sound' | number>('sound');
@@ -215,7 +217,7 @@ export function PhraseTableEditor({
     : linkedPad;
 
   return (
-    <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+    <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
       <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
@@ -337,7 +339,7 @@ export function PhraseTableEditor({
           songGroove={normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0]}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
-          focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad}
+          focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} allSteps={look === 'lcd'}
         />
       ) : tableView === 'sound' ? (
         effectiveLinkedPad ? (
@@ -359,7 +361,7 @@ export function PhraseTableEditor({
 
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, songGroove, activeStep, playing, delayedSteps,
-  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad,
+  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
   /** The song groove's rows (ticks), for the MTT range warning. */
@@ -367,6 +369,8 @@ function PhraseRows({
   activeStep: number; playing: boolean; delayedSteps: readonly boolean[];
   transportBusy: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
+  /** Every step in one scroll (the panel's PHRASE overlay) instead of 16-step pages. */
+  allSteps?: boolean;
 }) {
   const [page, setPage] = useState(0);
   /** Stack editing (Stage 4.6c): the stacked step whose pads are open for editing. */
@@ -411,8 +415,8 @@ function PhraseRows({
         <span>STEP</span><span title="MTT: 1/8 ticks (30 = a straight step). 01-7F late, FF-80 early, up to one step of the row. Red: past the row, or more than half a row early.">MTT</span><span>TBL</span><span>TBX</span><span>NOTE</span><span>INST / POLY</span>
         <span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>COND</span>
       </div>
-      {steps.slice(page * 16, page * 16 + 16).map((step, row) => {
-        const index = page * 16 + row;
+      {(allSteps ? steps.slice(0, pattern.length) : steps.slice(page * 16, page * 16 + 16)).map((step, row) => {
+        const index = allSteps ? row : page * 16 + row;
         const stackedPadIds = getStackedPadIds(step);
         const padId = stackedPadIds[0] ?? null;
         const isPolyStacked = (step.events?.length ?? 0) > 1 || stackedPadIds.length > 1;

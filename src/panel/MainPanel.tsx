@@ -10,6 +10,7 @@ import { projectController, type PhraseLength } from '../project/projectControll
 import { audioEngine } from '../audio/audioEngine';
 import { PanelFxBay } from './PanelFxBay';
 import { MenuFrame, type MenuPage } from './MenuFrame';
+import { PhraseOverlay } from './PhraseOverlay';
 import { PadBankManager } from '../sampler/PadBankManager';
 import { useSliPads } from '../sampler/useSliPads';
 import { usePerformanceMutes } from '../components/MuteSolo';
@@ -154,6 +155,8 @@ export interface PanelControls {
   onToggleArm: () => void;
   /** The existing views shown inside the MENU frame (step 3a). */
   renderMenuPage: (page: MenuPage) => ReactNode;
+  /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
+  renderPhrase: () => ReactNode;
 }
 
 export function MainPanel(props: PanelControls) {
@@ -168,6 +171,8 @@ export function MainPanel(props: PanelControls) {
   const [message, setMessage] = useState('');
   // MENU (step 3a): the page open in the full-screen MENU frame, or null when the panel shows.
   const [menuPage, setMenuPage] = useState<MenuPage | null>(null);
+  // PHRASE (step 3b): the small phrase overlay over the LED, bays and strip.
+  const [phraseOpen, setPhraseOpen] = useState(false);
   const lastMenuPage = useRef<MenuPage>('table');
   const openMenu = (page: MenuPage) => {
     // GROOVE keeps its own window for now (its MENU page comes with step 5).
@@ -331,6 +336,10 @@ export function MainPanel(props: PanelControls) {
       <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
         <div className={`chassis ${portrait ? 'is-portrait' : ''}`}
           style={{ transform: `scale(${scale})`, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
+          {phraseOpen && (
+            <PhraseOverlay body={props.renderPhrase()} portrait={portrait} onClose={() => setPhraseOpen(false)}
+              onExpand={() => { setPhraseOpen(false); props.onOpenPhrase(); }} />
+          )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
           <section className="top-section">
@@ -374,7 +383,7 @@ export function MainPanel(props: PanelControls) {
               <div className="bay">
                 <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
                 <div className="g4">
-                  <button type="button" className="btn icy" onClick={props.onOpenPhrase}>PHRASE</button>
+                  <button type="button" className={`btn icy ${phraseOpen ? 'active' : ''}`} aria-pressed={phraseOpen} onClick={() => setPhraseOpen((open) => !open)}>PHRASE</button>
                   <button type="button" className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
                     onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
@@ -427,7 +436,7 @@ export function MainPanel(props: PanelControls) {
                 {padGrid}
               </div>
               <div className="utility-strip">
-                <button type="button" className="btn icy" onClick={props.onOpenPhrase}>PHRASE<br />▸</button>
+                <button type="button" className="btn icy" onClick={() => setPhraseOpen((open) => !open)}>PHRASE<br />▸</button>
                 {sliShown && sliceCount > 64 ? (
                   <button type="button" className="btn icy active" aria-label={`Slice page ${sli.slicePage + 1}: slices ${sli.slicePage * 64 + 1} to ${sli.slicePage * 64 + 64}`}
                     onClick={() => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0)}>SLI<br />PG {sli.slicePage + 1}</button>
@@ -446,7 +455,8 @@ export function MainPanel(props: PanelControls) {
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
           velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}
-          snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid} />
+          snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid}
+          activeBank={padBank.activeBank} onBank={padBank.setActiveBank} />
       )}
       {resampleOpen && (
         <ResamplePanel selectedPadId={pad.id} getPadSettings={padBank.getPadSettings} onChopToEmptyPads={padBank.chopToBank}
