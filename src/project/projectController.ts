@@ -1555,6 +1555,13 @@ class ProjectController {
     return this.snapshot !== null;
   }
 
+  /** SNAP double-tap (owner 2026-12-20): drops the kept snapshot, so SNAP / SNAPSHOT go dark again. */
+  public clearSnapshot(): void {
+    if (this.snapshot === null) return;
+    this.snapshot = null;
+    this.notifyListeners();
+  }
+
   /**
    * REVERT: the arrangement goes back to the SNAPSHOT as one undo step, so UNDO brings the edits
    * back. A take in progress is committed first (as UNDO does). False when there is no snapshot.

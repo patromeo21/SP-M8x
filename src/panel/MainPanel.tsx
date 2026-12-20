@@ -22,12 +22,17 @@ import './panel.css';
 
 const PANEL_W = 1080;
 const PANEL_H = 740;
+/** Portrait (screen fit, owner 2026-12-20): the same panel stacked in two halves, drawn at this size. */
+const PORTRAIT_W = 760;
+const PORTRAIT_H = 1000;
 
 const PHRASE_LENGTHS: readonly PhraseLength[] = [16, 32, 48, 64];
 /** CHOP counts the jog picks from (even slices, up to every pad). */
 const CHOP_COUNTS = EVEN_SLICE_COUNTS.filter((count) => count <= 64);
 /** SNAP: holding this long reverts instead of taking a snapshot. */
 const SNAP_HOLD_MS = 600;
+/** SNAP: a second tap this soon clears the snapshot (back to neutral, light off). */
+const SNAP_DOUBLE_TAP_MS = 350;
 /** How long a short LED message stays up. */
 const MESSAGE_MS = 1800;
 const quantLabel = (q: RecQuant) => (q === 'off' ? 'OFF' : q);
@@ -150,6 +155,7 @@ export function MainPanel(props: PanelControls) {
   const { bpm, onBpmChange, onTapTempo, padBank } = props;
   const host = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
+  const [portrait, setPortrait] = useState(false);
   const [tapLit, setTapLit] = useState(false);
   // What the LED and jog are on: BPM, the phrase length (LENGTH held), or a CHOP count being picked.
   const [mode, setMode] = useState<'bpm' | 'length' | 'chop'>('bpm');
@@ -157,6 +163,7 @@ export function MainPanel(props: PanelControls) {
   const [message, setMessage] = useState('');
   const sli = useSliPads(padBank, props.triggerPad);
   const snapHold = useRef<{ timer: number; reverted: boolean } | null>(null);
+  const snapLastTap = useRef(0);
   const [snapLit, setSnapLit] = useState(() => projectController.hasSnapshot());
   const [sidechainPad, setSidechainPad] = useState<string | null>(null);
   useEffect(() => {
@@ -198,7 +205,12 @@ export function MainPanel(props: PanelControls) {
   useEffect(() => {
     const element = host.current;
     if (!element) return undefined;
-    const fit = () => setScale(Math.min(element.clientWidth / PANEL_W, element.clientHeight / PANEL_H));
+    const fit = () => {
+      const upright = element.clientHeight > element.clientWidth;
+      setPortrait(upright);
+      const [w, h] = upright ? [PORTRAIT_W, PORTRAIT_H] : [PANEL_W, PANEL_H];
+      setScale(Math.min(element.clientWidth / w, element.clientHeight / h));
+    };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(element);
@@ -252,6 +264,16 @@ export function MainPanel(props: PanelControls) {
     if (!hold) return;
     window.clearTimeout(hold.timer);
     if (hold.reverted) return;
+    const now = performance.now();
+    if (now - snapLastTap.current < SNAP_DOUBLE_TAP_MS) {
+      // Double-tap: no snapshot kept, SNAP (and the SNAPSHOT key) back to neutral.
+      snapLastTap.current = 0;
+      projectController.clearSnapshot();
+      setSnapLit(false);
+      setMessage('CLEAR');
+      return;
+    }
+    snapLastTap.current = now;
     projectController.takeSnapshot();
     setSnapLit(true);
     setMessage('SNAP');
@@ -281,8 +303,9 @@ export function MainPanel(props: PanelControls) {
 
   return (
     <div ref={host} className="fx-panel" aria-label="Main panel">
-      <div className="fit" style={{ width: PANEL_W * scale, height: PANEL_H * scale }}>
-        <div className="chassis" style={{ transform: `scale(${scale})` }}>
+      <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
+        <div className={`chassis ${portrait ? 'is-portrait' : ''}`}
+          style={{ transform: `scale(${scale})`, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
           <section className="top-section">
@@ -371,7 +394,7 @@ export function MainPanel(props: PanelControls) {
                     <button key={bank} type="button" className={`btn icy ${padBank.activeBank === bank ? 'active' : ''}`}
                       aria-pressed={padBank.activeBank === bank} aria-label={`Bank ${bank}`} onClick={() => padBank.setActiveBank(bank)}>{bank}</button>
                   ))}
-                  <button type="button" className={`btn pink col ${snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert"
+                  <button type="button" className={`btn pink col ${snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
                     onPointerDown={snapDown} onPointerUp={snapUp} onPointerCancel={() => { if (snapHold.current) window.clearTimeout(snapHold.current.timer); snapHold.current = null; }}>
                     SNAP<br /><span className="snap-sub">HOLD = REVERT</span>
                   </button>

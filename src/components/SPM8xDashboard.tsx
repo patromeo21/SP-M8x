@@ -76,6 +76,7 @@ function collectPatternPadIds(pattern: Pattern): string[] {
 export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'panel', activeStep = -1 }) => {
   const [currentTab, setCurrentTab] = useState<WorkspaceTab>(initialTab);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sidechainOpen, setSidechainOpen] = useState(false);
   // Stage 5: Silent setting (PLAY = heard on Silent, MIX = other apps keep playing), per device.
   const [silent, setSilent] = useState(silentMode.getMode());
@@ -745,8 +746,102 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const visibleStep = paused && pausedPadTarget.snappedPhraseStep !== null ? pausedPadTarget.snappedPhraseStep : baseStep;
   const displayStepNumber = Math.max(0, visibleStep % 16).toString(16).toUpperCase().padStart(2, '0');
 
+  const panelView = currentTab === 'panel';
+  const savedLocally = padBank.storageReady && !padBank.storageError && !projectController.hasSaveError() && !['SAVING', 'DELETING'].includes(padBank.storageStatus);
+  /**
+   * Screen fit (owner 2026-12-20): on the PANEL view the old header and footer give way to one slim
+   * utility strip. Everything the panel doesn't already have stays here; rarely used keys and the
+   * other views sit behind ⋯ MORE until steps 3-5 give them homes. The footer stays mounted (hidden).
+   */
+  const renderPanelUtility = () => (
+    <div className="panel-utility" role="toolbar" aria-label="Utility strip">
+      <span className="pu-brand">SP-M8x</span>
+      <span className="pu-group">
+        <span className={`pu-dot ${engineStatus.state === 'running' ? 'is-on' : ''}`} />
+        {engineStatus.state === 'running' ? <span className="pu-read">AUDIO ON · {engineStatus.voices} V</span>
+          : engineStatus.state === 'closed' ? <span role="alert" className="pu-alert">AUDIO CLOSED — RELOAD</span>
+            : <button type="button" className="pu-btn is-amber" onClick={() => {
+              setAudioError(false);
+              void audioEngine.initialize().catch(() => setAudioError(true));
+            }}>{audioError ? 'AUDIO BLOCKED — TAP' : engineStatus.state === 'idle' ? '▶ TAP TO START AUDIO' : 'AUDIO PAUSED — TAP'}</button>}
+      </span>
+      <span className="pu-group">
+        <button type="button" aria-pressed={armed} onClick={() => setArmed(!armed)} className={`pu-btn ${armed ? 'is-red' : ''}`}>{armed ? '● REC ARMED' : '● REC'}</button>
+        {armed && playing && (
+          <button type="button" className="pu-btn is-red" aria-label="Abort the pass in progress"
+            onClick={() => { projectController.abortTake(); stopTransport(); setTransportMessage('ABORT: the pass in progress was removed.'); }}>ABORT</button>
+        )}
+        {takeChoice && (
+          <>
+            <button type="button" className="pu-btn" onClick={() => setTakeChoice(false)}>KEEP TAKE</button>
+            <button type="button" className="pu-btn is-red" onClick={() => {
+              setTakeChoice(false);
+              setTransportMessage(projectController.discardLastTake() ? 'DISCARD: the last pass was removed.' : 'Nothing to discard: the last pass was already changed.');
+            }}>DISCARD</button>
+          </>
+        )}
+        <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport} className={`pu-btn ${paused ? 'is-amber' : ''}`}>{paused ? 'PAUSED' : 'PAUSE'}</button>
+        <button type="button" aria-pressed={fillActive} className={`pu-btn ${fillActive ? 'is-amber' : ''}`}
+          onPointerDown={() => { setFillActive(true); trackerEngine.setFillActive(true); }}
+          onPointerUp={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
+          onPointerCancel={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
+          onBlur={() => { setFillActive(false); trackerEngine.setFillActive(false); }}>FILL</button>
+        <button type="button" aria-pressed={countInEnabled} className={`pu-btn ${countInEnabled ? 'is-on' : ''}`} onClick={() => setCountInEnabled(!countInEnabled)}>COUNT IN</button>
+        <button type="button" aria-pressed={metronomeEnabled} className={`pu-btn ${metronomeEnabled ? 'is-on' : ''}`} onClick={() => handleMetronomeChange(!metronomeEnabled)}>CLICK</button>
+      </span>
+      <span className="pu-read" role="status">STEP {displayStepNumber} · SUB <SubtickNumber /></span>
+      <span className="pu-group pu-master"><MasterOutput savedLocally={savedLocally} /></span>
+      {(transportMessage || bundleStatus || padBank.storageError || projectController.hasSaveError()) && (
+        <span role="alert" className="pu-alert">
+          {padBank.storageError ? padBank.storageStatus : projectController.hasSaveError() ? 'PHRASE SAVE FAILED' : transportMessage || bundleStatus}
+        </span>
+      )}
+      <button type="button" className={`pu-btn pu-more ${moreOpen ? 'is-on' : ''}`} aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}>⋯ MORE</button>
+      {moreOpen && (
+        <div className="pu-menu" role="menu" aria-label="More">
+          <div className="pu-menu-row"><span className="pu-label">VIEWS</span>
+            {(['phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => (
+              <button key={tab} type="button" className="pu-btn" onClick={() => { setMoreOpen(false); setCurrentTab(tab); }}>{tab.toUpperCase()} ▸</button>
+            ))}
+          </div>
+          <div className="pu-menu-row"><span className="pu-label">EDIT</span>
+            <button type="button" className="pu-btn" onClick={handleRedo} disabled={!projectController.canRedo()}>REDO</button>
+            <button type="button" className="pu-btn" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD {padBank.selectedPadId}</button>
+            <button type="button" className="pu-btn" aria-expanded={drawerOpen} onClick={() => { setMoreOpen(false); setDrawerOpen((o) => !o); }}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
+          </div>
+          <div className="pu-menu-row"><span className="pu-label">PROJECT</span>
+            <button type="button" className="pu-btn" onClick={() => void exportBundle()} disabled={bundleBusy || !padBank.storageReady}>EXPORT .SP8</button>
+            <button type="button" className="pu-btn" onClick={() => bundleInputRef.current?.click()} disabled={bundleBusy || !padBank.storageReady}>IMPORT .SP8</button>
+            <button type="button" className="pu-btn" aria-pressed={silent === 'play'}
+              title={silent === 'play' ? 'Heard on Silent; other apps pause' : 'Other apps keep playing; Silent mutes SP-M8x'}
+              onClick={() => silentMode.setMode(silent === 'play' ? 'mix' : 'play')}>SILENT: {silent === 'play' ? 'PLAY' : 'MIX'}</button>
+          </div>
+          <div className="pu-menu-row"><span className="pu-label">REC</span>
+            <button type="button" aria-pressed={calibrating} disabled={calibrating} onClick={() => { setMoreOpen(false); void startCalibration(); }}
+              className={`pu-btn ${calibrating ? 'is-amber' : ''}`}>{calibrating ? 'CALIBRATING…' : 'CALIBRATE'}</button>
+            <span className="pu-read">OFFSET {recOffsetMs !== null ? `${recOffsetMs} ms`
+              : `${Math.round(recordOffsetSeconds(audioEngine.getContext() ?? { currentTime: 0 }) * 1000)} ms est.`}</span>
+            {recOffsetMs !== null && <button type="button" onClick={resetRecordOffset} className="pu-btn" aria-label="Reset recording offset">RESET</button>}
+            {velMode === 'fixed' && (
+              <label className="pu-read">FIXED VEL
+                <NeutralRange min={1} max={127} aria-label="Fixed velocity" value={velFixed} className="w-20"
+                  onNeutral={() => { setFixedVelocity(0x7f); setVelFixed(fixedVelocity()); }}
+                  onChange={(e) => { setFixedVelocity(Number(e.target.value)); setVelFixed(fixedVelocity()); }} />
+                {velFixed.toString(16).toUpperCase().padStart(2, '0')}
+              </label>
+            )}
+            <label className="pu-read">CLICK LEVEL
+              <NeutralRange aria-label="Metronome level" min="0" max="1" step="0.01" value={metronomeVolume} className="w-20"
+                onNeutral={() => handleMetronomeChange(metronomeEnabled, 0.15)} onChange={(e) => handleMetronomeChange(metronomeEnabled, Number(e.target.value))} />
+            </label>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="app-shell chassis flex flex-col w-full text-[var(--text-primary)] font-mono overflow-hidden select-none">
+    <div className={`app-shell chassis flex flex-col w-full text-[var(--text-primary)] font-mono overflow-hidden select-none ${panelView ? 'is-panel-view' : ''}`}>
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[var(--bg-canvas)] border-b border-[var(--border-grid)] shrink-0">
         <h1 className="text-xs font-black tracking-widest text-[var(--accent-phrase)]">SP-M8x <span className="text-zinc-500 font-normal">v0.9.2</span></h1>
         <nav className="workspace-nav flex items-center space-x-1 bg-zinc-950 p-1 rounded-lg border border-[var(--border-grid)]">
@@ -778,7 +873,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           {bundleStatus && <span role={bundleStatus.includes('FAILED') ? 'alert' : 'status'} className="text-[9px] text-cyan-300">{bundleStatus}</span>}
         </div>
       </header>
-      <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
+      {panelView && renderPanelUtility()}
+      <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} ${panelView ? 'is-panel-main' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'panel' ? (
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
           <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo}
@@ -942,17 +1038,17 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           <label className="flex items-center gap-1">LEVEL<NeutralRange aria-label="Metronome level" min="0" max="1" step="0.01" value={metronomeVolume} onNeutral={() => handleMetronomeChange(metronomeEnabled, 0.15)} onChange={(e) => handleMetronomeChange(metronomeEnabled, Number(e.target.value))} /></label>
           <button type="button" className="transport-control" title="M8 grooves: the song groove and grooves 01-1F."
             onClick={() => setGrooveOpen(true)}>GROOVE {grooveId.toString(16).toUpperCase().padStart(2, '0')}</button>
-          {grooveOpen && <GroovePanel onClose={() => setGrooveOpen(false)} />}
           <span role="status">STEP {displayStepNumber} · SUB <SubtickNumber /></span>
           <LiveEraseSweep playing={playing} playhead={playhead} liveEraseState={liveEraseState} onErased={setLiveEraseState} />
           {paused && pausedPadTarget.isPadLocked && pausedPadTarget.lockedPadId && <span role="status" className="text-amber-300">SNAP PAD: {pausedPadTarget.lockedPadId}</span>}
-          <MasterOutput savedLocally={padBank.storageReady && !padBank.storageError && !projectController.hasSaveError() && !['SAVING', 'DELETING'].includes(padBank.storageStatus)} />
+          {!panelView && <MasterOutput savedLocally={padBank.storageReady && !padBank.storageError && !projectController.hasSaveError() && !['SAVING', 'DELETING'].includes(padBank.storageStatus)} />}
           {padBank.storageError && <span role="alert" className="text-rose-400">{padBank.storageStatus}</span>}
           {projectController.hasSaveError() && <span role="alert" className="text-rose-400">PHRASE SAVE FAILED</span>}
           {transportMessage && <span role="alert" className="text-rose-400">{transportMessage}</span>}
           <span className="sr-only" aria-live="polite">Project revision {projectRevision}</span>
         </div>
       </footer>
+      {grooveOpen && <GroovePanel onClose={() => setGrooveOpen(false)} />}
     </div>
   );
 };
