@@ -789,7 +789,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             onEraseHold={(held) => setLiveEraseState(held ? projectController.setLiveEraseHold(true, padBank.selectedPadId) : projectController.setLiveEraseHold(false))}
             recQuant={recQuant} onRecQuant={(next) => { setRecQuant(next); saveRecQuant(next); }}
             velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}
-            padBank={padBank} />
+            padBank={padBank} triggerPad={triggerPad} />
         ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}

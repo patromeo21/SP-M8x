@@ -329,3 +329,20 @@
 .fx-panel .fx-keys .btn { min-height: 34px; overflow: hidden; }
 .fx-panel .fx-key.sel { outline: 1.5px solid var(--amber); outline-offset: 1px; }
 .fx-panel .fx-key::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: var(--macro-fill, 0%); background: var(--amber); box-shadow: 0 0 6px var(--amber-glow); }
+
+/* 2e pads (2026-12-20): banks A-D + SNAP, 4x4 pads (MPC order), utility column. */
+.fx-panel .pad-zone { position: relative; }
+.fx-panel button.sp-pad { font-family: inherit; padding: 0; color: inherit; }
+.fx-panel .sp-pad.is-selected { outline: 3px solid var(--amber); outline-offset: 2px; }
+.fx-panel .sp-pad.is-empty.theme-pink { background: linear-gradient(145deg, #c9a9b1 0%, #a5808b 100%); }
+.fx-panel .sp-pad.is-empty.theme-blue { background: linear-gradient(145deg, #b4cbd4 0%, #8aaab8 100%); }
+.fx-panel .sp-pad.is-empty .pad-num, .fx-panel .sp-pad.is-empty .pad-name { opacity: 0.6; }
+.fx-panel .sp-pad.is-off { opacity: 0.28; }
+.fx-panel .sp-pad.is-sounding { outline: 3px solid #ffffff; box-shadow: 0 0 20px var(--ice), 0 5px 0 #14171c; }
+.fx-panel .sp-pad.is-muted { filter: grayscale(0.85) brightness(0.55); box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red-glow); }
+.fx-panel .sp-pad.is-soloed { box-shadow: 0 0 0 2px var(--amber), 0 0 14px var(--amber-glow); }
+.fx-panel .sp-pad.is-out { opacity: 0.35; }
+.fx-panel .snap-sub { font-size: 7px; }
+.fx-panel .pad-status { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); padding: 2px 8px; border-radius: 4px; background: rgba(10,12,15,0.86); color: var(--amber); font-family: var(--font-lcd); font-size: 9px; white-space: nowrap; pointer-events: none; }
+.fx-panel .utility-strip .slot.util-lg { flex: 1; min-height: 0; }
+.fx-panel .pad-matrix-host { display: contents; }

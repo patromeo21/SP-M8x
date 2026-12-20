@@ -55,6 +55,8 @@ export interface PadBankManagerProps {
   activePatternIndex?: number;
   activeStepIndex?: number;
   activeSubtickIndex?: number;
+  /** 'panel': only the 4x4 pads in the main panel's v5 look (CSS step 2e, 2026-12-20), MPC order (1 bottom-left). */
+  look?: 'workspace' | 'panel';
 }
 
 const BANK_PAD_INDICES = Array.from({ length: 16 }, (_, index) => index + 1);
@@ -73,7 +75,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
   isEraseHeld = false, onToggleEraseHold, isTransportPlaying = false, isRecording = false,
-  activePatternIndex, activeStepIndex, activeSubtickIndex,
+  activePatternIndex, activeStepIndex, activeSubtickIndex, look = 'workspace',
 }) => {
   const [deleteMode, setDeleteMode] = useState(false);
   // Step 8: MPC Pad Mute-style modes. While MUTE or SOLO is on, pads mute / solo instead of playing
@@ -333,6 +335,85 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     return slice === null ? '' : sliceTag(slice);
   };
 
+
+  /** One pad's touch handlers (play, MUTE / SOLO modes, erase, edit modes), shared by both looks. */
+  const padHandlers = (padId: string, padIndex: number) => ({
+    onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (perfMode) {
+        releasePadPointer(event.pointerId);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        activePadPointersRef.current.set(event.pointerId, pressPerf(perfMode, padId));
+        return;
+      }
+      if (effectiveEraseHeld) projectController.setLiveErasePadHold(true, padId);
+      if (!deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) {
+        releasePadPointer(event.pointerId);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        // Step 6: where the pad is touched (0 = top edge) sets VOL in ZONE mode.
+        const rect = event.currentTarget.getBoundingClientRect();
+        const fromTop = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0;
+        const release = withTouchPosition(fromTop, () => handlePadPress(padId, padIndex));
+        if (release) activePadPointersRef.current.set(event.pointerId, release);
+      }
+    },
+    onPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => {
+      releasePadPointer(event.pointerId);
+      releasePadHold();
+    },
+    onPointerCancel: (event: React.PointerEvent<HTMLButtonElement>) => {
+      releasePadPointer(event.pointerId);
+      releasePadHold();
+    },
+    onLostPointerCapture: (event: React.PointerEvent<HTMLButtonElement>) => releasePadPointer(event.pointerId),
+    onPointerLeave: (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) releasePadPointer(event.pointerId);
+      releasePadHold();
+    },
+    onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (perfMode) {
+        // Keyboard press in a MUTE / SOLO mode: toggle (pointer presses are handled on down).
+        if (event.detail === 0) audioEngine.setPerformanceMutes(withPad(audioEngine.getPerformanceMutes(), perfMode, padId, !padIsOn(audioEngine.getPerformanceMutes(), perfMode, padId)));
+        return;
+      }
+      if (event.detail !== 0 && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) return;
+      handlePadPress(padId, padIndex);
+    },
+  });
+
+  if (look === 'panel') {
+    // v5 / MPC order: 13-16 on top, 1-4 at the bottom; rows alternate pink / blue from the top.
+    const panelOrder = [13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4];
+    return (
+      <div className="pad-matrix-host">
+        <div className="pad-matrix">
+          {panelOrder.map((padIndex, position) => {
+            const padId = `${activeBank}${padIndex}`;
+            const slot = slots[padId];
+            const padMuted = padIsOn(mutes, 'mute', padId);
+            const padSoloed = padIsOn(mutes, 'solo', padId);
+            const hasSample = Boolean(slot?.buffer || slot?.sampleKey);
+            const padSlice = sliView ? sliceIfPresent(padSliceNumber(padId, slicePage), labelSliceCount) : null;
+            const state = [
+              Math.floor(position / 4) % 2 === 0 ? 'theme-pink' : 'theme-blue',
+              padId === selectedPadId ? 'is-selected' : '',
+              sliView ? (padSlice === null ? 'is-off' : padSlice === soundingSlice ? 'is-sounding' : '') : hasSample ? '' : 'is-empty',
+              padMuted ? 'is-muted' : padSoloed ? 'is-soloed' : isPadSoloedOut(mutes, padId) ? 'is-out' : '',
+            ].filter(Boolean).join(' ');
+            return (
+              <button key={padId} type="button" className={`sp-pad ${state}`} {...padHandlers(padId, padIndex)}
+                aria-label={sliView ? (padSlice !== null ? `Pad ${padId}: slice ${sliceTag(padSlice)} of ${selectedPadId}` : `Pad ${padId}: past the last slice`) : `Pad ${padId}`}>
+                <span className="pad-key">{padId}{padMuted ? ' M' : padSoloed ? ' S' : ''}{sidechainSourcePad === padId ? ' SC' : ''}</span>
+                <span className="pad-num">{sliView ? (padSlice !== null ? sliceTag(padSlice) : '—') : padIndex}</span>
+                <span className="pad-name">{sliView ? `${selectedPadId} SLICE` : slot?.name || 'EMPTY'}</span>
+              </button>
+            );
+          })}
+        </div>
+        {statusMessage && <div role="status" className="pad-status">{statusMessage}</div>}
+      </div>
+    );
+  }
+
   return (
     <div className="pad-bank-manager flex flex-col gap-2 min-h-0">
       <div className="pad-utility-bar flex flex-wrap items-center justify-between gap-1 text-[9px] font-mono">
@@ -483,46 +564,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           const sliceLit = padSlice !== null && padSlice === soundingSlice;
           return (
             <button key={padId} type="button"
-              onPointerDown={(event) => {
-                if (perfMode) {
-                  releasePadPointer(event.pointerId);
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  activePadPointersRef.current.set(event.pointerId, pressPerf(perfMode, padId));
-                  return;
-                }
-                if (effectiveEraseHeld) projectController.setLiveErasePadHold(true, padId);
-                if (!deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) {
-                  releasePadPointer(event.pointerId);
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  // Step 6: where the pad is touched (0 = top edge) sets VOL in ZONE mode.
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const fromTop = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0;
-                  const release = withTouchPosition(fromTop, () => handlePadPress(padId, padIndex));
-                  if (release) activePadPointersRef.current.set(event.pointerId, release);
-                }
-              }}
-              onPointerUp={(event) => {
-                releasePadPointer(event.pointerId);
-                releasePadHold();
-              }}
-              onPointerCancel={(event) => {
-                releasePadPointer(event.pointerId);
-                releasePadHold();
-              }}
-              onLostPointerCapture={(event) => releasePadPointer(event.pointerId)}
-              onPointerLeave={(event) => {
-                if (!event.currentTarget.hasPointerCapture(event.pointerId)) releasePadPointer(event.pointerId);
-                releasePadHold();
-              }}
-              onClick={(event) => {
-                if (perfMode) {
-                  // Keyboard press in a MUTE / SOLO mode: toggle (pointer presses are handled on down).
-                  if (event.detail === 0) audioEngine.setPerformanceMutes(withPad(audioEngine.getPerformanceMutes(), perfMode, padId, !padIsOn(audioEngine.getPerformanceMutes(), perfMode, padId)));
-                  return;
-                }
-                if (event.detail !== 0 && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld) return;
-                handlePadPress(padId, padIndex);
-              }}
+              {...padHandlers(padId, padIndex)}
               aria-label={`Pad ${padId}`}
               className={`pad-tile rounded border p-2 text-left font-mono transition ${
                 isMarkedForDelete ? 'border-rose-500 bg-rose-950/60 text-rose-200'

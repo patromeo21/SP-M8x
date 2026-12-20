@@ -9,13 +9,15 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { projectController, type PhraseLength } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
 import { PanelFxBay } from './PanelFxBay';
+import { PadBankManager } from '../sampler/PadBankManager';
+import { useSliPads } from '../sampler/useSliPads';
 import { usePerformanceMutes } from '../components/MuteSolo';
 import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
 import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
 import type { VelocityMode } from '../tracker/recordVelocity';
 import { ResamplePanel } from '../sampler/ResamplePanel';
 import { EVEN_SLICE_COUNTS } from '../sampler/sliceEdit';
-import type { PadBankApi } from '../sampler/usePadBank';
+import { BANKS, type PadBankApi } from '../sampler/usePadBank';
 import './panel.css';
 
 const PANEL_W = 1080;
@@ -24,6 +26,8 @@ const PANEL_H = 740;
 const PHRASE_LENGTHS: readonly PhraseLength[] = [16, 32, 48, 64];
 /** CHOP counts the jog picks from (even slices, up to every pad). */
 const CHOP_COUNTS = EVEN_SLICE_COUNTS.filter((count) => count <= 64);
+/** SNAP: holding this long reverts instead of taking a snapshot. */
+const SNAP_HOLD_MS = 600;
 const quantLabel = (q: RecQuant) => (q === 'off' ? 'OFF' : q);
 
 const hex2 = (value: number) => Math.max(0, Math.min(255, Math.round(value))).toString(16).toUpperCase().padStart(2, '0');
@@ -134,6 +138,8 @@ export interface PanelControls {
   velMode: VelocityMode;
   onVelMode: (next: VelocityMode) => void;
   padBank: PadBankApi;
+  /** The app's recording-aware pad trigger (records live hits, live erase, CALIBRATE taps). */
+  triggerPad: PadBankApi['triggerPad'];
 }
 
 export function MainPanel(props: PanelControls) {
@@ -145,6 +151,19 @@ export function MainPanel(props: PanelControls) {
   const [mode, setMode] = useState<'bpm' | 'length' | 'chop'>('bpm');
   const [chopIndex, setChopIndex] = useState(() => CHOP_COUNTS.indexOf(16));
   const [message, setMessage] = useState('');
+  const sli = useSliPads(padBank, props.triggerPad);
+  const snapHold = useRef<{ timer: number; reverted: boolean } | null>(null);
+  const [snapLit, setSnapLit] = useState(() => projectController.hasSnapshot());
+  const [sidechainPad, setSidechainPad] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => {
+      setSnapLit(projectController.hasSnapshot());
+      const sidechain = projectController.getSidechain();
+      setSidechainPad(sidechain.sourceKind === 'pad' ? sidechain.sourcePad : null);
+    };
+    read();
+    return projectController.subscribe(read);
+  }, []);
   const [typing, setTyping] = useState<string | null>(null);
   const [resampleOpen, setResampleOpen] = useState(false);
   const holdTimer = useRef<number | null>(null);
@@ -208,13 +227,29 @@ export function MainPanel(props: PanelControls) {
   };
   const toggleSlice = () => {
     if (!pad.buffer) { setMessage('NO SAMPLE'); return; }
-    const on = !padSli;
-    projectController.updatePadMetadata(pad.id, { sliActive: on });
-    if (on) {
-      if (padBank.padPlayMode !== 'BANK_64') padBank.setPadPlayMode('BANK_64');
-      if (pad.sliceMarkers.length < 2) void padBank.generateSliceMarkers(pad.id, 16).catch(() => setMessage('SLICE FAILED'));
-    }
+    sli.handleSetSliActive(!padSli);
   };
+  // SNAP (v5): tap = keep a snapshot of the arrangement, hold = revert to it (UNDO brings edits back).
+  const snapDown = () => {
+    const hold = { timer: 0, reverted: false };
+    hold.timer = window.setTimeout(() => {
+      hold.reverted = true;
+      setMessage(projectController.revertToSnapshot() ? 'REVERTED' : 'NO SNAPSHOT');
+    }, SNAP_HOLD_MS);
+    snapHold.current = hold;
+  };
+  const snapUp = () => {
+    const hold = snapHold.current;
+    snapHold.current = null;
+    if (!hold) return;
+    window.clearTimeout(hold.timer);
+    if (hold.reverted) return;
+    projectController.takeSnapshot();
+    setSnapLit(true);
+    setMessage('SNAPSHOT');
+  };
+  const sliceCount = pad.sliceMarkers.length >= 2 ? pad.sliceMarkers.length - 1 : 0;
+  const sliShown = sli.effectiveSliActive || sli.selectedPadSliEnabled;
   const chop = () => {
     if (!pad.buffer || !pad.sampleKey) { setMessage('NO SAMPLE'); return; }
     if (mode !== 'chop') { setMode('chop'); return; }
@@ -323,10 +358,35 @@ export function MainPanel(props: PanelControls) {
             </div>
             <div className="bottom-right">
               <div className="pad-zone">
-                <div className="bank-strip">{slots(5, 'b')}</div>
-                <div className="pad-matrix">{slots(16, 'p')}</div>
+                <div className="bank-strip">
+                  {BANKS.map((bank) => (
+                    <button key={bank} type="button" className={`btn icy ${padBank.activeBank === bank ? 'active' : ''}`}
+                      aria-pressed={padBank.activeBank === bank} aria-label={`Bank ${bank}`} onClick={() => padBank.setActiveBank(bank)}>{bank}</button>
+                  ))}
+                  <button type="button" className={`btn pink col ${snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert"
+                    onPointerDown={snapDown} onPointerUp={snapUp} onPointerCancel={() => { if (snapHold.current) window.clearTimeout(snapHold.current.timer); snapHold.current = null; }}>
+                    SNAP<br /><span className="snap-sub">HOLD = REVERT</span>
+                  </button>
+                </div>
+                <PadBankManager look="panel" slots={padBank.slots} activeBank={padBank.activeBank} selectedPadId={padBank.selectedPadId}
+                  padPlayMode={padBank.padPlayMode} chromaticRootOffset={padBank.chromaticRootOffset}
+                  setPadPlayMode={sli.handleSetPadPlayMode} setChromaticRootOffset={padBank.setChromaticRootOffset}
+                  triggerPad={sli.handleTriggerPad} deletePads={padBank.deletePads} copyPad={padBank.copyPad}
+                  storageReady={padBank.storageReady} updatePad={padBank.updatePad}
+                  sliActive={sliShown} setSliActive={sli.handleSetSliActive}
+                  sliceNotes={sli.selectedPadSliceNotes} setSliceNotes={sli.setSliceNotes}
+                  slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad} />
               </div>
-              <div className="utility-strip">{slots(5, 'u')}</div>
+              <div className="utility-strip">
+                <button type="button" className="btn icy" onClick={props.onOpenPhrase}>PHRASE<br />▸</button>
+                {sliShown && sliceCount > 64 ? (
+                  <button type="button" className="btn icy active" aria-label={`Slice page ${sli.slicePage + 1}: slices ${sli.slicePage * 64 + 1} to ${sli.slicePage * 64 + 64}`}
+                    onClick={() => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0)}>SLI<br />PG {sli.slicePage + 1}</button>
+                ) : slots(1, 'u-vel')}
+                {slots(1, 'u-roll')}
+                <span className="slot util-lg" aria-hidden="true" />
+                <span className="slot util-lg" aria-hidden="true" />
+              </div>
             </div>
           </section>
         </div>
