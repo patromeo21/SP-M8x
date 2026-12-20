@@ -7,6 +7,9 @@
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { projectController, type PhraseLength } from '../project/projectController';
+import { audioEngine } from '../audio/audioEngine';
+import { usePerformanceMutes } from '../components/MuteSolo';
+import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
 import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
 import type { VelocityMode } from '../tracker/recordVelocity';
 import { ResamplePanel } from '../sampler/ResamplePanel';
@@ -21,6 +24,54 @@ const PHRASE_LENGTHS: readonly PhraseLength[] = [16, 32, 48, 64];
 /** CHOP counts the jog picks from (even slices, up to every pad). */
 const CHOP_COUNTS = EVEN_SLICE_COUNTS.filter((count) => count <= 64);
 const quantLabel = (q: RecQuant) => (q === 'off' ? 'OFF' : q);
+
+const hex2 = (value: number) => Math.max(0, Math.min(255, Math.round(value))).toString(16).toUpperCase().padStart(2, '0');
+
+/**
+ * QUICK STRIP (2c): T1-T8 select the track the phrase shows and show its level (00-FF, a VT
+ * command's live level while it plays); M mutes it (tap = latch, hold = only while held, as on the
+ * MIXER); T5-T8 sit on bus B (v5 pink keys). MIXER ▸ opens the full mixer.
+ */
+function QuickStrip({ onOpenMixer }: { onOpenMixer: () => void }) {
+  const mutes = usePerformanceMutes();
+  const [selected, setSelected] = useState(() => projectController.getSelectedTrackIndex());
+  const [saved, setSaved] = useState<number[]>(() => projectController.getState().settings.trackVolumes ?? Array.from({ length: 8 }, () => 1));
+  const [live, setLive] = useState<readonly number[]>(() => audioEngine.getLiveTrackVolumes());
+  const release = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const offProject = projectController.subscribe(() => {
+      setSelected(projectController.getSelectedTrackIndex());
+      setSaved(projectController.getState().settings.trackVolumes ?? Array.from({ length: 8 }, () => 1));
+    });
+    const offLive = audioEngine.subscribeLiveTrackVolumes(setLive);
+    return () => { offProject(); offLive(); };
+  }, []);
+  const muteDown = (track: number) => {
+    release.current = latchOrHold(() => trackIsOn(audioEngine.getPerformanceMutes(), 'mute', track),
+      (on) => audioEngine.setPerformanceMutes(withTrack(audioEngine.getPerformanceMutes(), 'mute', track, on)));
+  };
+  const muteUp = () => { release.current?.(); release.current = null; };
+  return (
+    <section className="strip">
+      {saved.map((volume, track) => {
+        const level = live[track] ?? volume;
+        const muted = trackIsOn(mutes, 'mute', track);
+        const out = muted || isTrackSoloedOut(mutes, track);
+        return (
+          <div key={track} className={`tk ${track >= 4 ? 'deckb' : ''}`}>
+            <button type="button" className={`btn sel-key ${selected === track ? 'on' : ''}`} aria-pressed={selected === track}
+              aria-label={`Track ${track + 1}`} onClick={() => projectController.setSelectedTrackIndex(track)}>
+              <span className="row"><span className={`led ${out ? '' : 'blue-on'}`} />T{track + 1}<span className="hx">{hex2(level * 255)}</span></span>
+            </button>
+            <button type="button" className={`btn mk ${muted ? 'active' : ''}`} aria-pressed={muted} aria-label={`Mute track ${track + 1}`}
+              title="Tap: latch. Hold: only while held." onPointerDown={() => muteDown(track)} onPointerUp={muteUp} onPointerCancel={muteUp}>M</button>
+          </div>
+        );
+      })}
+      <button type="button" className="btn mixer-key" onClick={onOpenMixer}>MIXER ▸</button>
+    </section>
+  );
+}
 
 const slots = (count: number, key: string) => Array.from({ length: count }, (_, index) => <span key={`${key}${index}`} className="slot" aria-hidden="true" />);
 
@@ -72,6 +123,7 @@ export interface PanelControls {
   onPlayStop: () => void;
   onOpenPhrase: () => void;
   onOpenGroove: () => void;
+  onOpenMixer: () => void;
   canUndo: boolean;
   onUndo: () => void;
   eraseHeld: boolean;
@@ -262,7 +314,7 @@ export function MainPanel(props: PanelControls) {
             </div>
           </section>
 
-          <section className="strip">{slots(9, 't')}</section>
+          <QuickStrip onOpenMixer={props.onOpenMixer} />
 
           <section className="bottom-section">
             <div className="bottom-left">

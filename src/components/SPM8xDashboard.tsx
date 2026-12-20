@@ -783,7 +783,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
           <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo}
             playing={playing || starting} onPlayStop={() => (playing || starting ? stopTransport() : startTransport())}
-            onOpenPhrase={() => setCurrentTab('phrase')} onOpenGroove={() => setGrooveOpen(true)}
+            onOpenPhrase={() => setCurrentTab('phrase')} onOpenGroove={() => setGrooveOpen(true)} onOpenMixer={() => setCurrentTab('mixer')}
             canUndo={projectController.canUndo()} onUndo={handleUndo}
             eraseHeld={liveEraseState.isEraseHeld}
             onEraseHold={(held) => setLiveEraseState(held ? projectController.setLiveEraseHold(true, padBank.selectedPadId) : projectController.setLiveEraseHold(false))}
