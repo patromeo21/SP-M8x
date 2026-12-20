@@ -479,7 +479,7 @@ export class TrackerEngine {
   }
 
   public nextBar(afterTime: number): { time: number; bpm: number } {
-    if (!this.playing) throw new Error('Start the transport before bouncing.');
+    if (!this.playing) throw new Error('Press PLAY, then RECORD.');
     // The next bar line (every 16 steps) on the playing groove.
     if (afterTime <= this.transportStart) return { time: this.transportStart, bpm: this.bpm };
     const position = this.positionAtTime(afterTime);

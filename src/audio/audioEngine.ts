@@ -412,6 +412,34 @@ class AudioEngine {
     return () => output.disconnect(node);
   }
 
+  /**
+   * RESAMPLE (Stage 6 step 10): taps MST (as heard) or bus A / B after its punch-in FX and
+   * PUNCH-MUTE, before MST's own FX. Live track / pad MUTE and SOLO already silence voices
+   * upstream, so a muted track or pad is never in the capture.
+   */
+  public connectCapture(source: FxBus, node: AudioNode): () => void {
+    if (source === 'MST') return this.connectMasterCapture(node);
+    const bus = this.macroBuses?.[source];
+    if (!bus) throw new Error('Audio output is unavailable.');
+    bus.muteGain.connect(node);
+    return () => bus.muteGain.disconnect(node);
+  }
+
+  /** RESAMPLE preview: loops a captured buffer straight to the output (it was captured as heard). */
+  public playCapturePreview(buffer: AudioBuffer): () => void {
+    const context = this.ctx;
+    if (!context) throw new Error('Audio output is unavailable.');
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(context.destination);
+    source.start(context.currentTime + 0.02);
+    return () => {
+      try { source.stop(); } catch { /* already stopped */ }
+      source.disconnect();
+    };
+  }
+
   public getActiveVoiceCount(): number {
     const now = this.ctx?.currentTime ?? 0;
     return [...this.activeVoices.values()].filter(

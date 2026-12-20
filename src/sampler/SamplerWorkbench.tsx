@@ -8,11 +8,15 @@ import { trackerEngine } from '../tracker/trackerEngine';
 import type { PadBankApi, PadSlot } from './usePadBank';
 import type { AudioWaveformCanvasProps } from './AudioWaveformCanvas';
 import { WaveformEditor } from './WaveformEditor';
-import { useBounceToPad } from './useBounceToPad';
-import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
+import { assignBounceToPad, encodeBounceWav } from './bounceAudio';
 import { SKIP_BACK_BARS, skipBackRecorder } from './skipBack';
+import { ResamplePanel } from './ResamplePanel';
 
-const BOUNCE_BARS: readonly BounceBars[] = [1, 2, 4, 8];
+/**
+ * Stage 6 step 10 (owner 2026-12-20): RESAMPLE replaces BOUNCE and SKIP. SKIP (skip-back GRAB) is
+ * hidden, not removed: set this to true to bring the button back (its recorder only runs when shown).
+ */
+const SKIP_BACK_VISIBLE = false;
 
 export interface SamplerWorkbenchProps {
   pad: PadSlot;
@@ -49,7 +53,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   const [chopping, setChopping] = useState(false);
   const [chopMessage, setChopMessage] = useState('');
   const [chopError, setChopError] = useState(false);
-  const [bounceBars, setBounceBars] = useState<BounceBars>(1);
+  const [resampleOpen, setResampleOpen] = useState(false);
   const [snapViewAction, setSnapViewAction] = useState<(() => void) | null>(null);
 
   const handleLoadSample = useCallback<PadBankApi['loadSample']>(
@@ -61,12 +65,11 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
     [onLoadSample, onResetPadAdsr],
   );
 
-  const bounce = useBounceToPad(handleLoadSample, getPadSettings);
-
   // Skip-back (Stage 4.5d): keep the recorder running once audio is on, fresh on tempo changes.
   const [skipMessage, setSkipMessage] = useState('');
   const [skipBusy, setSkipBusy] = useState(false);
   useEffect(() => {
+    if (!SKIP_BACK_VISIBLE) return undefined;
     const tick = () => {
       const context = audioEngine.getContext();
       if (context && context.state === 'running') {
@@ -179,42 +182,29 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
                 ? 'WAIT'
                 : 'REC'}
         </button>
-        <select
-          aria-label="Bounce length in bars"
-          value={bounceBars}
-          disabled={bounce.status.busy}
-          onChange={(event) => {
-            const bars = BOUNCE_BARS.find((value) => String(value) === event.target.value);
-            if (bars !== undefined) setBounceBars(bars);
-          }}
-          className="bg-zinc-900 border border-zinc-700 rounded text-[9px] text-zinc-200"
-        >
-          {BOUNCE_BARS.map((bars) => (
-            <option key={bars} value={bars}>
-              {bars} BAR{bars === 1 ? '' : 'S'}
-            </option>
-          ))}
-        </select>
         <button
           type="button"
-          disabled={!storageReady && !bounce.status.busy}
-          onClick={() =>
-            bounce.status.busy ? bounce.cancel() : void bounce.start(pad.id, bounceBars)
-          }
-          className="chop-action px-1 text-[9px] font-bold text-cyan-300 disabled:opacity-40"
+          disabled={!storageReady}
+          onClick={() => setResampleOpen(true)}
+          className="chop-action px-1 text-[9px] font-bold text-rose-300 disabled:opacity-40"
         >
-          {bounce.status.busy ? 'CANCEL BOUNCE' : `BOUNCE TO ${pad.id}`}
+          RESAMPLE
         </button>
         <button
           type="button"
-          disabled={!storageReady || skipBusy || bounce.status.busy}
+          hidden={!SKIP_BACK_VISIBLE}
+          disabled={!storageReady || skipBusy}
           aria-label={`Skip back: send the last ${SKIP_BACK_BARS} bars to ${pad.id}`}
           onClick={() => void skipBack()}
           className="chop-action px-1 text-[9px] font-bold text-amber-300 disabled:opacity-40"
         >
           {skipBusy ? 'SKIP…' : `SKIP ${SKIP_BACK_BARS} BARS`}
         </button>
-        {skipMessage && <span role="status" className="text-[9px] text-zinc-400">{skipMessage}</span>}
+        {SKIP_BACK_VISIBLE && skipMessage && <span role="status" className="text-[9px] text-zinc-400">{skipMessage}</span>}
+        {resampleOpen && (
+          <ResamplePanel selectedPadId={pad.id} getPadSettings={getPadSettings} onLoadSample={handleLoadSample}
+            storageReady={storageReady} onClose={() => setResampleOpen(false)} />
+        )}
         <div className="sampler-slicer-controls">
           <select
             id={`slice-count-${pad.id}`}
@@ -292,14 +282,6 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
           }`}
         >
           {chopMessage}
-        </div>
-      )}
-      {bounce.status.message && (
-        <div
-          role={bounce.status.error ? 'alert' : 'status'}
-          className={`text-[9px] ${bounce.status.error ? 'text-rose-300' : 'text-cyan-300'}`}
-        >
-          {bounce.status.message}
         </div>
       )}
       {recordingStatus.phase !== 'idle' || recordingStatus.message ? (

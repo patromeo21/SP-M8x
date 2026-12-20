@@ -1,0 +1,214 @@
+/**
+ * RESAMPLE screen (Stage 6 step 10, owner 2026-12-07 / 2026-12-20): RECORD the next 1, 2, 4 or 8
+ * bars of MST, bus A or bus B, then preview the capture on a loop and SAVE it to a pad or DISCARD
+ * it. Nothing is written until SAVE. Live MUTE / SOLO set before RECORD (tracks on the MIXER, pads
+ * on the pad bar) decide what is in it. Plain controls for now; the kept mock-up ("SP-M8x step 10
+ * RESAMPLE") is the look for the CSS stage. GRAB (skip-back) is hidden, owner 2026-12-20.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { audioEngine } from '../audio/audioEngine';
+import { usePerformanceMutes } from '../components/MuteSolo';
+import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
+import { RESAMPLE_SOURCES, replacedName, resolveTarget, tracksInCapture, type ResampleSource, type ResampleTarget } from './resampleTargets';
+import { useBounceToPad, type ResampleCapture } from './useBounceToPad';
+import { BANKS } from './usePadBank';
+import type { PadBankApi } from './usePadBank';
+
+const RECORD_BARS: readonly BounceBars[] = [1, 2, 4, 8];
+const sourceLabel = (source: ResampleSource) => (source === 'MST' ? 'MST' : `BUS ${source}`);
+const sameTarget = (a: ResampleTarget, b: ResampleTarget) =>
+  a.kind === b.kind && (a.kind !== 'bank' || (b.kind === 'bank' && a.bank === b.bank));
+
+function CaptureWave({ buffer, bars }: { buffer: AudioBuffer; bars: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const draw = () => {
+      const ratio = window.devicePixelRatio || 1;
+      const width = Math.max(1, Math.round(element.clientWidth * ratio));
+      const height = Math.max(1, Math.round(element.clientHeight * ratio));
+      element.width = width;
+      element.height = height;
+      const g = element.getContext('2d');
+      if (!g) return;
+      g.clearRect(0, 0, width, height);
+      g.fillStyle = 'rgba(110,255,232,0.18)';
+      for (let beat = 1; beat < bars * 4; beat++) g.fillRect(Math.round((beat / (bars * 4)) * width), 0, beat % 4 ? 1 : 2, height);
+      const left = buffer.getChannelData(0);
+      const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
+      const per = buffer.length / width;
+      g.fillStyle = 'rgb(110,255,232)';
+      for (let x = 0; x < width; x++) {
+        let peak = 0;
+        const end = Math.min(buffer.length, Math.floor((x + 1) * per));
+        for (let i = Math.floor(x * per); i < end; i++) peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+        const h = Math.min(1, peak) * height * 0.46;
+        g.fillRect(x, height / 2 - h, 1, Math.max(1, h * 2));
+      }
+    };
+    draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [buffer, bars]);
+  return <canvas ref={canvas} className="w-full h-40 rounded border border-zinc-700 bg-black" aria-label="Captured audio" />;
+}
+
+export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, storageReady, onClose }: {
+  selectedPadId: string;
+  getPadSettings: PadBankApi['getPadSettings'];
+  onLoadSample: PadBankApi['loadSample'];
+  storageReady: boolean;
+  onClose: () => void;
+}) {
+  const [source, setSource] = useState<ResampleSource>('MST');
+  const [capture, setCapture] = useState<ResampleCapture | null>(null);
+  const [target, setTarget] = useState<ResampleTarget>({ kind: 'free' });
+  const [previewing, setPreviewing] = useState(false);
+  const [message, setMessage] = useState('');
+  const stopPreview = useRef<(() => void) | null>(null);
+  const mutes = usePerformanceMutes();
+  const record = useBounceToPad((captured) => { setCapture(captured); setMessage(''); });
+
+  const endPreview = () => {
+    stopPreview.current?.();
+    stopPreview.current = null;
+    setPreviewing(false);
+  };
+  useEffect(() => () => { stopPreview.current?.(); stopPreview.current = null; }, []);
+  // A recording that is still running when the screen closes is cancelled.
+  const close = () => {
+    endPreview();
+    if (record.status.busy) record.cancel();
+    onClose();
+  };
+
+  const padId = resolveTarget(target, selectedPadId, getPadSettings);
+  const replaces = replacedName(padId, getPadSettings);
+  const inCapture = tracksInCapture(source, mutes);
+  const padsOut = mutes.padMute.length + (mutes.padSolo.length > 0 ? 1 : 0);
+
+  const startRecord = (bars: BounceBars) => {
+    endPreview();
+    setCapture(null);
+    void record.start(bars, source);
+  };
+  const save = () => {
+    if (!capture || !padId) return;
+    try {
+      endPreview();
+      assignBounceToPad(padId, capture.buffer, encodeBounceWav(capture.buffer), onLoadSample, getPadSettings,
+        `RESAMPLE ${capture.bars}BAR ${sourceLabel(capture.source)}`);
+      setCapture(null);
+      onClose();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not save to the pad.');
+    }
+  };
+  const discard = () => {
+    endPreview();
+    setCapture(null);
+    setMessage('Discarded. Every pad is as it was.');
+  };
+  const togglePreview = () => {
+    if (!capture) return;
+    if (previewing) { endPreview(); return; }
+    try {
+      stopPreview.current = audioEngine.playCapturePreview(capture.buffer);
+      setPreviewing(true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not preview.');
+    }
+  };
+
+  const option = (choice: ResampleTarget, label: string, note: string, warn = false) => {
+    const id = resolveTarget(choice, selectedPadId, getPadSettings);
+    const on = sameTarget(choice, target);
+    return (
+      <button key={label} type="button" disabled={!id} aria-pressed={on} onClick={() => setTarget(choice)}
+        className={`compact-block-button px-2 py-1 text-left flex flex-col disabled:opacity-40 ${on ? 'border-cyan-400 text-cyan-200' : ''} ${warn && id ? 'text-amber-300' : ''}`}>
+        <span>{label}</span><span className="text-[10px] opacity-80">{note}</span>
+      </button>
+    );
+  };
+  const selectedName = replacedName(selectedPadId, getPadSettings);
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Resample"
+      className="resample-panel fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+      <div className="w-full max-w-4xl max-h-full overflow-auto rounded-lg border border-cyan-800 bg-zinc-950 p-4 font-mono text-xs text-zinc-200 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <span className="text-cyan-300 font-bold">RESAMPLE{capture ? ` › ${capture.bars} BAR${capture.bars > 1 ? 'S' : ''} · ${sourceLabel(capture.source)}` : ''}</span>
+          <button type="button" className="compact-block-button px-3 py-1" onClick={close}>EXIT</button>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-[200px_minmax(0,1fr)_200px]">
+          <div className="flex flex-col gap-2">
+            <span className="text-zinc-400">RECORD · NEXT BARS</span>
+            <div className="grid grid-cols-4 gap-1" role="group" aria-label="Record length">
+              {RECORD_BARS.map((bars) => (
+                <button key={bars} type="button" disabled={!storageReady || record.status.busy}
+                  className="compact-block-button py-2 text-rose-300 disabled:opacity-40" onClick={() => startRecord(bars)}>{bars}</button>
+              ))}
+            </div>
+            {record.status.busy && <button type="button" className="compact-block-button py-1" onClick={() => record.cancel()}>CANCEL</button>}
+            <span role="status" className={record.status.error ? 'text-rose-400' : 'text-zinc-400'}>
+              {record.status.message || 'starts on the next bar · keep playing'}
+            </span>
+            <span className="text-zinc-400">SOURCE</span>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label="Capture source">
+              {RESAMPLE_SOURCES.map((value) => (
+                <button key={value} type="button" disabled={record.status.busy} aria-pressed={source === value}
+                  className={`compact-block-button py-2 disabled:opacity-40 ${source === value ? 'border-cyan-400 text-cyan-200' : ''}`}
+                  onClick={() => setSource(value)}>{sourceLabel(value)}</button>
+              ))}
+            </div>
+            <span className="text-zinc-400">IN THE CAPTURE</span>
+            <div className="grid grid-cols-4 gap-1" aria-label="Tracks in the capture">
+              {inCapture.map((on, track) => (
+                <span key={track} className={`text-center py-1 rounded border ${on ? 'border-cyan-700 text-cyan-200' : 'border-zinc-800 text-zinc-600 line-through'}`}>T{track + 1}</span>
+              ))}
+            </div>
+            <span className="text-zinc-500">
+              Mute or solo tracks (MIXER) or pads (pad bar) before RECORD: muted ones are left out.{padsOut > 0 ? ' Pad mutes / solos are on.' : ''}
+            </span>
+          </div>
+          <div className="flex flex-col gap-2 min-w-0">
+            <div className="flex gap-2">
+              <button type="button" disabled={!capture} aria-pressed={previewing} onClick={togglePreview}
+                className={`compact-block-button flex-1 py-2 disabled:opacity-40 ${previewing ? 'border-emerald-400 text-emerald-300' : ''}`}>
+                {previewing ? '■ STOP PREVIEW' : '▶ PREVIEW LOOP'}
+              </button>
+            </div>
+            {capture
+              ? <CaptureWave buffer={capture.buffer} bars={capture.bars} />
+              : <div className="h-40 rounded border border-zinc-800 flex items-center justify-center text-zinc-600">PLAY, then pick a RECORD length</div>}
+            {capture && (
+              <span className="text-zinc-400">
+                {capture.bars} bar{capture.bars > 1 ? 's' : ''} · {capture.buffer.duration.toFixed(2)}s · {capture.bpm} BPM · {sourceLabel(capture.source)} · {Math.round(capture.buffer.sampleRate / 1000)}k stereo
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-zinc-400">SAVE TO · <span className="text-cyan-200">{padId ?? '--'}</span></span>
+            <span className={replaces ? 'text-amber-300' : 'text-zinc-500'}>{padId ? (replaces ? `REPLACES ${replaces}` : 'empty pad · nothing replaced') : 'no free pad here'}</span>
+            {option({ kind: 'selected' }, `SELECTED PAD ${selectedPadId}`, selectedName ? `REPLACES ${selectedName}` : 'empty pad', Boolean(selectedName))}
+            {option({ kind: 'free' }, `NEXT FREE PAD ${resolveTarget({ kind: 'free' }, selectedPadId, getPadSettings) ?? ''}`, 'empty pad')}
+            {BANKS.map((bank) => {
+              const id = resolveTarget({ kind: 'bank', bank }, selectedPadId, getPadSettings);
+              return option({ kind: 'bank', bank }, `BANK ${bank}`, id ? `first free · ${id}` : 'full');
+            })}
+            <div className="grid grid-cols-2 gap-1 mt-2">
+              <button type="button" disabled={!capture || !padId || !storageReady} onClick={save}
+                className="compact-block-button py-3 text-emerald-300 disabled:opacity-40">SAVE</button>
+              <button type="button" disabled={!capture} onClick={discard}
+                className="compact-block-button py-3 text-rose-300 disabled:opacity-40">DISCARD</button>
+            </div>
+            {message && <span role="alert" className="text-zinc-300">{message}</span>}
+          </div>
+        </div>
+        <span className="text-zinc-500">Nothing is written until SAVE · DISCARD keeps every pad as it was.</span>
+      </div>
+    </div>
+  );
+}
