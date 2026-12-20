@@ -785,7 +785,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             playing={playing || starting} onPlayStop={() => (playing || starting ? stopTransport() : startTransport())}
             onOpenPhrase={() => setCurrentTab('phrase')} onOpenGroove={() => setGrooveOpen(true)} onOpenMixer={() => setCurrentTab('mixer')}
             canUndo={projectController.canUndo()} onUndo={handleUndo}
-            eraseHeld={liveEraseState.isEraseHeld}
+            eraseHeld={liveEraseState.isEraseHeld} eraseTarget={liveEraseState.isPadHeld ? liveEraseState.targetPadId : null}
             onEraseHold={(held) => setLiveEraseState(held ? projectController.setLiveEraseHold(true, padBank.selectedPadId) : projectController.setLiveEraseHold(false))}
             recQuant={recQuant} onRecQuant={(next) => { setRecQuant(next); saveRecQuant(next); }}
             velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}

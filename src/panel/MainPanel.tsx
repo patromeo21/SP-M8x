@@ -28,6 +28,8 @@ const PHRASE_LENGTHS: readonly PhraseLength[] = [16, 32, 48, 64];
 const CHOP_COUNTS = EVEN_SLICE_COUNTS.filter((count) => count <= 64);
 /** SNAP: holding this long reverts instead of taking a snapshot. */
 const SNAP_HOLD_MS = 600;
+/** How long a short LED message stays up. */
+const MESSAGE_MS = 1800;
 const quantLabel = (q: RecQuant) => (q === 'off' ? 'OFF' : q);
 
 const hex2 = (value: number) => Math.max(0, Math.min(255, Math.round(value))).toString(16).toUpperCase().padStart(2, '0');
@@ -132,6 +134,8 @@ export interface PanelControls {
   canUndo: boolean;
   onUndo: () => void;
   eraseHeld: boolean;
+  /** The pad held while ERASE is held (shown on the LED), or null. */
+  eraseTarget: string | null;
   onEraseHold: (held: boolean) => void;
   recQuant: RecQuant;
   onRecQuant: (next: RecQuant) => void;
@@ -202,10 +206,14 @@ export function MainPanel(props: PanelControls) {
   }, []);
 
   const ledValue = mode === 'length' ? String(phraseLength) : mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
-  const ledSub = message || (mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : 'BPM / VALUE');
+  const ledSub = mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : 'BPM / VALUE';
+  // Words on the LED (2e fix, owner 2026-12-20): a short message, or ERASE while ERASE is held, shows
+  // in the big readout itself (SP-404 style), not in the small label under it.
+  const ledText = message || (props.eraseHeld ? (props.eraseTarget ? `ERASE ${props.eraseTarget}` : 'ERASE') : '');
+  const ledTextSize = ledText.length <= 5 ? 'is-text' : ledText.length <= 8 ? 'is-text mid' : 'is-text long';
   useEffect(() => {
     if (!message) return undefined;
-    const timer = window.setTimeout(() => setMessage(''), 1400);
+    const timer = window.setTimeout(() => setMessage(''), MESSAGE_MS);
     return () => window.clearTimeout(timer);
   }, [message]);
 
@@ -234,7 +242,7 @@ export function MainPanel(props: PanelControls) {
     const hold = { timer: 0, reverted: false };
     hold.timer = window.setTimeout(() => {
       hold.reverted = true;
-      setMessage(projectController.revertToSnapshot() ? 'REVERTED' : 'NO SNAPSHOT');
+      setMessage(projectController.revertToSnapshot() ? 'REVERT' : 'NO SNAP');
     }, SNAP_HOLD_MS);
     snapHold.current = hold;
   };
@@ -246,7 +254,7 @@ export function MainPanel(props: PanelControls) {
     if (hold.reverted) return;
     projectController.takeSnapshot();
     setSnapLit(true);
-    setMessage('SNAPSHOT');
+    setMessage('SNAP');
   };
   const sliceCount = pad.sliceMarkers.length >= 2 ? pad.sliceMarkers.length - 1 : 0;
   const sliShown = sli.effectiveSliActive || sli.selectedPadSliEnabled;
@@ -291,10 +299,10 @@ export function MainPanel(props: PanelControls) {
                     onChange={(event) => setTyping(event.target.value)} onBlur={commitTyping}
                     onKeyDown={(event) => { if (event.key === 'Enter') commitTyping(); if (event.key === 'Escape') setTyping(null); }} />
                 ) : (
-                  <div className="led-readout" role="status" aria-label={`${ledSub} ${ledValue}`} title="Hold to type a BPM"
-                    onPointerDown={ledDown} onPointerUp={ledUp} onPointerLeave={ledUp} onPointerCancel={ledUp}>{ledValue}</div>
+                  <div className={`led-readout ${ledText ? ledTextSize : ''}`} role="status" aria-label={ledText || `${ledSub} ${ledValue}`} title="Hold to type a BPM"
+                    onPointerDown={ledDown} onPointerUp={ledUp} onPointerLeave={ledUp} onPointerCancel={ledUp}>{ledText || ledValue}</div>
                 )}
-                <div className="led-sub">{ledSub}</div>
+                <div className="led-sub">{ledText ? `${ledSub.split(' ')[0]} ${ledValue}` : ledSub}</div>
               </div></div></div>
               <div className="center-low">
                 <div className="led-circle-wrap" style={{ gap: 3 }}>
