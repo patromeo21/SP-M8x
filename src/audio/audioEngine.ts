@@ -425,18 +425,25 @@ class AudioEngine {
     return () => bus.muteGain.disconnect(node);
   }
 
-  /** RESAMPLE preview: loops a captured buffer straight to the output (it was captured as heard). */
-  public playCapturePreview(buffer: AudioBuffer): () => void {
+  /**
+   * RESAMPLE preview: loops a captured buffer straight to the output (it was captured as heard).
+   * `startTime` is the context time the loop starts, for the playhead.
+   */
+  public playCapturePreview(buffer: AudioBuffer): { startTime: number; stop: () => void } {
     const context = this.ctx;
     if (!context) throw new Error('Audio output is unavailable.');
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
     source.connect(context.destination);
-    source.start(context.currentTime + 0.02);
-    return () => {
-      try { source.stop(); } catch { /* already stopped */ }
-      source.disconnect();
+    const startTime = context.currentTime + 0.02;
+    source.start(startTime);
+    return {
+      startTime,
+      stop: () => {
+        try { source.stop(); } catch { /* already stopped */ }
+        source.disconnect();
+      },
     };
   }
 

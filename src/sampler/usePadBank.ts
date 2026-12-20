@@ -43,6 +43,8 @@ export interface LoadSampleOptions {
   normalize?: boolean;
   /** Edit of the same sample (e.g. crop): keep the pad's existing normalization. */
   keepNormalization?: boolean;
+  /** RESAMPLE (step 10): cut the new sample into this many even slices in the same save (SLI plays them). */
+  sliceCount?: number;
 }
 
 export type PadSlotPatch = Partial<Pick<PadSlot, 'startPct' | 'endPct' | 'pitch' | 'triggerMode' | 'plyMode' | 'loopStartFrame' | 'sliceMarkers'>>;
@@ -262,9 +264,16 @@ export function usePadBank(): PadBankApi {
     const normalizeGain = options?.normalize
       ? computeNormalizeGain(buffer)
       : options?.keepNormalization ? current.normalizeGain : undefined;
-    const next = { ...current, buffer, name, sampleKey, loading: false, startPct: 0, endPct: 100, loopStartFrame: undefined, sliceMarkers: [], normalizeGain };
+    const sliceMarkers = options?.sliceCount && options.sliceCount > 1 ? gridSliceMarkers(0, 100, buffer.length, options.sliceCount) : [];
+    const next = { ...current, buffer, name, sampleKey, loading: false, startPct: 0, endPct: 100, loopStartFrame: undefined, sliceMarkers, normalizeGain };
     audioEngine.setPadBuffer(padId, buffer, normalizeGain ?? 1);
     putSlot(next);
+    if (sliceMarkers.length > 0) {
+      const savedSetting = projectController.getState().sampler.pads[padId]?.sliceNotes;
+      if (shouldEnableSliceNotesByDefault(current.sliceMarkers.length, sliceMarkers.length, savedSetting)) {
+        projectController.updatePadMetadata(padId, { sliceNotes: true });
+      }
+    }
     persist(saveSample(storedPad(next), audio));
   }, [persist, putSlot, stopLoop]);
 

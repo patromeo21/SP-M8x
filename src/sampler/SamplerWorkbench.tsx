@@ -30,6 +30,8 @@ export interface SamplerWorkbenchProps {
   activeBank: BankId;
   onChop: PadBankApi['chopToBank'];
   onGenerateSliceMarkers: PadBankApi['generateSliceMarkers'];
+  /** RESAMPLE SEND SLICES TO BANK: the pad bank's own chop, empty pads only. */
+  onChopToEmptyPads: PadBankApi['chopToBank'];
   renderWaveform: (props: Omit<AudioWaveformCanvasProps, 'audioBuffer'>) => React.ReactNode;
   onResetPadAdsr?: (padId: string) => void;
 }
@@ -46,6 +48,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   activeBank,
   onChop,
   onGenerateSliceMarkers,
+  onChopToEmptyPads,
   renderWaveform,
   onResetPadAdsr,
 }) => {
@@ -202,7 +205,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         </button>
         {SKIP_BACK_VISIBLE && skipMessage && <span role="status" className="text-[9px] text-zinc-400">{skipMessage}</span>}
         {resampleOpen && (
-          <ResamplePanel selectedPadId={pad.id} getPadSettings={getPadSettings} onLoadSample={handleLoadSample}
+          <ResamplePanel selectedPadId={pad.id} getPadSettings={getPadSettings} onLoadSample={handleLoadSample} onChopToEmptyPads={onChopToEmptyPads}
             storageReady={storageReady} onClose={() => setResampleOpen(false)} />
         )}
         <div className="sampler-slicer-controls">

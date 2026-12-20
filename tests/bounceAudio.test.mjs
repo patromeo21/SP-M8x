@@ -59,3 +59,15 @@ test('release disconnects the master and node and tells the worklet to discard i
   assert.equal(port.onmessage, null);
   assert.equal(node.onprocessorerror, null);
 });
+
+test('RESAMPLE SLICES: the slice count rides along with the save, so the pad gets its SLI cuts in the same write', () => {
+  const buffer = {};
+  let slot = { buffer: null };
+  const seen = [];
+  const onSample = (id, value, name, audio, options) => { seen.push(options); slot = { buffer: value }; };
+  assignBounceToPad('B4', buffer, new Blob(), onSample, () => slot, 'RESAMPLE 2BAR MST', 16);
+  assert.deepEqual(seen.at(-1), { sliceCount: 16 });
+  slot = { buffer: null };
+  assignBounceToPad('B4', buffer, new Blob(), onSample, () => slot, 'RESAMPLE 2BAR MST');
+  assert.equal(seen.at(-1), undefined, 'SLICES OFF: no slice option, as before');
+});

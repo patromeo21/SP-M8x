@@ -579,6 +579,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
           activeBank={padBank.activeBank}
           onChop={chopToBank}
           onGenerateSliceMarkers={padBank.generateSliceMarkers}
+          onChopToEmptyPads={padBank.chopToBank}
           renderWaveform={renderWaveform}
           onResetPadAdsr={resetPadAdsr}
         />

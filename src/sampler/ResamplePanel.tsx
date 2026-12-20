@@ -2,13 +2,16 @@
  * RESAMPLE screen (Stage 6 step 10, owner 2026-12-07 / 2026-12-20): RECORD the next 1, 2, 4 or 8
  * bars of MST, bus A or bus B (the transport stops when it ends), then preview the capture on a loop
  * and SAVE it to a pad or DISCARD it. Nothing is written until SAVE. Live MUTE / SOLO set before RECORD (tracks on the MIXER, pads
- * on the pad bar) decide what is in it. Plain controls for now; the kept mock-up ("SP-M8x step 10
+ * on the pad bar) decide what is in it. SLICES cuts the take on the beat grid as it saves (SLI plays
+ * the slices); SEND TO BANK also puts each slice on its own empty pad (the CHOP to bank, empty pads only). Plain controls for now; the kept mock-up ("SP-M8x step 10
  * RESAMPLE") is the look for the CSS stage. GRAB (skip-back) is hidden, owner 2026-12-20.
  */
 import { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { usePerformanceMutes } from '../components/MuteSolo';
+import { heardTime } from '../tracker/timingGrid';
 import { trackerEngine } from '../tracker/trackerEngine';
+import type { BankId } from '../project/projectController';
 import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
 import { RESAMPLE_SOURCES, replacedName, resolveTarget, tracksInCapture, type ResampleSource, type ResampleTarget } from './resampleTargets';
 import { useBounceToPad, type ResampleCapture } from './useBounceToPad';
@@ -16,12 +19,35 @@ import { BANKS } from './usePadBank';
 import type { PadBankApi } from './usePadBank';
 
 const RECORD_BARS: readonly BounceBars[] = [1, 2, 4, 8];
+/** Slices per bar for each SLICES choice: the take is whole bars, so every cut lands on the grid. */
+const SLICE_GRID = [['OFF', 0], ['PER BAR', 1], ['PER BEAT', 4], ['PER 8TH', 8], ['PER 16TH', 16]] as const;
+type SliceGrid = (typeof SLICE_GRID)[number][1];
+const MAX_BANK_SLICES = 16;
 const sourceLabel = (source: ResampleSource) => (source === 'MST' ? 'MST' : `BUS ${source}`);
 const sameTarget = (a: ResampleTarget, b: ResampleTarget) =>
   a.kind === b.kind && (a.kind !== 'bank' || (b.kind === 'bank' && a.bank === b.bank));
 
-function CaptureWave({ buffer, bars }: { buffer: AudioBuffer; bars: number }) {
+function CaptureWave({ buffer, bars, slices, playStart }: { buffer: AudioBuffer; bars: number; slices: number; playStart: number | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const head = useRef<HTMLDivElement>(null);
+  // Playhead: where the preview is as heard (output delay taken off), drawn every frame while it loops.
+  useEffect(() => {
+    const line = head.current;
+    if (!line) return undefined;
+    if (playStart === null) { line.style.display = 'none'; return undefined; }
+    let frame = 0;
+    const move = () => {
+      const context = audioEngine.getContext();
+      const at = context ? heardTime(context) - playStart : -1;
+      if (at >= 0 && buffer.duration > 0) {
+        line.style.display = 'block';
+        line.style.left = `${((at % buffer.duration) / buffer.duration) * 100}%`;
+      } else line.style.display = 'none';
+      frame = requestAnimationFrame(move);
+    };
+    frame = requestAnimationFrame(move);
+    return () => cancelAnimationFrame(frame);
+  }, [buffer, playStart]);
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -36,6 +62,8 @@ function CaptureWave({ buffer, bars }: { buffer: AudioBuffer; bars: number }) {
       g.clearRect(0, 0, width, height);
       g.fillStyle = 'rgba(110,255,232,0.18)';
       for (let beat = 1; beat < bars * 4; beat++) g.fillRect(Math.round((beat / (bars * 4)) * width), 0, beat % 4 ? 1 : 2, height);
+      g.fillStyle = 'rgba(255,95,162,0.7)';
+      for (let cut = 1; cut < slices; cut++) g.fillRect(Math.round((cut / slices) * width), 0, 1, height * 0.18);
       const left = buffer.getChannelData(0);
       const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
       const per = buffer.length / width;
@@ -52,21 +80,31 @@ function CaptureWave({ buffer, bars }: { buffer: AudioBuffer; bars: number }) {
     const observer = new ResizeObserver(draw);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [buffer, bars]);
-  return <canvas ref={canvas} className="w-full h-40 rounded border border-zinc-700 bg-black" aria-label="Captured audio" />;
+  }, [buffer, bars, slices]);
+  return (
+    <div className="relative">
+      <canvas ref={canvas} className="w-full h-40 rounded border border-zinc-700 bg-black block" aria-label="Captured audio" />
+      <div ref={head} className="absolute top-0 bottom-0 w-0.5 bg-amber-400 pointer-events-none" style={{ display: 'none' }} aria-hidden="true" />
+    </div>
+  );
 }
 
-export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, storageReady, onClose }: {
+export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onChopToEmptyPads, storageReady, onClose }: {
   selectedPadId: string;
   getPadSettings: PadBankApi['getPadSettings'];
   onLoadSample: PadBankApi['loadSample'];
+  onChopToEmptyPads: PadBankApi['chopToBank'];
   storageReady: boolean;
   onClose: () => void;
 }) {
   const [source, setSource] = useState<ResampleSource>('MST');
   const [capture, setCapture] = useState<ResampleCapture | null>(null);
   const [target, setTarget] = useState<ResampleTarget>({ kind: 'free' });
-  const [previewing, setPreviewing] = useState(false);
+  const [previewStart, setPreviewStart] = useState<number | null>(null);
+  const previewing = previewStart !== null;
+  const [sliceGrid, setSliceGrid] = useState<SliceGrid>(0);
+  const [sendBank, setSendBank] = useState<BankId | null>(null);
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const stopPreview = useRef<(() => void) | null>(null);
   const mutes = usePerformanceMutes();
@@ -81,7 +119,7 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, sto
   const endPreview = () => {
     stopPreview.current?.();
     stopPreview.current = null;
-    setPreviewing(false);
+    setPreviewStart(null);
   };
   useEffect(() => () => { stopPreview.current?.(); stopPreview.current = null; }, []);
   // A recording that is still running when the screen closes is cancelled.
@@ -96,22 +134,44 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, sto
   const inCapture = tracksInCapture(source, mutes);
   const padsOut = mutes.padMute.length + (mutes.padSolo.length > 0 ? 1 : 0);
 
+  const sliceCount = capture ? capture.bars * sliceGrid : 0;
+  // Empty pads a bank can give the slices (the SAVE TO pad fills first, so it doesn't count).
+  const emptyIn = (bank: BankId) => Array.from({ length: 16 }, (_, index) => `${bank}${index + 1}`)
+    .filter((id) => id !== padId && getPadSettings(id)?.sampleKey === null).length;
+  const bankSlicesAllowed = sliceCount > 1 && sliceCount <= MAX_BANK_SLICES;
+  const sendOk = sendBank !== null && bankSlicesAllowed && emptyIn(sendBank) >= sliceCount;
+
   const startRecord = (bars: BounceBars) => {
     endPreview();
     setCapture(null);
     void record.start(bars, source);
   };
-  const save = () => {
-    if (!capture || !padId) return;
+  const save = async () => {
+    if (!capture || !padId || saving) return;
+    if (sendBank !== null && !sendOk) { setMessage(`Bank ${sendBank} needs ${sliceCount} empty pads.`); return; }
+    setSaving(true);
     try {
       endPreview();
       assignBounceToPad(padId, capture.buffer, encodeBounceWav(capture.buffer), onLoadSample, getPadSettings,
-        `RESAMPLE ${capture.bars}BAR ${sourceLabel(capture.source)}`);
-      setCapture(null);
-      onClose();
+        `RESAMPLE ${capture.bars}BAR ${sourceLabel(capture.source)}`, sliceCount > 1 ? sliceCount : undefined);
     } catch (error) {
+      setSaving(false);
       setMessage(error instanceof Error ? error.message : 'Could not save to the pad.');
+      return;
     }
+    if (sendBank !== null && sliceCount > 1) {
+      try {
+        await onChopToEmptyPads(padId, sendBank, sliceCount);
+      } catch (error) {
+        setSaving(false);
+        setCapture(null);
+        setMessage(`Saved to ${padId}, but the slices could not go to bank ${sendBank}: ${error instanceof Error ? error.message : 'unknown error'}`);
+        return;
+      }
+    }
+    setSaving(false);
+    setCapture(null);
+    onClose();
   };
   const discard = () => {
     endPreview();
@@ -122,8 +182,9 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, sto
     if (!capture) return;
     if (previewing) { endPreview(); return; }
     try {
-      stopPreview.current = audioEngine.playCapturePreview(capture.buffer);
-      setPreviewing(true);
+      const preview = audioEngine.playCapturePreview(capture.buffer);
+      stopPreview.current = preview.stop;
+      setPreviewStart(preview.startTime);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not preview.');
     }
@@ -188,7 +249,7 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, sto
               </button>
             </div>
             {capture
-              ? <CaptureWave buffer={capture.buffer} bars={capture.bars} />
+              ? <CaptureWave buffer={capture.buffer} bars={capture.bars} slices={sliceCount} playStart={previewStart} />
               : <div className="h-40 rounded border border-zinc-800 flex items-center justify-center text-zinc-600">PLAY, then pick a RECORD length</div>}
             {capture && (
               <span className="text-zinc-400">
@@ -205,8 +266,34 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, sto
               const id = resolveTarget({ kind: 'bank', bank }, selectedPadId, getPadSettings);
               return option({ kind: 'bank', bank }, `BANK ${bank}`, id ? `first free · ${id}` : 'full');
             })}
+            <span className="text-zinc-400 mt-2">SLICES{sliceCount > 1 ? ` · ${sliceCount} (SLI 00-${(sliceCount - 1).toString(16).toUpperCase().padStart(2, '0')})` : ''}</span>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label="Slices">
+              {SLICE_GRID.map(([label, perBar]) => (
+                <button key={label} type="button" aria-pressed={sliceGrid === perBar} disabled={!capture}
+                  className={`compact-block-button py-1 text-[10px] disabled:opacity-40 ${sliceGrid === perBar ? 'border-pink-400 text-pink-200' : ''}`}
+                  onClick={() => { setSliceGrid(perBar); if (!perBar) setSendBank(null); }}>{label}</button>
+              ))}
+            </div>
+            <span className="text-zinc-400">SEND SLICES TO BANK</span>
+            <div className="grid grid-cols-5 gap-1" role="group" aria-label="Send slices to a bank">
+              <button type="button" aria-pressed={sendBank === null} onClick={() => setSendBank(null)}
+                className={`compact-block-button py-1 text-[10px] ${sendBank === null ? 'border-cyan-400 text-cyan-200' : ''}`}>OFF</button>
+              {BANKS.map((bank) => {
+                const fits = bankSlicesAllowed && emptyIn(bank) >= sliceCount;
+                return (
+                  <button key={bank} type="button" aria-pressed={sendBank === bank} disabled={!capture || !fits}
+                    className={`compact-block-button py-1 text-[10px] disabled:opacity-40 ${sendBank === bank ? 'border-cyan-400 text-cyan-200' : ''}`}
+                    onClick={() => setSendBank(bank)}>{bank}</button>
+                );
+              })}
+            </div>
+            <span className="text-zinc-500 text-[10px]">
+              {!capture || sliceCount < 2 ? 'pick SLICES first · each slice gets its own empty pad'
+                : sliceCount > MAX_BANK_SLICES ? `${sliceCount} slices: a bank holds 16 · fewer slices to send`
+                  : `needs ${sliceCount} empty pads · ` + BANKS.map((bank) => `${bank} ${emptyIn(bank)}`).join(' · ')}
+            </span>
             <div className="grid grid-cols-2 gap-1 mt-2">
-              <button type="button" disabled={!capture || !padId || !storageReady} onClick={save}
+              <button type="button" disabled={!capture || !padId || !storageReady || saving || (sendBank !== null && !sendOk)} onClick={() => void save()}
                 className="compact-block-button py-3 text-emerald-300 disabled:opacity-40">SAVE</button>
               <button type="button" disabled={!capture} onClick={discard}
                 className="compact-block-button py-3 text-rose-300 disabled:opacity-40">DISCARD</button>
