@@ -441,28 +441,29 @@
 .fx-panel .phr-lcd > [aria-label="Command help"] { display: none; }
 .fx-panel .phr-lcd .phrase-grid-scroll { position: relative; flex: 1; border: 0; background: transparent; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-y; }
 .fx-panel .phr-lcd .phrase-grid-scroll::-webkit-scrollbar { display: none; }
-.fx-panel .phr-lcd .phrase-grid-header, .fx-panel .phr-lcd .phrase-row {
+.fx-panel .phr-small .phrase-grid-header, .fx-panel .phr-small .phrase-row {
   grid-template-columns: 74px 58px 40px 70px repeat(3, minmax(0, 1fr)) !important; column-gap: 6px !important; padding: 0 8px; }
 .fx-panel .phr-lcd .phrase-grid-header { position: sticky; top: 0; z-index: 2; height: 22px; min-height: 0; font-size: 10px; font-weight: 400; color: var(--lcd-fg); opacity: .7;
   background: #134245; border-bottom: 1px solid rgba(110,255,232,.25); }
-.fx-panel .phr-lcd .phrase-grid-header > :nth-child(1)::after { content: ' / MTT'; }
-.fx-panel .phr-lcd .phrase-row { grid-template-rows: 22px 17px; height: 41px; min-height: 0; border-top: 0; border-bottom: 1px solid rgba(110,255,232,.08);
+.fx-panel .phr-small .phrase-grid-header > :nth-child(1)::after { content: ' / MTT'; }
+.fx-panel .phr-small .phrase-row { grid-template-rows: 22px 17px; }
+.fx-panel .phr-lcd .phrase-row { height: 41px; min-height: 0; border-top: 0; border-bottom: 1px solid rgba(110,255,232,.08);
   background: transparent; box-shadow: none; font-size: 15px; }
 .fx-panel .phr-lcd .phrase-row.is-playing { background: rgba(110,255,232,.16); box-shadow: none; }
 .fx-panel .phr-lcd .phrase-row.is-focused { box-shadow: inset 0 0 0 1px rgba(255,174,56,.7); background-color: rgba(255,174,56,.08); }
 .fx-panel .phr-lcd .phrase-row.is-playing.is-focused { background: rgba(110,255,232,.16); }
-.fx-panel .phr-lcd .phrase-grid-header > :nth-child(2), .fx-panel .phr-lcd .phrase-grid-header > :nth-child(3), .fx-panel .phr-lcd .phrase-grid-header > :nth-child(4),
-.fx-panel .phr-lcd .phrase-grid-header > :nth-child(11), .fx-panel .phr-lcd .phrase-row > :nth-child(3), .fx-panel .phr-lcd .phrase-row > :nth-child(4),
-.fx-panel .phr-lcd .phrase-row > :nth-child(11) { display: none; }
-.fx-panel .phr-lcd .phrase-row > :nth-child(1) { grid-column: 1; grid-row: 1; }
-.fx-panel .phr-lcd .phrase-row > :nth-child(2) { grid-column: 1; grid-row: 2; justify-content: flex-start; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-grid-header) > :nth-child(5) { grid-column: 2; grid-row: 1 / 3; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-grid-header) > :nth-child(6) { grid-column: 4; grid-row: 1 / 3; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-grid-header) > :nth-child(7) { grid-column: 3; grid-row: 1 / 3; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-grid-header) > :nth-child(8) { grid-column: 5; grid-row: 1 / 3; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-grid-header) > :nth-child(9) { grid-column: 6; grid-row: 1 / 3; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-grid-header) > :nth-child(10) { grid-column: 7; grid-row: 1 / 3; }
-.fx-panel .phr-lcd .phrase-grid-header > :nth-child(1) { grid-column: 1; }
+.fx-panel .phr-small .phrase-grid-header > :nth-child(2), .fx-panel .phr-small .phrase-grid-header > :nth-child(3), .fx-panel .phr-small .phrase-grid-header > :nth-child(4),
+.fx-panel .phr-small .phrase-grid-header > :nth-child(11), .fx-panel .phr-small .phrase-row > :nth-child(3), .fx-panel .phr-small .phrase-row > :nth-child(4),
+.fx-panel .phr-small .phrase-row > :nth-child(11) { display: none; }
+.fx-panel .phr-small .phrase-row > :nth-child(1) { grid-column: 1; grid-row: 1; }
+.fx-panel .phr-small .phrase-row > :nth-child(2) { grid-column: 1; grid-row: 2; justify-content: flex-start; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-grid-header) > :nth-child(5) { grid-column: 2; grid-row: 1 / 3; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-grid-header) > :nth-child(6) { grid-column: 4; grid-row: 1 / 3; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-grid-header) > :nth-child(7) { grid-column: 3; grid-row: 1 / 3; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-grid-header) > :nth-child(8) { grid-column: 5; grid-row: 1 / 3; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-grid-header) > :nth-child(9) { grid-column: 6; grid-row: 1 / 3; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-grid-header) > :nth-child(10) { grid-column: 7; grid-row: 1 / 3; }
+.fx-panel .phr-small .phrase-grid-header > :nth-child(1) { grid-column: 1; }
 /* Cells: the editor's own controls, drawn as LCD text (no boxes). Empty cells fade like the mock-up. */
 .fx-panel .phr-lcd .phrase-row :is(select, button, .nudge-value, input) { appearance: none; -webkit-appearance: none; background: transparent; border: 0; border-radius: 0;
   color: inherit; font-family: var(--font-lcd); font-size: 15px; text-shadow: inherit; min-height: 0; padding: 0; box-shadow: none; }
@@ -484,3 +485,30 @@
 .fx-panel .pads-lock { position: relative; display: inline-flex; align-items: center; padding-right: 56px; }
 .fx-panel .pads-lock .lock-track { position: absolute; left: 0; right: 0; top: 50%; height: 46px; transform: translateY(-50%); cursor: ew-resize; }
 .fx-panel .pads-lock .btn { position: relative; z-index: 1; transition: transform .08s ease-out; touch-action: none; }
+/* ===== CSS step 3c: full ⤢ phrase view, locked look (phrase-lcd-full): LCD header line, step ticks and track
+   keys, all 11 columns, 16 rows a page, inside the MENU frame (no page list). ===== */
+.fx-panel .menu .mbody.solo { grid-template-columns: minmax(0, 1fr); }
+.fx-panel .phr-full-screen { overflow: hidden; }
+.fx-panel .phr-full .phrase-grid-scroll { overflow-y: hidden; }
+.fx-panel .phr-full :is(.phrase-grid-header, .phrase-row) {
+  grid-template-columns: 74px 58px 40px 40px 48px 70px 40px repeat(3, minmax(0, 1fr)) 54px !important; column-gap: 6px !important; padding: 0 8px; }
+.fx-panel .phr-full .phrase-row { height: 29px; }
+@media (orientation: portrait) { .fx-panel .phr-full .phrase-row { height: 41px; } }
+.fx-panel .phr-full .phrase-row > :nth-child(2) { justify-content: flex-start; }
+.fx-panel .phr-full .phrase-row > :is(:nth-child(3), :nth-child(4), :nth-child(11)) select[data-filled] { color: var(--lcd-fg); }
+.fx-panel .phr-head { flex: none; }
+.fx-panel .phr-head .lcd-row { font-size: 12.5px; padding: 0 8px; align-items: center; }
+.fx-panel .phr-head-1 { height: 26px; border-bottom: 1px solid rgba(110,255,232,.25); }
+.fx-panel .phr-head-2 { height: 24px; }
+.fx-panel .phr-head :is(button, select) { appearance: none; -webkit-appearance: none; background: transparent; border: 0; border-radius: 0; padding: 0 2px;
+  color: inherit; font: inherit; text-shadow: inherit; min-height: 0; cursor: pointer; }
+.fx-panel .phr-head select option { color: #0f3235; text-shadow: none; }
+.fx-panel .phr-head :is(button, select):disabled { opacity: .35; cursor: default; }
+.fx-panel .phr-pages button:not(.on) { opacity: .6; }
+.fx-panel .phr-pages button:disabled { opacity: .2; }
+.fx-panel .phr-follow:not(.on) i { opacity: .25; }
+.fx-panel .phr-tracks { display: flex; gap: 4px; align-items: center; }
+.fx-panel .phr-tracks button.rec { color: #ffd08a; }
+.fx-panel .phr-full .phrase-grid-header > * { text-align: left; }
+.fx-panel .phr-full .phrase-row > :nth-child(1) { justify-content: flex-start; }
+.fx-panel .phr-pages button { margin: 0 3px; }

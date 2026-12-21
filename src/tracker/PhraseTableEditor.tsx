@@ -73,8 +73,12 @@ export interface EditorProps {
   onTrackViewed?: (trackIndex: number) => void;
   /** Plays a pad with its instrument table, without recording (Stage 4.4c-2). */
   onAuditionPad?: (padId: string) => void;
-  /** 'lcd': the main panel's PHRASE overlay (CSS step 3b): LCD look, every step in one scroll. */
-  look?: 'default' | 'lcd';
+  /**
+   * 'lcd': the main panel's small PHRASE overlay (CSS step 3b): LCD look, every step in one scroll.
+   * 'lcd-full': the full ⤢ phrase view (CSS step 3c): LCD header line (phrase, track, LEN, PAGE,
+   * FOLLOW), the step ticks and track keys, then all 11 columns, 16 rows a page.
+   */
+  look?: 'default' | 'lcd' | 'lcd-full';
 }
 
 /** Any built command fits in any FX cell; the registry decides what a cell shows (Stage 4.4e-6a). */
@@ -181,6 +185,18 @@ export function PhraseTableEditor({
   const [trackRow, setTrackRow] = useState(-1);
   useEffect(() => trackerEngine.subscribeTrackRows((rows) => setTrackRow(rows[trackIndex] ?? -1)), [trackIndex]);
   const cursorStep = transportPlaying && trackRow >= 0 ? trackRow : activeStep;
+  // Full view (3c): the editor owns the page so the LCD header can show and change it; FOLLOW
+  // pages along with the playing step (M8 style) until a page is picked by hand.
+  const full = look === 'lcd-full';
+  const [fullPage, setFullPage] = useState(0);
+  const [follow, setFollow] = useState(true);
+  const pageCountNow = pattern ? pattern.length / 16 : 1;
+  const followPage = Math.min(pageCountNow - 1, Math.max(0, Math.floor(cursorStep / 16)));
+  useEffect(() => {
+    if (full && follow && transportPlaying && cursorStep >= 0) setFullPage(followPage);
+  }, [full, follow, transportPlaying, cursorStep, followPage]);
+  const shownPage = Math.min(fullPage, pageCountNow - 1);
+  const pickPage = (next: number) => { setFollow(false); setFullPage(Math.max(0, Math.min(pageCountNow - 1, next))); };
 
   const handleFocusPhraseStepPad = (stepIndex: number, padId: string | null) => {
     setFocusedPhraseStepIndex(stepIndex);
@@ -217,7 +233,7 @@ export function PhraseTableEditor({
     : linkedPad;
 
   return (
-    <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+    <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
       <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
@@ -332,6 +348,13 @@ export function PhraseTableEditor({
         {clearStatus && <span role="status" className="text-amber-300 ml-1">{clearStatus}</span>}
       </div>
 
+      {full && mode === 'phrase' && (
+        <FullHead pattern={pattern} patternIndex={patternIndex} queuedPatternIndex={queuedPatternIndex}
+          patterns={state.tracker.patterns} onSelectPattern={onSelectPattern} trackIndex={trackIndex} slots={slots}
+          transportBusy={transportBusy} page={shownPage} onPage={pickPage} follow={follow} onFollow={() => setFollow((on) => !on)}
+          cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
+          recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }} />
+      )}
       {mode === 'phrase' ? (
         <PhraseRows
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
@@ -340,6 +363,7 @@ export function PhraseTableEditor({
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} allSteps={look === 'lcd'}
+          page={full ? shownPage : undefined}
         />
       ) : tableView === 'sound' ? (
         effectiveLinkedPad ? (
@@ -361,7 +385,7 @@ export function PhraseTableEditor({
 
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, songGroove, activeStep, playing, delayedSteps,
-  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false,
+  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false, page: controlledPage,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
   /** The song groove's rows (ticks), for the MTT range warning. */
@@ -371,8 +395,11 @@ function PhraseRows({
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
   /** Every step in one scroll (the panel's PHRASE overlay) instead of 16-step pages. */
   allSteps?: boolean;
+  /** The full view's page (3c), set from its LCD header; otherwise the rows keep their own. */
+  page?: number;
 }) {
-  const [page, setPage] = useState(0);
+  const [ownPage, setPage] = useState(0);
+  const page = controlledPage ?? ownPage;
   /** Stack editing (Stage 4.6c): the stacked step whose pads are open for editing. */
   const [openStack, setOpenStack] = useState<number | null>(null);
   const [euclideanOpen, setEuclideanOpen] = useState(false);
@@ -752,6 +779,76 @@ function PhraseRows({
           aria-label={`Phrase page ${index + 1}${activeStep >= index * 16 && activeStep < (index + 1) * 16 ? ', playing' : ''}`}
           onClick={() => setPage(index)}>{stepNumber(index * 16)}-{stepNumber(index * 16 + 15)}</button>)}
         {transportBusy && <span className="text-amber-300">Stop to change instrument assignments.</span>}
+      </div>
+    </div>
+  );
+}
+
+/** The full ⤢ view's LCD header (CSS step 3c, locked look): phrase, track, LEN, PAGE, FOLLOW, then the
+ * page's step ticks and the track keys. Every item is the same control the old toolbar had. */
+function FullHead({
+  pattern, patternIndex, queuedPatternIndex, patterns, onSelectPattern, trackIndex, slots, transportBusy,
+  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack,
+}: {
+  pattern: Pattern; patternIndex: number; queuedPatternIndex: number | null; patterns: readonly Pattern[];
+  onSelectPattern: (index: number) => void; trackIndex: number; slots: Record<string, PadSlot>; transportBusy: boolean;
+  page: number; onPage: (page: number) => void; follow: boolean; onFollow: () => void; cursorStep: number;
+  recordedTakeTracks?: ReadonlySet<number>; onTrack: (trackIndex: number) => void;
+}) {
+  const steps = pattern.tracks[trackIndex].steps;
+  const pageCount = pattern.length / 16;
+  const number = (index: number) => String(index + 1).padStart(2, '0');
+  // The track's sound: the first pad it plays (the M8 shows an instrument name the same way).
+  const firstPad = steps.slice(0, pattern.length).map((step) => instrumentIdToPadId(step.instrumentId)).find((id) => id && slots[id]);
+  const sound = firstPad ? (slots[firstPad].name || firstPad).toUpperCase().slice(0, 12) : '';
+  const hit = (index: number) => {
+    const step = steps[index];
+    return Boolean(step && step.instrumentId !== null && step.note !== '---' && step.note !== 'OFF');
+  };
+  return (
+    <div className="phr-head">
+      <div className="lcd-row phr-head-1">
+        <span>
+          <label>PHRASE <select aria-label="Active phrase" value={queuedPatternIndex ?? patternIndex} onChange={(event) => onSelectPattern(Number(event.target.value))}>
+            {patterns.map((item, index) => <option key={item.id} value={index}>{number(index)}</option>)}
+          </select></label>
+          {queuedPatternIndex !== null && <span role="status"> QUEUED</span>}
+          {' · '}T{trackIndex + 1}{sound ? ` ${sound}` : ''}{' · '}
+          <label>LEN <select aria-label="Phrase length" value={pattern.length} disabled={transportBusy}
+            onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
+            {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
+          </select></label>
+        </span>
+        <span className="phr-pages">
+          PAGE {toHex(page * 16)} ·{' '}
+          <button type="button" aria-label="Previous page" disabled={page === 0} onClick={() => onPage(page - 1)}>◀</button>
+          {Array.from({ length: 4 }, (_, index) => (
+            <button key={index} type="button" className={index === page ? 'on' : ''} disabled={index >= pageCount} aria-pressed={index === page}
+              aria-label={`Phrase page ${index + 1}${cursorStep >= index * 16 && cursorStep < index * 16 + 16 ? ', playing' : ''}`}
+              onClick={() => onPage(index)}>{toHex(index * 16)}</button>
+          ))}
+          <button type="button" aria-label="Next page" disabled={page >= pageCount - 1} onClick={() => onPage(page + 1)}>▶</button>
+        </span>
+        <button type="button" className={`phr-follow ${follow ? 'on' : ''}`} aria-pressed={follow} onClick={onFollow}>FOLLOW <i>●</i></button>
+      </div>
+      <div className="lcd-row phr-head-2">
+        <span className="lcd-tick" aria-label={`Steps ${toHex(page * 16)} to ${toHex(page * 16 + 15)}`}>
+          {Array.from({ length: 16 }, (_, row) => {
+            const index = page * 16 + row;
+            return <i key={row} className={`${hit(index) ? 'h' : ''} ${index === cursorStep ? 'c' : ''}`} />;
+          })}
+        </span>
+        <span className="phr-tracks">
+          {Array.from({ length: 8 }, (_, index) => (
+            <React.Fragment key={index}>
+              {index === 4 && <span aria-hidden="true">·</span>}
+              <button type="button" aria-pressed={index === trackIndex} aria-label={`Track ${index + 1}${recordedTakeTracks?.has(index) ? ', new recorded hits' : ''}`}
+                className={recordedTakeTracks?.has(index) ? 'rec' : ''} onClick={() => onTrack(index)}>
+                {index === trackIndex ? `[T${index + 1}]` : `T${index + 1}`}
+              </button>
+            </React.Fragment>
+          ))}
+        </span>
       </div>
     </div>
   );

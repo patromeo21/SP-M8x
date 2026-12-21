@@ -135,7 +135,6 @@ export interface PanelControls {
   onTapTempo: () => void;
   playing: boolean;
   onPlayStop: () => void;
-  onOpenPhrase: () => void;
   onOpenGroove: () => void;
   canUndo: boolean;
   onUndo: () => void;
@@ -157,6 +156,8 @@ export interface PanelControls {
   renderMenuPage: (page: MenuPage) => ReactNode;
   /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
   renderPhrase: () => ReactNode;
+  /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
+  renderPhraseFull: () => ReactNode;
 }
 
 export function MainPanel(props: PanelControls) {
@@ -173,6 +174,7 @@ export function MainPanel(props: PanelControls) {
   const [menuPage, setMenuPage] = useState<MenuPage | null>(null);
   // PHRASE (step 3b): the small phrase overlay over the LED, bays and strip.
   const [phraseOpen, setPhraseOpen] = useState(false);
+  const [phraseFull, setPhraseFull] = useState(false);
   const lastMenuPage = useRef<MenuPage>('table');
   const openMenu = (page: MenuPage) => {
     // GROOVE keeps its own window for now (its MENU page comes with step 5).
@@ -338,7 +340,7 @@ export function MainPanel(props: PanelControls) {
           style={{ transform: `scale(${scale})`, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
             <PhraseOverlay body={props.renderPhrase()} portrait={portrait} onClose={() => setPhraseOpen(false)}
-              onExpand={() => { setPhraseOpen(false); props.onOpenPhrase(); }} />
+              onExpand={() => { setPhraseOpen(false); setPhraseFull(true); }} />
           )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
@@ -449,8 +451,11 @@ export function MainPanel(props: PanelControls) {
           </section>
         </div>
       </div>
-      {menuPage && (
-        <MenuFrame page={menuPage} onPage={openMenu} onExit={() => setMenuPage(null)} body={props.renderMenuPage(menuPage)}
+      {(menuPage || phraseFull) && (
+        <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={(page) => { setPhraseFull(false); openMenu(page); }}
+          onExit={() => { setMenuPage(null); setPhraseFull(false); }}
+          title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false}
+          body={menuPage ? props.renderMenuPage(menuPage) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull()}</div>}
           ledValue={ledBpm(bpm)} ledLabel="BPM" playing={props.playing} onPlayStop={props.onPlayStop}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}

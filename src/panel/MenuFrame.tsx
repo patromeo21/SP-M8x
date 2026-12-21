@@ -46,6 +46,9 @@ export interface MenuFrameProps {
   pads: ReactNode;
   activeBank: BankId;
   onBank: (bank: BankId) => void;
+  /** The full ⤢ phrase view (3c) uses the same frame: its own path name and no page list. */
+  title?: string;
+  list?: boolean;
 }
 
 export function MenuFrame(props: MenuFrameProps) {
@@ -77,9 +80,11 @@ export function MenuFrame(props: MenuFrameProps) {
     setPadsShown(false);
   };
   return (
-    <div className="menu open" role="dialog" aria-label={`Menu: ${NAMES[props.page]}`}>
+    <div className="menu open" role="dialog" aria-label={props.title ?? `Menu: ${NAMES[props.page]}`}>
       <header className="mbar">
-        <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>
+        {props.title
+          ? <span className="crumb">{props.title.split(' › ')[0]} › <span>{props.title.split(' › ')[1] ?? ''}</span></span>
+          : <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>}
         <span className="mstat" aria-label="Tracks playing">
           {Array.from({ length: 8 }, (_, track) => {
             const on = !trackIsOn(mutes, 'mute', track) && !isTrackSoloedOut(mutes, track);
@@ -90,7 +95,8 @@ export function MenuFrame(props: MenuFrameProps) {
         <button type="button" className="btn red" onClick={props.onExit}>EXIT</button>
       </header>
 
-      <div className="mbody">
+      <div className={`mbody ${props.list === false ? 'solo' : ''}`}>
+        {props.list !== false && (
         <nav className="bay mlist" aria-label="Menu pages">
           {CHAPTERS.map(([chapter, pages]) => (
             <div key={chapter}>
@@ -105,7 +111,8 @@ export function MenuFrame(props: MenuFrameProps) {
             </div>
           ))}
         </nav>
-        <section className="bay mpage" aria-label={NAMES[props.page]}>{props.body}</section>
+        )}
+        {props.list === false ? props.body : <section className="bay mpage" aria-label={NAMES[props.page]}>{props.body}</section>}
       </div>
 
       <footer className="mfoot">
