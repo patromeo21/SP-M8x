@@ -81,6 +81,24 @@ export interface EditorProps {
   look?: 'default' | 'lcd' | 'lcd-full';
 }
 
+/**
+ * EUCLID's stack builder (per pad, 2026-12-21): a hit landing on a step that holds another pad joins
+ * it as a stack, stamped from the pads exactly like typing a second pad onto the step.
+ */
+const euclidStacker = (slots: Record<string, PadSlot>, padId: string, instrumentId: number) =>
+  (_stepIndex: number, step: TrackerStepItem) => {
+    const added = stackEventForPad(instrumentId, slots[padId], { note: 'C-4', velocity: 127 });
+    if (!added) return null;
+    if (step.events?.length) return { added };
+    const primaryPad = instrumentIdToPadId(step.instrumentId);
+    const seed = primaryPad && step.instrumentId !== null ? stackEventForPad(step.instrumentId, slots[primaryPad], {
+      note: step.note, velocity: step.velocity ?? 127, subTickOffset: step.subTickOffset ?? 0,
+      ...(step.sliceIndex === undefined || step.sliceIndex === null ? {} : { sliceIndex: step.sliceIndex }),
+      fx: step.fx, fxValue: step.fxValue, fx2: step.fx2, fx2Value: step.fx2Value, fx3: step.fx3, fx3Value: step.fx3Value,
+    }) : null;
+    return seed ? { added, seed } : null;
+  };
+
 /** Any built command fits in any FX cell; the registry decides what a cell shows (Stage 4.4e-6a). */
 type CellCode = Exclude<TrackerStepItem['fx2'] | TrackerStepItem['fx3'], undefined | ''>;
 type VoiceCellCode = Exclude<TrackerStepItem['fx2'], undefined | ''>;
@@ -197,6 +215,13 @@ export function PhraseTableEditor({
   }, [full, follow, transportPlaying, cursorStep, followPage]);
   const shownPage = Math.min(fullPage, pageCountNow - 1);
   const pickPage = (next: number) => { setFollow(false); setFullPage(Math.max(0, Math.min(pageCountNow - 1, next))); };
+  // Full view bottom line (3d): which panel the line shows, and EUCLID's own settings (per pad,
+  // its own pad pick, separate from CLR ONLY; owner 2026-12-21).
+  const [footPanel, setFootPanel] = useState<'tools' | 'euclid' | 'clr'>('tools');
+  const [euclidPad, setEuclidPad] = useState<string | null>(null);
+  const [euclidSteps, setEuclidSteps] = useState(16);
+  const [euclidHits, setEuclidHits] = useState(4);
+  const [euclidRot, setEuclidRot] = useState(0);
 
   const handleFocusPhraseStepPad = (stepIndex: number, padId: string | null) => {
     setFocusedPhraseStepIndex(stepIndex);
@@ -231,6 +256,14 @@ export function PhraseTableEditor({
         sliceMarkers: linkedPad?.sliceMarkers,
       }
     : linkedPad;
+
+  // EUCLID pad: its own pick, else the focused pad, else the first loaded pad.
+  const loadedIds = populatedPads.map((slot) => slot.id);
+  const euclidPadId = [euclidPad, focusedPadId, loadedIds[0]].find((id): id is string => Boolean(id && loadedIds.includes(id))) ?? null;
+  const euclidStepsNow = Math.min(euclidSteps, pattern.length);
+  const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
+  const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
+  const euclidPreview = generateEuclideanSteps(euclidStepsNow, euclidHitsNow, euclidRotNow);
 
   return (
     <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
@@ -323,15 +356,15 @@ export function PhraseTableEditor({
         )}
       </div>
 
-      <div className="multi-pad-clear-scope flex flex-wrap items-center gap-1 text-[10px]" aria-label="Multi-pad clear selection">
-        <span className="text-zinc-400 mr-1">PAD SCOPE:</span>
+      <div className="multi-pad-clear-scope flex flex-wrap items-center gap-1 text-[10px]" aria-label="Clear only these pads">
+        <span className="text-zinc-400 mr-1">CLR ONLY:</span>
         {populatedPads.length === 0 ? (
-          <span className="text-zinc-500">ALL PADS (NO LOADED PADS)</span>
+          <span className="text-zinc-500">ALL (NO LOADED PADS)</span>
         ) : (
           populatedPads.map((slot) => {
             const active = selectedClearPadIds.includes(slot.id);
             return (
-              <button key={slot.id} type="button" aria-pressed={active} aria-label={`Select pad ${slot.id} for clear`}
+              <button key={slot.id} type="button" aria-pressed={active} aria-label={`Clear only pad ${slot.id}`}
                 onClick={() => toggleClearPad(slot.id)}
                 className={`px-1.5 py-0.5 border rounded font-bold ${active ? 'border-amber-400 bg-amber-950/60 text-amber-200' : 'border-zinc-800 bg-zinc-950 text-zinc-400'}`}>
                 {slot.id}
@@ -342,7 +375,7 @@ export function PhraseTableEditor({
         {selectedClearPadIds.length > 0 && (
           <button type="button" className="px-1.5 py-0.5 border border-zinc-700 rounded text-zinc-300"
             onClick={() => { setSelectedClearPadIds([]); setClearStatus(''); }}>
-            CLEAR PAD SCOPE
+            CLR ONLY: ALL
           </button>
         )}
         {clearStatus && <span role="status" className="text-amber-300 ml-1">{clearStatus}</span>}
@@ -353,7 +386,8 @@ export function PhraseTableEditor({
           patterns={state.tracker.patterns} onSelectPattern={onSelectPattern} trackIndex={trackIndex} slots={slots}
           transportBusy={transportBusy} page={shownPage} onPage={pickPage} follow={follow} onFollow={() => setFollow((on) => !on)}
           cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
-          recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }} />
+          recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }}
+          preview={footPanel === 'euclid' ? euclidPreview : undefined} />
       )}
       {mode === 'phrase' ? (
         <PhraseRows
@@ -379,7 +413,63 @@ export function PhraseTableEditor({
       ) : (
         <p className="text-zinc-400">Create a reusable table, then assign it to a phrase step.</p>
       )}
+      {full && mode === 'phrase' && (
+        <div className="phr-foot lcd-row" aria-label="Phrase tools">
+          {footPanel === 'tools' && (
+            <>
+              <span className="phr-tools">
+                <button type="button" aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>＋ PHR</button>{' · '}
+                <button type="button" className={rerollFlash ? 'on' : ''}
+                  aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`} onClick={reroll}>RE-ROLL {seedTag}</button>{' · '}
+                <button type="button" disabled={transportBusy} aria-label={selectedClearPadIds.length > 0 ? 'Clear selected pads in phrase' : 'Clear full phrase'}
+                  onClick={handleClearPhrase}>CLR PHR</button>{' · '}
+                <button type="button" aria-expanded={false} onClick={() => setFootPanel('clr')}>CLR ONLY: {selectedClearPadIds.length ? selectedClearPadIds.join('+') : 'ALL'}</button>{' · '}
+                <button type="button" disabled={transportBusy || !euclidPadId} aria-expanded={false} onClick={() => setFootPanel('euclid')}>EUCLID</button>
+              </span>
+              <span className="phr-foot-msg">{clearStatus ? <span role="status">{clearStatus}</span> : <CommandHelpLine />}</span>
+            </>
+          )}
+          {footPanel === 'clr' && (
+            <span className="phr-tools">
+              CLR ONLY:{' '}
+              <button type="button" className={selectedClearPadIds.length === 0 ? 'on' : ''} aria-pressed={selectedClearPadIds.length === 0}
+                onClick={() => { setSelectedClearPadIds([]); setClearStatus(''); }}>ALL</button>
+              {populatedPads.map((slot) => (
+                <button key={slot.id} type="button" className={selectedClearPadIds.includes(slot.id) ? 'on' : ''} aria-pressed={selectedClearPadIds.includes(slot.id)}
+                  aria-label={`Clear only pad ${slot.id}`} onClick={() => toggleClearPad(slot.id)}>{slot.id}</button>
+              ))}
+              {' · '}<button type="button" onClick={() => setFootPanel('tools')}>DONE</button>
+            </span>
+          )}
+          {footPanel === 'euclid' && euclidPadId && (
+            <span className="phr-tools phr-euclid">
+              EUCLID{' '}
+              <button type="button" aria-label={`EUCLID pad ${euclidPadId}: tap for the next loaded pad`}
+                onClick={() => {
+                  const ids = populatedPads.map((slot) => slot.id);
+                  setEuclidPad(ids[(ids.indexOf(euclidPadId) + 1) % ids.length] ?? euclidPadId);
+                }}>{euclidPadId}</button>
+              {' '}STEPS <NudgeValue label="EUCLID steps" value={euclidStepsNow} min={1} max={pattern.length} defaultValue={pattern.length} digits={2}
+                format={toHex} onChange={(next) => { setEuclidSteps(next); setEuclidHits((hitsNow) => Math.min(hitsNow, next)); }} />
+              {' '}HITS <NudgeValue label="EUCLID hits" value={euclidHitsNow} min={0} max={euclidStepsNow} defaultValue={Math.min(4, euclidStepsNow)} digits={2}
+                format={toHex} onChange={setEuclidHits} />
+              {' '}ROT <NudgeValue label="EUCLID rotation" value={euclidRotNow} min={0} max={Math.max(0, euclidStepsNow - 1)} defaultValue={0} digits={2}
+                format={toHex} onChange={setEuclidRot} />
+              {' · '}
+              <button type="button" disabled={transportBusy} onClick={() => {
+                const instrumentId = padIdToInstrumentId(euclidPadId);
+                if (instrumentId === null) return;
+                const result = projectController.applyEuclideanPattern(patternIndex, trackIndex, euclidPreview, instrumentId, euclidStacker(slots, euclidPadId, instrumentId));
+                setClearStatus(`EUCLID ${euclidPadId}: ${result.placed} NEW${result.full ? ` · ${result.full} STEP FULL` : ''}`);
+                setFootPanel('tools');
+              }}>APPLY</button>
+              {' · '}<button type="button" onClick={() => setFootPanel('tools')}>CLOSE</button>
+            </span>
+          )}
+        </div>
+      )}
     </section>
+
   );
 }
 
@@ -763,7 +853,7 @@ function PhraseRows({
           const hits = generateEuclideanSteps(euclideanSteps, euclideanHits, euclideanRotation);
           const instrumentId = padIdToInstrumentId(currentPadId);
           if (instrumentId === null) return;
-          projectController.applyEuclideanPattern(patternIndex, trackIndex, hits, instrumentId);
+          projectController.applyEuclideanPattern(patternIndex, trackIndex, hits, instrumentId, euclidStacker(slots, currentPadId, instrumentId));
           setEuclideanOpen(false);
         }}>
           <label>STEPS <input aria-label="Euclidean steps" type="number" min="1" max={pattern.length} value={euclideanSteps}
@@ -788,12 +878,14 @@ function PhraseRows({
  * page's step ticks and the track keys. Every item is the same control the old toolbar had. */
 function FullHead({
   pattern, patternIndex, queuedPatternIndex, patterns, onSelectPattern, trackIndex, slots, transportBusy,
-  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack,
+  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack, preview,
 }: {
   pattern: Pattern; patternIndex: number; queuedPatternIndex: number | null; patterns: readonly Pattern[];
   onSelectPattern: (index: number) => void; trackIndex: number; slots: Record<string, PadSlot>; transportBusy: boolean;
   page: number; onPage: (page: number) => void; follow: boolean; onFollow: () => void; cursorStep: number;
   recordedTakeTracks?: ReadonlySet<number>; onTrack: (trackIndex: number) => void;
+  /** EUCLID open (3d): the ticks preview its pattern instead of the track's hits. */
+  preview?: readonly boolean[];
 }) {
   const steps = pattern.tracks[trackIndex].steps;
   const pageCount = pattern.length / 16;
@@ -835,7 +927,8 @@ function FullHead({
         <span className="lcd-tick" aria-label={`Steps ${toHex(page * 16)} to ${toHex(page * 16 + 15)}`}>
           {Array.from({ length: 16 }, (_, row) => {
             const index = page * 16 + row;
-            return <i key={row} className={`${hit(index) ? 'h' : ''} ${index === cursorStep ? 'c' : ''}`} />;
+            const on = preview ? Boolean(preview[index]) : hit(index);
+            return <i key={row} className={`${on ? 'h' : ''} ${index === cursorStep ? 'c' : ''}`} />;
           })}
         </span>
         <span className="phr-tracks">

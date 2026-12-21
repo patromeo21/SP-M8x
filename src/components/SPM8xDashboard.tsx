@@ -829,9 +829,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             <button type="button" className="pu-btn" onClick={handleRedo} disabled={!projectController.canRedo()}>REDO</button>
             <button type="button" className="pu-btn" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD {padBank.selectedPadId}</button>
             <button type="button" className="pu-btn" aria-expanded={drawerOpen} onClick={() => { setMoreOpen(false); setDrawerOpen((o) => !o); }}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
-            {/* 3c: the phrase tools the LCD phrase views don't show yet (＋ new phrase, RE-ROLL, CLR PHR,
-                PAD SCOPE, EUCLID, command help) stay on the old PHRASE tab until their place is decided. */}
-            <button type="button" className="pu-btn" onClick={() => { setMoreOpen(false); setCurrentTab('phrase'); }}>PHRASE TOOLS</button>
           </div>
           <div className="pu-menu-row"><span className="pu-label">PROJECT</span>
             <button type="button" className="pu-btn" onClick={() => void exportBundle()} disabled={bundleBusy || !padBank.storageReady}>EXPORT .SP8</button>

@@ -2426,7 +2426,8 @@ class ProjectController {
     trackIndex: number,
     hits: readonly boolean[],
     instrumentId: number,
-  ): void {
+    stackFor?: (stepIndex: number, step: TrackerStepItem) => { added: StepEvent; seed?: StepEvent } | null,
+  ): { placed: number; full: number } {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
     const pattern = this.state.tracker.patterns[patternIndex];
@@ -2436,9 +2437,26 @@ class ProjectController {
     if (!Number.isInteger(instrumentId) || instrumentId < 0 || instrumentId > 63) {
       throw new Error('Invalid instrument ID for Euclidean pattern.');
     }
-    for (let index = 0; index < pattern.length; index++) {
+    // Per pad (owner 2026-12-21): EUCLID only places and removes this pad's hits inside its STEPS;
+    // other pads on the track stay. A step that already holds this pad keeps its hit (and its VOL)
+    // when the pattern still wants it; a step holding another pad gets a stack when there is room.
+    const playable = (note: string | undefined) => Boolean(note) && note !== '---' && note !== 'OFF';
+    const holdsPad = (step: TrackerStepItem) =>
+      (step.instrumentId === instrumentId && playable(step.note)) || Boolean(step.events?.some((event) => event.padId === instrumentId));
+    const kept = new Map<number, TrackerStepItem>();
+    track.steps.forEach((step, index) => {
+      if (index >= hits.length || (hits[index] && holdsPad(step))) kept.set(index, step);
+    });
+    const padId = instrumentIdToPadId(instrumentId);
+    if (padId) this.removePadSteps(patternIndex, padId, trackIndex);
+    kept.forEach((step, index) => { track.steps[index] = step; });
+    let placed = 0;
+    let full = 0;
+    for (let index = 0; index < hits.length; index++) {
       const previous = track.steps[index];
-      if (hits[index]) {
+      if (!hits[index] || holdsPad(previous)) continue;
+      const empty = !playable(previous.note) && !previous.events?.length;
+      if (empty) {
         track.steps[index] = {
           ...previous,
           note: 'C-4',
@@ -2446,19 +2464,20 @@ class ProjectController {
           velocity: previous.velocity ?? 127,
           events: undefined,
         };
-      } else if (index < hits.length) {
-        track.steps[index] = {
-          ...previous,
-          note: '---',
-          instrumentId: null,
-          subTickOffset: undefined,
-          velocity: undefined,
-          sliceIndex: undefined,
-          events: undefined,
-        };
+        placed++;
+        continue;
+      }
+      const room = (previous.events?.length ?? 1) < MAX_RECORDED_EVENTS_PER_STEP;
+      const stack = room ? stackFor?.(index, previous) : null;
+      if (stack) {
+        track.steps[index] = this.stackHit(previous, stack.added, stack.seed);
+        placed++;
+      } else {
+        full++;
       }
     }
     this.notify();
+    return { placed, full };
   }
 
   public recordRelease(

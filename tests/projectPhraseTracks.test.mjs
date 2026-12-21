@@ -272,6 +272,46 @@ test('polyphonic recording appends events and Euclidean generation populates phr
   }
 });
 
+test('EUCLID is per pad: keeps other pads, keeps its own hits and their VOL, counts full steps (owner 2026-12-21)', async () => {
+  const store = new Map();
+  globalThis.window = {};
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  try {
+    const source = inlineProjectModules(ts.transpileModule(
+      await readFile(new URL('../src/project/projectController.ts', import.meta.url), 'utf8'),
+      { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+    ).outputText);
+    const url = `data:text/javascript;base64,${Buffer.from(`${source}\n// euclid-per-pad`).toString('base64')}`;
+    const { projectController: controller } = await import(url);
+    const closed = 21;
+    const open = 22;
+    controller.updateStep(0, 0, { instrumentId: closed, note: 'C-4', velocity: 0x30 }, 2);
+    controller.updateStep(0, 14, { instrumentId: open, note: 'C-4', velocity: 0x60 }, 2);
+    const fiveInSixteen = Array.from({ length: 16 }, (_, index) => index % 3 === 0 && index < 15);
+    const first = controller.applyEuclideanPattern(0, 2, fiveInSixteen, closed);
+    let steps = controller.getState().tracker.patterns[0].tracks[2].steps;
+    assert.deepEqual([0, 3, 6, 9, 12].map((index) => steps[index].instrumentId), [closed, closed, closed, closed, closed]);
+    assert.equal(steps[0].velocity, 0x30, 'a hit the pattern still wants keeps its VOL');
+    assert.equal(steps[3].velocity, 127, 'a new hit lands at full volume');
+    assert.deepEqual([steps[14].instrumentId, steps[14].velocity], [open, 0x60], 'another pad on the track stays');
+    assert.deepEqual(first, { placed: 4, full: 0 });
+
+    const twoHits = Array.from({ length: 16 }, (_, index) => index === 0 || index === 14);
+    const second = controller.applyEuclideanPattern(0, 2, twoHits, closed);
+    steps = controller.getState().tracker.patterns[0].tracks[2].steps;
+    assert.deepEqual([3, 6, 9, 12].map((index) => steps[index].instrumentId), [null, null, null, null], 'old hits of this pad go');
+    assert.equal(steps[0].velocity, 0x30);
+    assert.equal(steps[14].instrumentId, open, 'without a stack builder a step holding another pad is left alone');
+    assert.deepEqual(second, { placed: 0, full: 1 });
+  } finally {
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  }
+});
+
 test('control-all offsets, punch replacement, and pad polyphony helpers validate and persist', async () => {
   const store = new Map();
   globalThis.window = {};

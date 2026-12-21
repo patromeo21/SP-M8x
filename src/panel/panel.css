@@ -492,7 +492,7 @@
 .fx-panel .phr-full .phrase-grid-scroll { overflow-y: hidden; }
 .fx-panel .phr-full :is(.phrase-grid-header, .phrase-row) {
   grid-template-columns: 74px 58px 40px 40px 48px 70px 40px repeat(3, minmax(0, 1fr)) 54px !important; column-gap: 6px !important; padding: 0 8px; }
-.fx-panel .phr-full .phrase-row { height: 29px; }
+.fx-panel .phr-full .phrase-row { height: 27px; }
 @media (orientation: portrait) { .fx-panel .phr-full .phrase-row { height: 41px; } }
 .fx-panel .phr-full .phrase-row > :nth-child(2) { justify-content: flex-start; }
 .fx-panel .phr-full .phrase-row > :is(:nth-child(3), :nth-child(4), :nth-child(11)) select[data-filled] { color: var(--lcd-fg); }
@@ -512,3 +512,13 @@
 .fx-panel .phr-full .phrase-grid-header > * { text-align: left; }
 .fx-panel .phr-full .phrase-row > :nth-child(1) { justify-content: flex-start; }
 .fx-panel .phr-pages button { margin: 0 3px; }
+/* ===== CSS step 3d: the full view's bottom line (phrase tools), LCD text like its header line. ===== */
+.fx-panel .phr-foot { flex: none; height: 26px; font-size: 12.5px; padding: 0 8px; align-items: center; gap: 12px; border-top: 1px solid rgba(110,255,232,.25); }
+.fx-panel .phr-foot :is(button, .nudge-value) { appearance: none; -webkit-appearance: none; background: transparent; border: 0; border-radius: 0; padding: 0 2px;
+  color: inherit; font: inherit; text-shadow: inherit; min-height: 0; cursor: pointer; box-shadow: none; }
+.fx-panel .phr-foot button:disabled { opacity: .35; cursor: default; }
+.fx-panel .phr-foot button.on { color: #ffd08a; }
+.fx-panel .phr-tools { white-space: nowrap; flex: none; }
+.fx-panel .phr-euclid .nudge-value { color: #ffd08a; text-shadow: none; touch-action: none; }
+.fx-panel .phr-foot-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .7; font-size: 11px; }
+.fx-panel .phr-foot-msg > * { font-size: inherit; color: inherit; }
