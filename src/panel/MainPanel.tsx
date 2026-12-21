@@ -198,6 +198,18 @@ export function MainPanel(props: PanelControls) {
   }, []);
   const [typing, setTyping] = useState<string | null>(null);
   const [resampleOpen, setResampleOpen] = useState(false);
+  // DELETE (3e, owner 2026-12-21): tap DELETE, tap the pads to remove, tap DELETE again for the warning
+  // window; its DELETE is the only confirm. Tap DELETE with nothing picked to leave.
+  const [deletePicking, setDeletePicking] = useState(false);
+  const [deletePicked, setDeletePicked] = useState<string[]>([]);
+  const [deleteWarn, setDeleteWarn] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const endDelete = () => { setDeletePicking(false); setDeletePicked([]); setDeleteWarn(false); };
+  const pressDelete = () => {
+    if (!deletePicking) { setDeletePicking(true); setDeletePicked([]); setMessage('PICK PADS'); return; }
+    if (deletePicked.length === 0) { endDelete(); return; }
+    setDeleteWarn(true);
+  };
   const holdTimer = useRef<number | null>(null);
   const patternIndex = projectController.getState().settings.activePatternIndex;
   const phraseLength = projectController.getState().tracker.patterns[patternIndex]?.length ?? 16;
@@ -330,7 +342,11 @@ export function MainPanel(props: PanelControls) {
       storageReady={padBank.storageReady} updatePad={padBank.updatePad}
       sliActive={sliShown} setSliActive={sli.handleSetSliActive}
       sliceNotes={sli.selectedPadSliceNotes} setSliceNotes={sli.setSliceNotes}
-      slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad} />
+      slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad}
+      deletePick={deletePicking ? {
+        selected: deletePicked,
+        onToggle: (padId) => setDeletePicked((list) => list.includes(padId) ? list.filter((id) => id !== padId) : [...list, padId]),
+      } : undefined} />
   );
 
   return (
@@ -396,7 +412,7 @@ export function MainPanel(props: PanelControls) {
                 <button type="button" className={`btn ${props.eraseHeld ? 'active' : ''}`} title="Hold to erase"
                   onPointerDown={() => props.onEraseHold(true)} onPointerUp={() => props.onEraseHold(false)} onPointerCancel={() => props.onEraseHold(false)}>ERASE</button>
                 <button type="button" className={`btn pink ${padSli ? 'active' : ''}`} onClick={toggleSlice}>SLICE</button>
-                <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
+                {slots(1, 'undo')}
                 <button type="button" className="btn red" onClick={() => setResampleOpen(true)}>RESAMPLE</button>
               </div>
               <div className="bay">
@@ -439,12 +455,14 @@ export function MainPanel(props: PanelControls) {
               </div>
               <div className="utility-strip">
                 <button type="button" className="btn icy" onClick={() => setPhraseOpen((open) => !open)}>PHRASE<br />▸</button>
+                <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
+                <button type="button" className={`btn red ${deletePicking ? 'active' : ''}`} aria-pressed={deletePicking}
+                  aria-label={deletePicking ? (deletePicked.length ? `Delete ${deletePicked.join(', ')}: opens the warning` : 'Leave delete: no pads picked') : 'Delete pads: pick the pads next'}
+                  onClick={pressDelete}>DELETE{deletePicking && deletePicked.length > 0 ? <><br />{deletePicked.length}</> : null}</button>
                 {sliShown && sliceCount > 64 ? (
                   <button type="button" className="btn icy active" aria-label={`Slice page ${sli.slicePage + 1}: slices ${sli.slicePage * 64 + 1} to ${sli.slicePage * 64 + 64}`}
                     onClick={() => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0)}>SLI<br />PG {sli.slicePage + 1}</button>
                 ) : slots(1, 'u-vel')}
-                {slots(1, 'u-roll')}
-                <span className="slot util-lg" aria-hidden="true" />
                 <span className="slot util-lg" aria-hidden="true" />
               </div>
             </div>
@@ -461,7 +479,33 @@ export function MainPanel(props: PanelControls) {
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
           velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}
           snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid}
+          canUndo={props.canUndo} onUndo={props.onUndo}
+          onMenu={menuPage ? undefined : () => { setPhraseFull(false); openMenu(lastMenuPage.current); }}
           activeBank={padBank.activeBank} onBank={padBank.setActiveBank} />
+      )}
+      {deleteWarn && (
+        <div role="alertdialog" aria-modal="true" aria-label="Delete pads"
+          className="resample-panel fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+          <div className="w-full max-w-md rounded-lg border border-cyan-800 bg-zinc-950 p-4 font-mono text-xs text-zinc-200 flex flex-col gap-3">
+            <span className="text-cyan-300 font-bold">DELETE {deletePicked.length} PAD{deletePicked.length > 1 ? 'S' : ''}</span>
+            <ul className="flex flex-col gap-1">
+              {deletePicked.map((id) => <li key={id} className="text-amber-300">{id} · {padBank.slots[id]?.name || 'EMPTY'}</li>)}
+            </ul>
+            <p className="text-zinc-400">Their samples and pad settings are removed. UNDO can't bring them back.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="compact-block-button px-3 py-1" disabled={deleteBusy} onClick={endDelete}>CANCEL</button>
+              <button type="button" className="compact-block-button px-3 py-1 bg-rose-900 text-rose-100" disabled={deleteBusy}
+                onClick={() => {
+                  const targets = [...deletePicked];
+                  setDeleteBusy(true);
+                  void padBank.deletePads(targets)
+                    .then(() => { endDelete(); setMessage(`DEL ${targets.length}`); })
+                    .catch(() => { setDeleteWarn(false); setMessage('DEL FAIL'); })
+                    .finally(() => setDeleteBusy(false));
+                }}>DELETE</button>
+            </div>
+          </div>
+        </div>
       )}
       {resampleOpen && (
         <ResamplePanel selectedPadId={pad.id} getPadSettings={padBank.getPadSettings} onChopToEmptyPads={padBank.chopToBank}

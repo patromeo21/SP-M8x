@@ -26,6 +26,8 @@ export interface PadBankManagerProps {
   setChromaticRootOffset: (offset: number) => void;
   triggerPad: PadBankApi['triggerPad'];
   deletePads: PadBankApi['deletePads'];
+  /** Panel DELETE key (3e): while set, a pad press picks or unpicks the pad instead of playing it. */
+  deletePick?: { selected: readonly string[]; onToggle: (padId: string) => void };
   copyPad: PadBankApi['copyPad'];
   storageReady: boolean;
   updatePad: PadBankApi['updatePad'];
@@ -70,7 +72,7 @@ const clampPitchSemitones = (pitch: number): number =>
 
 export const PadBankManager: React.FC<PadBankManagerProps> = ({
   slots, activeBank, selectedPadId, padPlayMode, chromaticRootOffset,
-  setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad,
+  setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad, deletePick,
   storageReady, updatePad, sliActive, setSliActive, sidechainSourcePad = null, onClearPad, onCropPad,
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
@@ -339,6 +341,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   /** One pad's touch handlers (play, MUTE / SOLO modes, erase, edit modes), shared by both looks. */
   const padHandlers = (padId: string, padIndex: number) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (deletePick) return;
       if (perfMode) {
         releasePadPointer(event.pointerId);
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -370,6 +373,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       releasePadHold();
     },
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (deletePick) { deletePick.onToggle(padId); return; }
       if (perfMode) {
         // Keyboard press in a MUTE / SOLO mode: toggle (pointer presses are handled on down).
         if (event.detail === 0) audioEngine.setPerformanceMutes(withPad(audioEngine.getPerformanceMutes(), perfMode, padId, !padIsOn(audioEngine.getPerformanceMutes(), perfMode, padId)));
@@ -396,6 +400,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
             const state = [
               Math.floor(position / 4) % 2 === 0 ? 'theme-pink' : 'theme-blue',
               padId === selectedPadId ? 'is-selected' : '',
+              deletePick?.selected.includes(padId) ? 'is-del' : '',
               sliView ? (padSlice === null ? 'is-off' : padSlice === soundingSlice ? 'is-sounding' : '') : hasSample ? '' : 'is-empty',
               padMuted ? 'is-muted' : padSoloed ? 'is-soloed' : isPadSoloedOut(mutes, padId) ? 'is-out' : '',
             ].filter(Boolean).join(' ');

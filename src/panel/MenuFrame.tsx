@@ -49,6 +49,10 @@ export interface MenuFrameProps {
   /** The full ⤢ phrase view (3c) uses the same frame: its own path name and no page list. */
   title?: string;
   list?: boolean;
+  /** UNDO beside SNAP (3e), and a MENU key on the title line of the full phrase view. */
+  canUndo: boolean;
+  onUndo: () => void;
+  onMenu?: () => void;
 }
 
 export function MenuFrame(props: MenuFrameProps) {
@@ -85,6 +89,7 @@ export function MenuFrame(props: MenuFrameProps) {
         {props.title
           ? <span className="crumb">{props.title.split(' › ')[0]} › <span>{props.title.split(' › ')[1] ?? ''}</span></span>
           : <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>}
+        {props.onMenu && <button type="button" className="btn" onClick={props.onMenu}>MENU</button>}
         <span className="mstat" aria-label="Tracks playing">
           {Array.from({ length: 8 }, (_, track) => {
             const on = !trackIsOn(mutes, 'mute', track) && !isTrackSoloedOut(mutes, track);
@@ -122,6 +127,7 @@ export function MenuFrame(props: MenuFrameProps) {
         <button type="button" className="btn icy" onClick={props.onRecQuant}>REC QUANT {props.recQuantLabel}</button>
         <button type="button" className="btn" onClick={props.onVel}>VEL {props.velLabel}</button>
         <span className="sp" />
+        <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
         <button type="button" className={`btn pink ${props.snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
           onPointerDown={props.onSnapDown} onPointerUp={props.onSnapUp}>SNAP</button>
         <span className="pads-lock">

@@ -522,3 +522,39 @@
 .fx-panel .phr-euclid .nudge-value { color: #ffd08a; text-shadow: none; touch-action: none; }
 .fx-panel .phr-foot-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .7; font-size: 11px; }
 .fx-panel .phr-foot-msg > * { font-size: inherit; color: inherit; }
+/* ===== CSS step 3e ===== */
+/* ⋯ MORE pops up over every view (MENU frame, phrase views, pop-ups). */
+.panel-utility { z-index: 60; }
+.panel-utility .pu-menu { z-index: 61; }
+/* DELETE picks: same red ring as a muted pad, so a picked pad reads "going away". */
+.fx-panel .sp-pad.is-del { filter: grayscale(0.85) brightness(0.55); box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red-glow); }
+/* Full phrase view rows share the space left above the tool line (16 a page), scrolling when a stack opens. */
+.fx-panel .phr-full .phrase-grid-scroll { overflow-y: auto; container-type: size; }
+.fx-panel .phr-full .phrase-row { height: max(20px, calc((100cqh - 22px) / 16)); }
+@media (orientation: portrait) { .fx-panel .phr-full .phrase-row { height: max(20px, calc((100cqh - 22px) / 16)); } }
+/* Stack rows (an opened B6/B6 stack) in the LCD look, on the same columns as the step rows. */
+.fx-panel .phr-lcd .phrase-stack-row { background: rgba(255,208,138,.06) !important; color: var(--lcd-fg); font-family: var(--font-lcd); font-size: 11px !important;
+  text-shadow: 0 0 4px var(--lcd-glow); align-items: center; min-height: 24px; padding: 0 8px; }
+.fx-panel .phr-full .phrase-stack-row { grid-template-columns: 74px 58px 40px 40px 48px 70px 40px repeat(3, minmax(0, 1fr)) 54px !important; column-gap: 6px !important; }
+.fx-panel .phr-full .phrase-stack-row > :nth-child(3) { grid-column: span 2; }
+.fx-panel .phr-small .phrase-stack-row { grid-template-columns: 74px 58px 40px 70px repeat(3, minmax(0, 1fr)) !important; grid-template-rows: 22px 17px; column-gap: 6px !important; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(1) { grid-column: 1; grid-row: 1; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(2) { grid-column: 1; grid-row: 2; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(3), .fx-panel .phr-small .phrase-stack-row > :nth-child(10) { display: none; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(4) { grid-column: 2; grid-row: 1 / span 2; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(6) { grid-column: 3; grid-row: 1 / span 2; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(5) { grid-column: 4; grid-row: 1 / span 2; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(7) { grid-column: 5; grid-row: 1 / span 2; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(8) { grid-column: 6; grid-row: 1 / span 2; }
+.fx-panel .phr-small .phrase-stack-row > :nth-child(9) { grid-column: 7; grid-row: 1 / span 2; }
+.fx-panel .phr-lcd .phrase-stack-row :is(select, input:not([type=range]), button) { appearance: none; -webkit-appearance: none; background: transparent !important; border: 0 !important;
+  border-radius: 0; box-shadow: none; color: inherit !important; font: inherit; text-shadow: inherit; min-height: 0; height: auto; padding: 0 2px; }
+.fx-panel .phr-lcd .phrase-stack-row select option { color: #0f3235; text-shadow: none; }
+.fx-panel .phr-lcd .phrase-stack-row :is(.text-amber-200, .text-amber-300) { color: #ffd08a !important; }
+.fx-panel .phr-lcd .phrase-stack-row .text-zinc-400, .fx-panel .phr-lcd .phrase-stack-row .text-zinc-500 { color: var(--lcd-fg) !important; opacity: .6; }
+.fx-panel .phr-lcd .phrase-stack-row input[type=range] { -webkit-appearance: none; appearance: none; height: 2px; background: rgba(110,255,232,.35); border-radius: 0; accent-color: var(--lcd-fg); }
+.fx-panel .phr-lcd .phrase-stack-row input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 14px; border-radius: 1px; background: var(--lcd-fg); box-shadow: 0 0 4px var(--lcd-glow); border: 0; }
+/* Stack badge fits inside INST. */
+.fx-panel .phr-lcd .phrase-poly-inst-cell { overflow: hidden; }
+.fx-panel .phr-lcd .phrase-poly-badges button { background: transparent !important; border: 0 !important; padding: 0 1px !important; font-size: 10px !important; line-height: 1; color: #ffd08a !important; text-shadow: none; }
+.fx-panel .phr-lcd .phrase-poly-inst-cell[data-poly-stacked] > select { flex: 0 0 auto; width: 26px; }
