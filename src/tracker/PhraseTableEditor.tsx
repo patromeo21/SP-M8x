@@ -19,10 +19,11 @@ import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
+import { DragPick, type DragPickProps } from '../components/DragPick';
 import { trackerEngine } from './trackerEngine';
 import { clampMtt, MTT_EARLIEST, MTT_LATEST, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
 import { normalizeGrooves } from './grooves';
-import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, showHelpMessage } from './commands';
+import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, commandsFor, showCommandHelp, showHelpMessage, type CommandColumn } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
 import { plannedSlice, silentSliceReason } from '../sampler/sliceMapping';
@@ -38,6 +39,13 @@ const buttonClass = `${toolButton} border-zinc-700 text-zinc-300`;
 const notes = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 const noteName = (midi: number) => `${notes[midi % 12]}${Math.floor(midi / 12) - 1}`;
 const stepNumber = (stepIndex: number) => toHex(stepIndex);
+/** LCD phrase text (owner 2026-12-22): one digit a step, short codes, B5 as B05, FILL as FIL. */
+const lcdPad = (padId: string) => (padId ? `${padId.slice(0, 1)}${padId.slice(1).padStart(2, '0')}` : '---');
+const lcdCode = (code: string) => (code === 'OFF' ? '---' : commandInfo(code)?.label ?? code);
+const lcdCond = (cond: string) => (cond === '' ? '---' : cond === 'FILL' ? 'FIL' : cond);
+const DRAG_NOTES = Array.from({ length: 72 }, (_, i) => noteName(i + 24));
+const DRAG_CONDS = ['', 'FILL', '1:2', '2:2', '1:4', '2:4', '3:4', '4:4'] as const;
+const dragCodes = (column: CommandColumn) => ['OFF', ...commandsFor('phrase', column).flatMap(({ commands }) => commands.map((command) => command.code))];
 const QUICK_SPANS = [2, 4, 8, 16, 32, 64] as const;
 
 // VOL is a hex cell since the step 6 leftovers (2026-12-16), so its column is narrower and FX gets the room.
@@ -497,9 +505,16 @@ function PhraseRows({
   const [euclideanHits, setEuclideanHits] = useState(Math.min(4, pattern.length));
   const [euclideanRotation, setEuclideanRotation] = useState(0);
   const steps = pattern.tracks[trackIndex].steps;
+  // The LCD views draw list cells as short text with hold-and-drag; the small one scrolls, so its drags start with a hold.
+  const lcd = allSteps || controlledPage !== undefined;
+  const cell = (select: React.ReactElement, pick: Omit<DragPickProps, 'children' | 'hold'>) =>
+    (lcd ? <DragPick {...pick} hold={allSteps}>{select}</DragPick> : select);
   const firstLoadedPad = Object.values(slots).find((slot) => slot.sampleKey)?.id;
   const pads = Object.values(slots).filter((slot) => slot.sampleKey);
   const pageCount = pattern.length / 16;
+  const soundTables = listSoundTables();
+  const freeTables = projectController.getTables();
+  const fxChoices = useMemo(() => [dragCodes(1), dragCodes(2), dragCodes(3)], []);
 
   const toggleStep = (index: number) => {
     const step = steps[index];
@@ -577,6 +592,34 @@ function PhraseRows({
         const slice = active ? sliceForHit(padId, step.events?.[0]?.note ?? step.note, step.events?.[0], true) : undefined;
 
         const stackEvents = isPolyStacked && Array.isArray(step.events) ? step.events : [];
+        const pickTbl = (value: string) => projectController.updateStep(patternIndex, index, { tbl: value === '' ? null : Number(value) }, trackIndex);
+        const pickTbx = (value: string) => projectController.updateStep(patternIndex, index, { tableId: value === '' ? null : Number(value) }, trackIndex);
+        const pickNote = (value: string) => projectController.updateStep(patternIndex, index, { note: value }, trackIndex);
+        const pickFx1 = (value: string) => {
+          const nextFx = normalizeVoiceFx(value);
+          projectController.updateStep(patternIndex, index, { fx: nextFx, fxValue: startValue(nextFx, step.fxValue) }, trackIndex);
+        };
+        const pickFx2 = (value: string) => {
+          const nextFx2 = normalizeVoiceFx(value);
+          projectController.updateStep(patternIndex, index, { fx2: nextFx2, fx2Value: startValue(nextFx2, step.fx2Value) }, trackIndex);
+        };
+        const pickFx3 = (value: string) => {
+          const nextFx3 = normalizePunchFx3(value);
+          projectController.updateStep(patternIndex, index, { fx3: nextFx3, fx3Value: startValue(nextFx3, step.fx3Value) }, trackIndex);
+        };
+        const pickCond = (value: string) => projectController.updateStep(patternIndex, index, {
+          trig: value === 'FILL' ? { fillOnly: true } : value ? { cycleCondition: value } : undefined,
+        }, trackIndex);
+        // Dragging INST changes which pad this hit plays (note, VOL and FX stay); picking a pad from the
+        // list still stacks it. A stacked step is edited pad by pad (▾), so its INST does not drag.
+        const dragPad = (nextPadId: string) => {
+          projectController.updateStep(patternIndex, index, {
+            instrumentId: padIdToInstrumentId(nextPadId),
+            note: step.note && step.note !== '---' ? step.note : 'C-4',
+          }, trackIndex);
+          onFocusStepPad(index, nextPadId);
+        };
+        const cond = step.trig?.fillOnly ? 'FILL' : step.trig?.cycleCondition ?? '';
         return (
           <React.Fragment key={index}>
           <div
@@ -591,8 +634,8 @@ function PhraseRows({
               <button type="button" aria-label={`Phrase step ${index + 1}`} aria-pressed={active}
                 disabled={transportBusy && !occupied}
                 onClick={(e) => { e.stopPropagation(); toggleStep(index); }}
-                className={`phrase-step-toggle shrink-0 ${active ? 'is-active' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
-                {stepNumber(index)}
+                className={`phrase-step-toggle shrink-0 ${index % 4 === 0 ? 'is-beat' : ''} ${active ? 'is-active' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
+                {lcd ? toHex(index % 16, 1) : stepNumber(index)}
               </button>
               {slice !== undefined && (slice === null ? (
                 <button type="button" className="text-[8px] font-bold tabular-nums shrink-0 text-rose-400 underline decoration-dotted"
@@ -619,37 +662,49 @@ function PhraseRows({
             </div>
             {/* TBL (this hit uses another table) and TBX (a free table held on the track until TBX 00)
                 have their own columns since 2026-12-13, so a step can hold both. */}
+            {cell(
             <select aria-label={`Phrase TBL step ${index + 1}`} className={fieldClass}
               value={typeof step.tbl === 'number' ? String(step.tbl) : ''}
               data-filled={typeof step.tbl === 'number' ? 'true' : undefined}
               disabled={!padId && typeof step.tbl !== 'number'}
               title="TBL: this hit uses another table instead of its sound's own (needs a hit)."
-              onChange={(e) => projectController.updateStep(patternIndex, index, {
-                tbl: e.target.value === '' ? null : Number(e.target.value),
-              }, trackIndex)}>
+              onChange={(e) => pickTbl(e.target.value)}>
               <option value="">---</option>
-              {listSoundTables().map((item) => <option key={`l${item.number}`} value={String(item.number)}>{item.label}</option>)}
-              {projectController.getTables().map((t) => <option key={`l${t.id}`} value={String(freeTableNumber(t.id))}>{freeTableLabel(t.id)}</option>)}
-            </select>
+              {soundTables.map((item) => <option key={`l${item.number}`} value={String(item.number)}>{item.label}</option>)}
+              {freeTables.map((t) => <option key={`l${t.id}`} value={String(freeTableNumber(t.id))}>{freeTableLabel(t.id)}</option>)}
+            </select>, {
+              value: typeof step.tbl === 'number' ? String(step.tbl) : '', filled: typeof step.tbl === 'number', onPick: pickTbl,
+              choices: !padId && typeof step.tbl !== 'number' ? [] : ['', ...soundTables.map((item) => String(item.number)), ...freeTables.map((t) => String(freeTableNumber(t.id)))],
+              format: (value) => (value === '' ? '---' : soundTables.find((item) => String(item.number) === value)?.label ?? `T${value}`),
+            })}
+            {cell(
             <select aria-label={`Phrase TBX step ${index + 1}`} className={fieldClass}
               value={typeof step.tableId === 'number' ? String(step.tableId) : ''}
               data-filled={typeof step.tableId === 'number' ? 'true' : undefined}
               title="TBX: a free table runs on this track's hits from here until TBX 00 (any step)."
-              onChange={(e) => projectController.updateStep(patternIndex, index, {
-                tableId: e.target.value === '' ? null : Number(e.target.value),
-              }, trackIndex)}>
+              onChange={(e) => pickTbx(e.target.value)}>
               <option value="">---</option>
               <option value="0">00 · stop</option>
-              {projectController.getTables().map((t) => <option key={`x${t.id}`} value={String(t.id)}>{freeTableLabel(t.id)}</option>)}
-            </select>
+              {freeTables.map((t) => <option key={`x${t.id}`} value={String(t.id)}>{freeTableLabel(t.id)}</option>)}
+            </select>, {
+              value: typeof step.tableId === 'number' ? String(step.tableId) : '', filled: typeof step.tableId === 'number', onPick: pickTbx,
+              choices: ['', '0', ...freeTables.map((t) => String(t.id))],
+              format: (value) => (value === '' ? '---' : value === '0' ? '00' : freeTableLabel(Number(value))),
+            })}
+            {cell(
             <select aria-label={`Phrase note step ${index + 1}`} className={fieldClass} value={step.note || '---'}
               data-filled={step.note && step.note !== '---' ? 'true' : undefined}
-              onChange={(e) => projectController.updateStep(patternIndex, index, { note: e.target.value }, trackIndex)}>
+              onChange={(e) => pickNote(e.target.value)}>
               <option value="---">---</option>
               {Array.from({ length: 72 }, (_, i) => noteName(i + 24)).map((note) => <option key={note} value={note}>{note}</option>)}
               <option value="OFF">OFF</option>
-            </select>
+            </select>, {
+              // A drag moves through the notes only, so it can never empty a step or turn it into OFF.
+              value: step.note || '---', filled: Boolean(step.note && step.note !== '---'), onPick: pickNote,
+              choices: DRAG_NOTES, startAt: 'C-4', format: (value) => value,
+            })}
             <div className="phrase-poly-inst-cell flex items-center gap-1 min-w-0" data-poly-stacked={isPolyStacked ? 'true' : undefined}>
+              {cell(
               <select aria-label={`Phrase instrument step ${index + 1}`} className={`${fieldClass} flex-1 min-w-0`} value={padId ?? ''} disabled={transportBusy}
                 data-filled={padId !== null ? 'true' : undefined}
                 onChange={(e) => {
@@ -683,14 +738,17 @@ function PhraseRows({
                 }}>
                 <option value="">---</option>
                 {pads.map((pad) => <option key={pad.id} value={pad.id}>{pad.id}</option>)}
-              </select>
+              </select>, {
+                value: padId ?? '', filled: padId !== null, onPick: dragPad,
+                choices: transportBusy || isPolyStacked ? [] : pads.map((pad) => pad.id), startAt: focusedPadId ?? firstLoadedPad, format: lcdPad,
+              })}
               {isPolyStacked && (
                 <div className="phrase-poly-badges flex items-center gap-0.5 shrink-0" aria-label={`Stacked pads step ${index + 1}`}>
                   <button type="button" aria-expanded={openStack === index} disabled={stackEvents.length === 0}
                     aria-label={`${openStack === index ? 'Close' : 'Edit'} each pad in the stack on step ${index + 1}`}
                     onClick={(e) => { e.stopPropagation(); setOpenStack(openStack === index ? null : index); }}
                     className="px-1 py-0.5 text-[9px] font-bold text-amber-200 bg-amber-950/70 border border-amber-500/50 rounded">
-                    {openStack === index ? '▴' : '▾'} {stackSummary}
+                    {openStack === index ? '▴' : '▾'} {lcd ? lcdPad(stackedPadIds[1] ?? padId ?? '') : stackSummary}
                   </button>
                   {stackedPadIds.map((stackPadId) => {
                     const isSelectedStackPad = focusedPadId === stackPadId && isFocusedRow;
@@ -711,6 +769,7 @@ function PhraseRows({
             <div className={`phrase-inline-volume flex items-center justify-center gap-0.5 min-w-0 ${occupied ? 'has-value' : ''}`}
               aria-label={`Phrase volume step ${index + 1}`} onClick={(e) => e.stopPropagation()}>
               <NudgeValue label={`Step ${index + 1} VOL`} value={step.velocity ?? 127} min={0} max={127} defaultValue={127} digits={2}
+                format={lcd && !padId ? () => '--' : undefined}
                 disabled={!padId}
                 onChange={() => undefined}
                 onEditEnd={(value) => projectController.updateStep(patternIndex, index, { velocity: value }, trackIndex)}
@@ -722,51 +781,41 @@ function PhraseRows({
               )}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
+              {cell(
               <select aria-label={`Phrase FX1 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx1} data-filled={fx1 !== 'OFF' ? 'true' : undefined}
-                onChange={(e) => {
-                  const nextFx = normalizeVoiceFx(e.target.value);
-                  projectController.updateStep(patternIndex, index, { fx: nextFx, fxValue: startValue(nextFx, step.fxValue) }, trackIndex);
-                }}>
+                onChange={(e) => pickFx1(e.target.value)}>
                 <CommandOptions place="phrase" column={1} />
-              </select>
+              </select>, { value: fx1, filled: fx1 !== 'OFF', onPick: pickFx1, onPreview: showCommandHelp, choices: fxChoices[0], format: lcdCode })}
               {fx1 !== 'OFF' && <CommandValue place="phrase" code={fx1} value={step.fxValue} label={`Phrase FX1 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fxValue: value }, trackIndex)} />}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
+              {cell(
               <select aria-label={`Phrase FX2 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx2} data-filled={fx2 !== 'OFF' ? 'true' : undefined}
-                onChange={(e) => {
-                  const nextFx2 = normalizeVoiceFx(e.target.value);
-                  projectController.updateStep(patternIndex, index, { fx2: nextFx2, fx2Value: startValue(nextFx2, step.fx2Value) }, trackIndex);
-                }}>
+                onChange={(e) => pickFx2(e.target.value)}>
                 <CommandOptions place="phrase" column={2} />
-              </select>
+              </select>, { value: fx2, filled: fx2 !== 'OFF', onPick: pickFx2, onPreview: showCommandHelp, choices: fxChoices[1], format: lcdCode })}
               {fx2 !== 'OFF' && <CommandValue place="phrase" code={fx2} value={step.fx2Value} label={`Phrase FX2 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fx2Value: value }, trackIndex)} />}
             </div>
             <div className="flex items-center gap-0.5 min-w-0">
+              {cell(
               <select aria-label={`Phrase FX3 step ${index + 1}`} className={`${fieldClass} flex-1`} value={fx3} data-filled={fx3 !== 'OFF' ? 'true' : undefined}
-                onChange={(e) => {
-                  const nextFx3 = normalizePunchFx3(e.target.value);
-                  projectController.updateStep(patternIndex, index, { fx3: nextFx3, fx3Value: startValue(nextFx3, step.fx3Value) }, trackIndex);
-                }}>
+                onChange={(e) => pickFx3(e.target.value)}>
                 <CommandOptions place="phrase" column={3} />
-              </select>
+              </select>, { value: fx3, filled: fx3 !== 'OFF', onPick: pickFx3, onPreview: showCommandHelp, choices: fxChoices[2], format: lcdCode })}
               {fx3 !== 'OFF' && <CommandValue place="phrase" code={fx3} value={step.fx3Value} label={`Phrase FX3 step ${index + 1}`}
                 onChange={(value) => projectController.updateStep(patternIndex, index, { fx3Value: value }, trackIndex)} />}
             </div>
+            {cell(
             <select aria-label={`Phrase condition step ${index + 1}`} className={fieldClass}
-              value={step.trig?.fillOnly ? 'FILL' : step.trig?.cycleCondition ?? ''}
-              onChange={(e) => {
-                const value = e.target.value;
-                projectController.updateStep(patternIndex, index, {
-                  trig: value === 'FILL' ? { fillOnly: true } : value ? { cycleCondition: value } : undefined,
-                }, trackIndex);
-              }}>
+              value={cond}
+              onChange={(e) => pickCond(e.target.value)}>
               <option value="">---</option><option value="FILL">FILL</option>
               <option value="1:2">1:2</option><option value="2:2">2:2</option>
               <option value="1:4">1:4</option><option value="2:4">2:4</option>
               <option value="3:4">3:4</option><option value="4:4">4:4</option>
-            </select>
+            </select>, { value: cond, filled: cond !== '', onPick: pickCond, choices: DRAG_CONDS, format: lcdCond })}
           </div>
           {openStack === index && stackEvents.map((ev, eventIndex) => {
             // Stack editing (Stage 4.6c): each pad in the stack has its own note, volume and FX.
@@ -812,11 +861,12 @@ function PhraseRows({
                     onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) + 1 })}>+</button>
                 </div>
                 <span className="text-zinc-500">{eventIndex === 0 ? '+STEP FX' : ''}</span>
+                {cell(
                 <select aria-label={`Note of ${evPadId} on step ${index + 1}`} className={fieldClass} value={ev.note}
                   onChange={(e) => update({ note: e.target.value })}>
                   {Array.from({ length: 72 }, (_, i) => noteName(i + 24)).map((note) => <option key={note} value={note}>{note}</option>)}
                   <option value="OFF">OFF</option>
-                </select>
+                </select>, { value: ev.note, filled: true, onPick: (value) => update({ note: value }), choices: DRAG_NOTES, startAt: 'C-4', format: (value) => value })}
                 <span className="text-zinc-400 truncate">{evPadId}</span>
                 <label className="flex items-center gap-1 min-w-0">
                   <NeutralRange aria-label={`Volume of ${evPadId} on step ${index + 1}`} min="0" max="127" className="w-full min-w-0"
@@ -824,19 +874,23 @@ function PhraseRows({
                     value={ev.velocity} onChange={(e) => update({ velocity: Number(e.target.value) })} />
                   <span className="tabular-nums shrink-0">{toHex(ev.velocity)}</span>
                 </label>
-                {cells.map((cell) => (
-                  <div key={cell.column} className="flex items-center gap-0.5 min-w-0">
-                    <select aria-label={`FX${cell.column} of ${evPadId} on step ${index + 1}`} className={`${fieldClass} flex-1`} value={cell.code}
-                      onChange={(e) => {
-                        const code: CellCode = cell.column === 3 ? normalizePunchFx3(e.target.value) : normalizeVoiceFx(e.target.value);
-                        update({ [cell.codeKey]: code, [cell.valueKey]: code === 'OFF' ? undefined : startValue(code, cell.value) });
-                      }}>
-                      <CommandOptions place="phrase" column={cell.column} />
-                    </select>
-                    {cell.code !== 'OFF' && <CommandValue place="phrase" code={cell.code} value={cell.value} label={`FX${cell.column} of ${evPadId} on step ${index + 1}`}
-                      onChange={(value) => update({ [cell.valueKey]: value })} />}
+                {cells.map((fxCell) => {
+                  const pickCode = (value: string) => {
+                    const code: CellCode = fxCell.column === 3 ? normalizePunchFx3(value) : normalizeVoiceFx(value);
+                    update({ [fxCell.codeKey]: code, [fxCell.valueKey]: code === 'OFF' ? undefined : startValue(code, fxCell.value) });
+                  };
+                  return (
+                  <div key={fxCell.column} className="flex items-center gap-0.5 min-w-0">
+                    {cell(
+                    <select aria-label={`FX${fxCell.column} of ${evPadId} on step ${index + 1}`} className={`${fieldClass} flex-1`} value={fxCell.code}
+                      onChange={(e) => pickCode(e.target.value)}>
+                      <CommandOptions place="phrase" column={fxCell.column} />
+                    </select>, { value: fxCell.code, filled: fxCell.code !== 'OFF', onPick: pickCode, onPreview: showCommandHelp, choices: fxChoices[fxCell.column - 1], format: lcdCode })}
+                    {fxCell.code !== 'OFF' && <CommandValue place="phrase" code={fxCell.code} value={fxCell.value} label={`FX${fxCell.column} of ${evPadId} on step ${index + 1}`}
+                      onChange={(value) => update({ [fxCell.valueKey]: value })} />}
                   </div>
-                ))}
+                  );
+                })}
                 <span />
               </div>
             );

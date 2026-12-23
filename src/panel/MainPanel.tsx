@@ -25,6 +25,7 @@ import { EVEN_SLICE_COUNTS } from '../sampler/sliceEdit';
 import { BANKS, type PadBankApi } from '../sampler/usePadBank';
 import './panel.css';
 import './theme-dracula.css';
+import './phrase-type.css';
 
 const PANEL_W = 1080;
 const PANEL_H = 740;
@@ -389,7 +390,7 @@ export function MainPanel(props: PanelControls) {
     <div ref={host} className="fx-panel" aria-label="Main panel">
       <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
         <div className={`chassis ${portrait ? 'is-portrait' : ''}`}
-          style={{ transform: `scale(${scale})`, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
+          style={{ transform: `scale(${scale})`, ['--fit' as string]: scale, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
             <PhraseOverlay body={props.renderPhrase()} portrait={portrait} onClose={() => setPhraseOpen(false)}
               onExpand={() => { setPhraseOpen(false); setPhraseFull(true); }} />

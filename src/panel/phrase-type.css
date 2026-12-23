@@ -1,0 +1,100 @@
+/* ===== CSS step 4b (owner 2026-12-22): phrase text in SPM8x Big Beam, both phrase views =====
+   Colours come from the theme (--ph-*). Beam is sharp at 30px, its Small cut at 20px, Solid at 20px and 10px,
+   so sizes only ever switch between those. --u is one font pixel. */
+.fx-panel :is(.phr-small, .phr-full) { --beam: 'SPM8x Big Beam Small', monospace; --solid: 'SPM8x Big Solid', monospace; --size: 20px; --u: 1px; }
+.fx-panel .phr-small .phrase-grid-scroll { container-type: size; }
+/* The small view is scaled with the panel, so its text undoes that scale and lands on whole screen pixels. */
+.fx-panel .phr-small { --size: calc(20px / clamp(.9, var(--fit, 1), 1.12)); --u: calc(1px / clamp(.9, var(--fit, 1), 1.12)); }
+
+/* Rows are whole pixels (scan lines stay even); the title line takes what is left over. */
+.fx-panel .phr-full .phrase-row { height: max(20px, calc((100cqh - 24px) / 16)); height: max(20px, round(down, calc((100cqh - 24px) / 16), 1px)); }
+.fx-panel .phr-full .phrase-grid-header { height: 24px; height: max(24px, calc(100cqh - 16 * round(down, calc((100cqh - 24px) / 16), 1px))); }
+.fx-panel .phr-small .phrase-row { height: max(36px, calc((100cqh - 22px) / 8)); height: max(36px, round(down, calc((100cqh - 22px) / 8), 1px)); grid-template-rows: minmax(0, 1fr) 15px; }
+.fx-panel .phr-small .phrase-grid-header { height: 22px; height: clamp(22px, calc(100cqh - 8 * round(down, calc((100cqh - 22px) / 8), 1px)), 30px); }
+
+/* Columns: each as wide as its longest text, FX lanes share the rest. */
+.fx-panel .phr-full :is(.phrase-grid-header, .phrase-row, .phrase-stack-row) {
+  grid-template-columns: 40px 30px 48px 54px 44px 45px 48px repeat(3, minmax(0, 1fr)) 40px !important; column-gap: 14px !important; padding: 0 8px; }
+.fx-panel .phr-small :is(.phrase-grid-header, .phrase-row, .phrase-stack-row) {
+  grid-template-columns: 58px 44px 48px 45px repeat(3, minmax(0, 1fr)) !important; column-gap: 14px !important; padding: 0 10px; }
+.fx-panel .phr-lcd :is(.phrase-grid-header, .phrase-row, .phrase-stack-row) > * { padding-inline: 0; width: auto; }
+
+/* Titles: solid, dusty purple. */
+.fx-panel .phr-lcd .phrase-grid-header { font-family: var(--solid); font-size: 10px; line-height: 1; opacity: 1; text-shadow: none; }
+.fx-panel .phr-lcd .phrase-grid-header > span { text-align: left; white-space: nowrap; overflow: visible; overflow-wrap: normal; line-height: 1; }
+.fx-panel .phr-lcd .phrase-grid-header > :nth-child(6)::before { content: 'INST'; font-size: 10px; }
+.fx-panel .phr-small .phrase-grid-header > :nth-child(1)::after { content: '/MTT'; }
+
+/* Cells. */
+.fx-panel .phr-lcd .phrase-row, .fx-panel .phr-lcd .phrase-row :is(button, .nudge-value, input), .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .drag-pick {
+  font-family: var(--beam); font-size: var(--size); line-height: 1; text-shadow: none; letter-spacing: 0; font-weight: 400; }
+.fx-panel .phr-lcd .phrase-row > * { height: 100%; }
+.fx-panel .phr-lcd .phrase-row > .drag-pick, .fx-panel .phr-lcd .phrase-row > div { justify-content: flex-start; }
+.fx-panel .phr-lcd .phrase-inline-volume { overflow: visible; }
+.fx-panel .drag-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; height: 100%; white-space: nowrap; color: var(--ph-empty); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.fx-panel .drag-pick-text { pointer-events: none; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .drag-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; font-size: 16px; touch-action: inherit; cursor: ns-resize; }
+.fx-panel .drag-pick > select:disabled { cursor: default; }
+.fx-panel .drag-pick[data-live] { box-shadow: 0 0 0 1px var(--ph-vol); }
+.fx-panel .drag-pick:focus-within { outline: 1px solid var(--ph-title); outline-offset: 1px; }
+.fx-panel .phr-lcd .phrase-row .nudge-value { height: 100%; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .nudge-value > [role='spinbutton'] { display: inline-flex; align-items: center; height: 100%; min-width: 0; padding: 0; }
+.fx-panel .phr-lcd .phrase-row .nudge-value > input { width: 60px; font-family: var(--beam); font-size: var(--size); color: var(--ph-text); background: #15161c; }
+
+/* Small view: the step on top, its MTT small under it. */
+.fx-panel .phr-small .phrase-row { padding-block: 2px; }
+.fx-panel .phr-small .phrase-microtiming-control .nudge-value, .fx-panel .phr-small .phrase-microtiming-control .nudge-value > span { font-family: var(--solid) !important; font-size: calc(var(--size) / 2) !important; }
+.fx-panel .phr-small .phrase-grid-header > :nth-child(1) { grid-row: 1 / 3; align-self: center; height: auto; }
+/* Step number: one digit; every fourth step bright. */
+.fx-panel .phr-lcd .phrase-row > :nth-child(1) { gap: calc(2 * var(--u)); }
+.fx-panel .phr-lcd .phrase-row [data-poly-notch], .fx-panel .phr-lcd .phrase-row > :nth-child(1) > span[aria-hidden] { position: absolute; left: 1px; width: 4px; }
+.fx-panel .phr-lcd .phrase-row { position: relative; }
+.fx-panel .phr-lcd .phrase-row .phrase-step-toggle { font-size: var(--size); height: 100%; padding-right: 4px; color: var(--ph-step); background: transparent; border: 0; }
+.fx-panel .phr-lcd .phrase-row .phrase-step-toggle.is-beat { color: var(--ph-text); }
+.fx-panel .phr-lcd .phrase-row > :nth-child(1) .text-\[8px\] { font-family: var(--solid); font-size: 10px; line-height: 1; }
+
+/* Column colours. */
+.fx-panel .phr-lcd .phrase-microtiming-control .nudge-value { font-size: var(--size); color: var(--ph-empty); }
+.fx-panel .phr-lcd .phrase-microtiming-control .text-yellow-300 { color: var(--ph-late); }
+.fx-panel .phr-lcd .phrase-microtiming-control .text-emerald-300 { color: var(--ph-early); }
+.fx-panel .phr-lcd .phrase-microtiming-control .text-red-400 { color: var(--ph-warn); }
+.fx-panel .phr-lcd .phrase-row > .drag-pick[data-filled] { color: var(--ph-text); }
+.fx-panel .phr-lcd .phrase-row > .drag-pick:nth-child(11)[data-filled] { color: var(--ph-cond); }
+.fx-panel .phr-lcd .phrase-poly-inst-cell .drag-pick[data-filled] { color: var(--ph-inst); }
+.fx-panel .phr-lcd .phrase-inline-volume .nudge-value { color: var(--ph-vol); }
+.fx-panel .phr-lcd .phrase-inline-volume .nudge-value[data-disabled] { color: var(--ph-empty); opacity: 1; }
+.fx-panel .phr-lcd .phrase-inline-volume { gap: 0; }
+/* A stacked step has two volumes, so both go small, like its two pads. */
+.fx-panel .phr-lcd .phrase-row[data-poly-stack] .phrase-inline-volume :is(.nudge-value, .nudge-value > span, span) { font-family: var(--solid); font-size: 10px; line-height: 1; color: var(--ph-vol); }
+.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) { gap: calc(6 * var(--u)); }
+.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) > span.flex { gap: 0; height: 100%; }
+.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) > * { flex-shrink: 0; }
+.fx-panel .phr-lcd .phrase-row > :nth-child(8) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx1); }
+.fx-panel .phr-lcd .phrase-row > :nth-child(9) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx2); }
+.fx-panel .phr-lcd .phrase-row > :nth-child(10) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx3); }
+/* An empty FX cell takes the whole lane, so there is room to grab it. */
+.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) > .drag-pick:only-child { flex: 1; }
+
+/* A stacked step: its first pad, then ▾ and the pad under it. */
+.fx-panel .phr-lcd .phrase-poly-inst-cell { gap: 2px; }
+.fx-panel .phr-lcd .phrase-poly-inst-cell[data-poly-stacked] .drag-pick { font-family: var(--solid); font-size: 10px; flex: none; }
+.fx-panel .phr-lcd .phrase-poly-badges { height: 100%; }
+.fx-panel .phr-lcd .phrase-poly-badges button:not([aria-expanded]) { display: none; }
+.fx-panel .phr-lcd .phrase-poly-badges button { font-family: var(--solid) !important; font-size: 10px !important; height: 100%; color: var(--ph-late) !important; white-space: nowrap; }
+.fx-panel .phr-lcd .phrase-stack-row :is(.nudge-value, button, span) { font-family: var(--solid); }
+.fx-panel .phr-lcd .phrase-stack-row .drag-pick { font-family: var(--solid); font-size: 10px; min-height: 22px; }
+.fx-panel .phr-lcd .phrase-stack-row .drag-pick[data-filled] { color: var(--ph-text); }
+
+/* Narrow INST: the two pads sit one above the other. */
+.fx-panel .phr-lcd .phrase-poly-inst-cell[data-poly-stacked] { flex-direction: column; align-items: flex-start; justify-content: center !important; gap: 3px; }
+.fx-panel .phr-lcd .phrase-poly-inst-cell[data-poly-stacked] :is(.drag-pick, .phrase-poly-badges, .phrase-poly-badges button) { height: 12px; }
+
+/* Room for the full size: the iPad in landscape. */
+@container (min-width: 1000px) and (min-height: 456px) {
+  .fx-panel .phr-full .phrase-row { --beam: 'SPM8x Big Beam', monospace; --size: 30px; --u: 1.5px; }
+  .fx-panel .phr-full :is(.phrase-grid-header, .phrase-row, .phrase-stack-row) {
+    grid-template-columns: 58px 44px 70px 79px 65px 66px 46px repeat(3, minmax(0, 1fr)) 58px !important; column-gap: 12px !important; }
+  .fx-panel .phr-full .phrase-grid-header, .fx-panel .phr-full .phrase-grid-header > :nth-child(6)::before { font-size: 20px; }
+  .fx-panel .phr-full .phrase-poly-inst-cell[data-poly-stacked] { flex-direction: row; align-items: center; justify-content: flex-start !important; gap: 2px; }
+  .fx-panel .phr-full .phrase-poly-inst-cell[data-poly-stacked] :is(.drag-pick, .phrase-poly-badges, .phrase-poly-badges button) { height: 100%; }
+}

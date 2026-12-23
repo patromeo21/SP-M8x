@@ -15,6 +15,10 @@
 @font-face { font-family: 'Barlow Condensed'; src: url('../assets/fonts/barlow-condensed-latin-800-normal.woff2') format('woff2'); font-weight: 800; font-display: swap; }
 @font-face { font-family: 'Michroma'; src: url('../assets/fonts/michroma-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Share Tech Mono'; src: url('../assets/fonts/share-tech-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+/* SPM8x Big Beam (owner 2026-12-22): our own drawing, no outside licence. Sharp at 30px (Beam) and 20px (Small); Solid is for small text. */
+@font-face { font-family: 'SPM8x Big Beam'; src: url('../assets/fonts/spm8x-big-beam.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'SPM8x Big Beam Small'; src: url('../assets/fonts/spm8x-big-beam-small.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'SPM8x Big Solid'; src: url('../assets/fonts/spm8x-big-solid.woff2') format('woff2'); font-weight: 400; font-display: block; }
 
 :root {
   color-scheme: dark;
