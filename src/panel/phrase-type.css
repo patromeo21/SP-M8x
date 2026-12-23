@@ -33,8 +33,10 @@
 .fx-panel .phr-lcd .phrase-inline-volume { overflow: visible; }
 .fx-panel .drag-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; height: 100%; white-space: nowrap; color: var(--ph-empty); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .fx-panel .drag-pick-text { pointer-events: none; }
-.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .drag-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; font-size: 16px; touch-action: inherit; cursor: ns-resize; }
-.fx-panel .drag-pick > select:disabled { cursor: default; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .drag-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; font-size: 16px; pointer-events: none; }
+/* The cell touched last: ▾ says it opens. It sits in the space after the text. */
+.fx-panel .drag-pick[data-marked]::after { content: ''; position: absolute; right: calc(-6 * var(--u)); bottom: 3px; border: calc(3 * var(--u)) solid transparent; border-top-color: var(--ph-vol); border-bottom: 0; pointer-events: none; }
+.fx-panel .phrase-row > :nth-child(n+8) > .drag-pick[data-marked]:only-child::after { right: auto; left: calc(34 * var(--u)); }
 .fx-panel .drag-pick[data-live] { box-shadow: 0 0 0 1px var(--ph-vol); }
 .fx-panel .drag-pick:focus-within { outline: 1px solid var(--ph-title); outline-offset: 1px; }
 .fx-panel .phr-lcd .phrase-row .nudge-value { height: 100%; }
@@ -98,3 +100,28 @@
   .fx-panel .phr-full .phrase-poly-inst-cell[data-poly-stacked] { flex-direction: row; align-items: center; justify-content: flex-start !important; gap: 2px; }
   .fx-panel .phr-full .phrase-poly-inst-cell[data-poly-stacked] :is(.drag-pick, .phrase-poly-badges, .phrase-poly-badges button) { height: 100%; }
 }
+
+/* ===== CSS step 4c (owner 2026-12-22): the phrase cells' own drop-down (LcdPicker). ===== */
+.fx-panel .lcd-picker { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 12px; background: rgba(0,0,0,.55); touch-action: none; -webkit-user-select: none; user-select: none; }
+/* Set on every part: the list is its own scroller, which would otherwise take the slide for a scroll. */
+.fx-panel .lcd-picker * { touch-action: none; }
+.fx-panel .lcd-picker-panel { display: flex; flex-direction: column; max-width: 100%; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); background: #050506; border: 1px solid var(--ph-title); border-radius: 6px; box-shadow: 0 12px 40px rgba(0,0,0,.8); cursor: pointer; }
+.fx-panel .lcd-picker-head { flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #282a36; }
+.fx-panel .lcd-picker-title { font: 400 20px/1 'SPM8x Big Solid', monospace; color: var(--ph-title); white-space: nowrap; }
+.fx-panel .lcd-picker-top { display: flex; gap: 6px; margin-right: auto; }
+.fx-panel .lcd-picker-head .btn { width: 48px; min-height: 36px; font-size: 14px; }
+.fx-panel .lcd-picker-body { min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 8px 10px 10px; column-gap: 8px; box-sizing: border-box; min-width: 100%; }
+.fx-panel .lcd-picker-group { break-inside: avoid; padding-bottom: 6px; }
+.fx-panel .lcd-picker-group > i { display: block; padding: 7px 6px 4px; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-title); }
+.fx-panel .lcd-pick { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 6px; border-radius: 3px; white-space: nowrap; }
+.fx-panel .lcd-pick > b { flex: none; min-width: 45px; font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--tone); }
+.fx-panel .lcd-pick > span { overflow: hidden; text-overflow: ellipsis; font: 600 15px/1.2 'Barlow Condensed', sans-serif; letter-spacing: .02em; color: var(--ph-text); }
+.fx-panel .lcd-pick.is-now { box-shadow: inset 0 0 0 1px var(--ph-title); }
+.fx-panel .lcd-pick.is-over { background: var(--tone); }
+.fx-panel .lcd-pick.is-over > * { color: #050506; }
+/* Notes: an octave a row. */
+.fx-panel .is-notes .lcd-picker-group { display: grid; grid-template-columns: 52px repeat(12, minmax(0, 1fr)); align-items: center; padding: 0 0 4px; }
+.fx-panel .is-notes .lcd-picker-group > i { padding: 0 6px; }
+.fx-panel .is-notes .lcd-pick { height: 44px; min-width: 58px; justify-content: center; padding: 0; }
+.fx-panel .is-notes .lcd-pick > b { min-width: 0; }
+@media (max-width: 799px) { .fx-panel .is-notes .lcd-pick { min-width: 0; } .fx-panel .is-notes .lcd-pick > b { font: 400 10px/1 'SPM8x Big Solid', monospace; } }

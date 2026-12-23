@@ -72,7 +72,7 @@
 .fx-panel .menu-notice { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); z-index: 46; max-width: 80%; padding: 4px 12px; border-radius: 4px; background: #15161c; color: #ffb86c; font-family: var(--font-lcd); font-size: 12px; pointer-events: none; }
 /* LCD phrase views and MENU keys follow the theme. */
 /* Phrase text (owner 2026-12-22, "B rich"): the Dracula colours 15% darker with deeper colour; dusty purple column titles. */
-.is-panel-view .fx-panel :is(.phr-small, .phr-full) {
+.is-panel-view .fx-panel :is(.phr-small, .phr-full, .lcd-picker) {
   --ph-title: #8570ae; --ph-text: #cbcbc6; --ph-step: #81859e; --ph-empty: #464860; --ph-late: #d78f3c; --ph-early: #0ccd54; --ph-warn: #ff5555;
   --ph-inst: #a276de; --ph-vol: #c3cb51; --ph-fx1: #0ccd54; --ph-fx2: #50bfd5; --ph-fx3: #e258aa; --ph-cond: #d78f3c; }
 .is-panel-view .fx-panel .phr-screen { background: #050506; border-color: #44475a; }
