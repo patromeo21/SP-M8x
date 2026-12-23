@@ -14,7 +14,7 @@ import {
 } from '../project/projectController';
 import type { PadSlot } from '../sampler/usePadBank';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
-import { generateEuclideanSteps } from './euclideanGenerator';
+import { euclidPattern } from './euclidPattern';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { EuclidPanel } from './EuclidPanel';
 import { LightSelect } from './LightSelect';
@@ -306,7 +306,7 @@ export function PhraseTableEditor({
   const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
   const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
   const songGroove = normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0];
-  const euclidPreview = generateEuclideanSteps(euclidStepsNow, euclidHitsNow, euclidRotNow);
+  const euclidPreview = euclidPattern(euclidStepsNow, euclidHitsNow, euclidRotNow);
 
   return (
     <section {...commandHelpHandlers} className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
@@ -952,7 +952,7 @@ function PhraseRows({
           e.preventDefault();
           const currentPadId = instrumentIdToPadId(steps.find((step) => step.instrumentId !== null)?.instrumentId ?? null) ?? firstLoadedPad;
           if (!currentPadId) return;
-          const hits = generateEuclideanSteps(euclideanSteps, euclideanHits, euclideanRotation);
+          const hits = euclidPattern(euclideanSteps, euclideanHits, euclideanRotation);
           const instrumentId = padIdToInstrumentId(currentPadId);
           if (instrumentId === null) return;
           projectController.applyEuclideanPattern(patternIndex, trackIndex, hits, instrumentId, euclidStacker(slots, currentPadId, instrumentId));
