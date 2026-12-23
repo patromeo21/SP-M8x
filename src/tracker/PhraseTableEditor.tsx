@@ -292,6 +292,15 @@ export function PhraseTableEditor({
   // EUCLID pad: its own pick, else the pad in use, else the phrase's focused pad, else the first loaded pad.
   const loadedIds = populatedPads.map((slot) => slot.id);
   const euclidPadId = [euclidPad, padInUse, focusedPadId, loadedIds[0]].find((id): id is string => Boolean(id && loadedIds.includes(id))) ?? null;
+  // EUCLID opens on its pad's own track, and follows when the pad changes (owner 2026-12-23), as live pads
+  // record there. Pads that share a track stack as usual. The T keys can still choose another track after.
+  const euclidTrack = footPanel === 'euclid' && euclidPadId ? state.sampler.pads[euclidPadId]?.targetTrack ?? null : null;
+  useEffect(() => {
+    if (euclidTrack === null || euclidTrack === projectController.getSelectedTrackIndex()) return;
+    projectController.setSelectedTrackIndex(euclidTrack);
+    onTrackViewed?.(euclidTrack);
+    // Only a pad change moves the view; a T key pressed afterwards stays.
+  }, [euclidPadId, euclidTrack]);
   const euclidStepsNow = Math.min(euclidSteps, pattern.length);
   const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
   const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
