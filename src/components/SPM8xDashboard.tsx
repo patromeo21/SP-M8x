@@ -779,50 +779,32 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
    * utility strip. Everything the panel doesn't already have stays here; rarely used keys and the
    * other views sit behind ⋯ MORE until steps 3-5 give them homes. The footer stays mounted (hidden).
    */
-  const renderPanelUtility = () => (
-    <div className="panel-utility" role="toolbar" aria-label="Utility strip">
-      <span className="pu-brand">SP-M8x</span>
-      <span className="pu-group">
-        <span className={`pu-dot ${engineStatus.state === 'running' ? 'is-on' : ''}`} />
-        {engineStatus.state === 'running' ? <span className="pu-read">AUDIO ON · {engineStatus.voices} V</span>
-          : engineStatus.state === 'closed' ? <span role="alert" className="pu-alert">AUDIO CLOSED — RELOAD</span>
-            : <button type="button" className="pu-btn is-amber" onClick={() => {
-              setAudioError(false);
-              void audioEngine.initialize().catch(() => setAudioError(true));
-            }}>{audioError ? 'AUDIO BLOCKED — TAP' : engineStatus.state === 'idle' ? '▶ TAP TO START AUDIO' : 'AUDIO PAUSED — TAP'}</button>}
-      </span>
-      <span className="pu-group">
-        <button type="button" aria-pressed={armed} onClick={() => setArmed(!armed)} className={`pu-btn ${armed ? 'is-red' : ''}`}>{armed ? '● REC ARMED' : '● REC'}</button>
+  const startAudio = () => {
+    setAudioError(false);
+    void audioEngine.initialize().catch(() => setAudioError(true));
+  };
+  const setFill = (held: boolean) => { setFillActive(held); trackerEngine.setFillActive(held); };
+  const panelNotice = padBank.storageError ? padBank.storageStatus : projectController.hasSaveError() ? 'PHRASE SAVE FAILED' : transportMessage || bundleStatus;
+  const takeKeys = (armed && playing) || takeChoice ? (
+      <>
         {armed && playing && (
-          <button type="button" className="pu-btn is-red" aria-label="Abort the pass in progress"
+          <button type="button" className="btn red" aria-label="Abort the pass in progress"
             onClick={() => { projectController.abortTake(); stopTransport(); setTransportMessage('ABORT: the pass in progress was removed.'); }}>ABORT</button>
         )}
         {takeChoice && (
           <>
-            <button type="button" className="pu-btn" onClick={() => setTakeChoice(false)}>KEEP TAKE</button>
-            <button type="button" className="pu-btn is-red" onClick={() => {
+            <button type="button" className="btn" onClick={() => setTakeChoice(false)}>KEEP TAKE</button>
+            <button type="button" className="btn red" onClick={() => {
               setTakeChoice(false);
               setTransportMessage(projectController.discardLastTake() ? 'DISCARD: the last pass was removed.' : 'Nothing to discard: the last pass was already changed.');
             }}>DISCARD</button>
           </>
         )}
-        <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport} className={`pu-btn ${paused ? 'is-amber' : ''}`}>{paused ? 'PAUSED' : 'PAUSE'}</button>
-        <button type="button" aria-pressed={fillActive} className={`pu-btn ${fillActive ? 'is-amber' : ''}`}
-          onPointerDown={() => { setFillActive(true); trackerEngine.setFillActive(true); }}
-          onPointerUp={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
-          onPointerCancel={() => { setFillActive(false); trackerEngine.setFillActive(false); }}
-          onBlur={() => { setFillActive(false); trackerEngine.setFillActive(false); }}>FILL</button>
-        <button type="button" aria-pressed={countInEnabled} className={`pu-btn ${countInEnabled ? 'is-on' : ''}`} onClick={() => setCountInEnabled(!countInEnabled)}>COUNT IN</button>
-        <button type="button" aria-pressed={metronomeEnabled} className={`pu-btn ${metronomeEnabled ? 'is-on' : ''}`} onClick={() => handleMetronomeChange(!metronomeEnabled)}>CLICK</button>
-      </span>
-      <span className="pu-read" role="status">STEP {displayStepNumber} · SUB <SubtickNumber /></span>
-      <span className="pu-group pu-master"><MasterOutput savedLocally={savedLocally} /></span>
-      {(transportMessage || bundleStatus || padBank.storageError || projectController.hasSaveError()) && (
-        <span role="alert" className="pu-alert">
-          {padBank.storageError ? padBank.storageStatus : projectController.hasSaveError() ? 'PHRASE SAVE FAILED' : transportMessage || bundleStatus}
-        </span>
-      )}
-      <button type="button" className={`pu-btn pu-more ${moreOpen ? 'is-on' : ''}`} aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}>⋯ MORE</button>
+      </>
+  ) : null;
+  /** ⋯ MORE: the rarely used keys, opened from the panel or the MENU frame. */
+  const renderPanelMore = () => (
+    <div className="panel-utility is-dock">
       {moreOpen && (
         <div className="pu-menu" role="menu" aria-label="More">
           <div className="pu-menu-row"><span className="pu-label">EDIT</span>
@@ -894,7 +876,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           {bundleStatus && <span role={bundleStatus.includes('FAILED') ? 'alert' : 'status'} className="text-[9px] text-cyan-300">{bundleStatus}</span>}
         </div>
       </header>
-      {panelView && renderPanelUtility()}
+      {panelView && moreOpen && renderPanelMore()}
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} ${panelView ? 'is-panel-main' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'panel' ? (
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
@@ -908,6 +890,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}
             padBank={padBank} triggerPad={triggerPad}
             armed={armed} onToggleArm={() => setArmed(!armed)} renderMenuPage={viewFor}
+            audioState={engineStatus.state} audioBlocked={audioError} onStartAudio={startAudio}
+            paused={paused} onPause={pauseTransport} fillActive={fillActive} onFill={setFill}
+            countIn={countInEnabled} onCountIn={() => setCountInEnabled(!countInEnabled)}
+            click={metronomeEnabled} onClickToggle={() => handleMetronomeChange(!metronomeEnabled)}
+            moreOpen={moreOpen} onMore={() => setMoreOpen((open) => !open)} takeKeys={takeKeys} notice={panelNotice}
+            statusLine={<><span>STEP {displayStepNumber} · SUB <SubtickNumber /></span><span>{engineStatus.state === 'running' ? `AUDIO ON · ${engineStatus.voices} V` : engineStatus.state === 'closed' ? 'AUDIO CLOSED — RELOAD' : 'TAP THE LED FOR AUDIO'}</span></>}
+            masterOutput={<MasterOutput savedLocally={savedLocally} />}
             renderPhrase={() => (
               <PhraseTableEditor look="lcd" slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"

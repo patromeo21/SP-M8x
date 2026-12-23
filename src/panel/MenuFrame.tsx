@@ -53,6 +53,15 @@ export interface MenuFrameProps {
   canUndo: boolean;
   onUndo: () => void;
   onMenu?: () => void;
+  /** Step 4a: the header strip is gone, so these sit in the frame. */
+  paused: boolean;
+  onPause: () => void;
+  fillActive: boolean;
+  onFill: (held: boolean) => void;
+  moreOpen: boolean;
+  onMore: () => void;
+  takeKeys: ReactNode;
+  notice: string;
 }
 
 export function MenuFrame(props: MenuFrameProps) {
@@ -97,8 +106,10 @@ export function MenuFrame(props: MenuFrameProps) {
           })}
         </span>
         <div className="mled" aria-label={`${props.ledLabel} ${props.ledValue}`}><b>{props.ledValue}</b><span>{props.ledLabel}</span></div>
+        <button type="button" className={`btn ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
         <button type="button" className="btn red" onClick={props.onExit}>EXIT</button>
       </header>
+      {props.notice && <div className="menu-notice" role="alert">{props.notice}</div>}
 
       <div className={`mbody ${props.list === false ? 'solo' : ''}`}>
         {props.list !== false && (
@@ -124,6 +135,10 @@ export function MenuFrame(props: MenuFrameProps) {
         <button type="button" className="btn" aria-label="Stop" disabled={!props.playing} onClick={props.onPlayStop}>■</button>
         <button type="button" className={`btn green ${props.playing ? 'active' : ''}`} aria-label="Play" disabled={props.playing} onClick={props.onPlayStop}>▶</button>
         <button type="button" className={`btn red ${props.armed ? 'active' : ''}`} aria-label="Record arm" aria-pressed={props.armed} onClick={props.onToggleArm}>●</button>
+        <button type="button" className={`btn pause ${props.paused ? 'active' : ''}`} aria-pressed={props.paused} disabled={!props.playing} onClick={props.onPause}>{props.paused ? 'PAUSED' : 'PAUSE'}</button>
+        <button type="button" className={`btn pink ${props.fillActive ? 'active' : ''}`} aria-pressed={props.fillActive}
+          onPointerDown={() => props.onFill(true)} onPointerUp={() => props.onFill(false)} onPointerCancel={() => props.onFill(false)} onBlur={() => props.onFill(false)}>FILL</button>
+        {props.takeKeys}
         <button type="button" className="btn icy" onClick={props.onRecQuant}>REC QUANT {props.recQuantLabel}</button>
         <button type="button" className="btn" onClick={props.onVel}>VEL {props.velLabel}</button>
         <span className="sp" />

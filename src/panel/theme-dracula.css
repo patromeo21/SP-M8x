@@ -1,0 +1,99 @@
+/* CSS step 4a (owner 2026-12-22): the PANEL view in the saved Dracula theme (the default), and the places
+   of the old header strip's controls. SP-404 and Gruvbox become selectable themes in a later step. */
+.app-shell.chassis.is-panel-view { position: relative; padding: 0; background: #191a21; box-shadow: none;
+  --accent-phrase: #bd93f9; --bg-shell-deep: #191a21;
+  --edge: #15161c; --slate-1: #282a36; --slate-2: #282a36; --ice: #bd93f9; --ice-glow: rgba(189,147,249,.7);
+  --pink: #ff79c6; --amber: #f1fa8c; --amber-glow: rgba(241,250,140,.7); --red: #ff5555; --red-glow: rgba(255,85,85,.75); --green: #50fa7b;
+  --lcd-bg: #050506; --lcd-fg: #f8f8f2; --lcd-glow: rgba(189,147,249,.35); --silk: #f8f8f2; --silk-dim: #a3abc9; }
+.is-panel-view .fx-panel .chassis, .is-panel-view .fx-panel .menu {
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.025) 0 1px, rgba(0,0,0,.04) 1px 3px), linear-gradient(160deg, #3a3d4d 0%, #343746 45%, #2f3240 100%);
+  box-shadow: 0 0 0 2px #21222c, inset 0 1px 0 rgba(255,255,255,.25); }
+.is-panel-view .fx-panel :is(.bay, .strip, .mbar, .mfoot) { background: #282a36; border-color: #15161c; box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 2px 4px rgba(0,0,0,.35); }
+.is-panel-view .fx-panel .bay-title { color: #f8f8f2; border-color: #6272a4; }
+.is-panel-view .fx-panel .brand-main, .is-panel-view .fx-panel .lbl.dark { color: #f8f8f2; text-shadow: none; }
+/* Keys: black with purple lettering; lit keys fill purple. */
+.is-panel-view .fx-panel .btn, .is-panel-view .fx-panel .btn:is(.icy, .pink, .red, .green) {
+  background: linear-gradient(180deg, #1d1e27, #15161c); color: #bd93f9; border-color: #000; box-shadow: 0 3px 0 #000, 0 4px 6px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.14); }
+.is-panel-view .fx-panel .btn:active { box-shadow: 0 1px 0 #000, inset 0 1px 2px rgba(0,0,0,.45); }
+.is-panel-view .fx-panel .btn.active, .is-panel-view .fx-panel .btn:is(.icy, .pink).active, .is-panel-view .fx-panel .btn.sel-key.on {
+  background: linear-gradient(180deg, #c9a6ff, #bd93f9); color: #15161c; }
+.is-panel-view .fx-panel .btn.pause { color: #ffb86c; }
+.is-panel-view .fx-panel .btn.pause.active { background: #ffb86c; color: #15161c; }
+.is-panel-view .fx-panel .btn:is(.rec, .red.active), .is-panel-view .fx-panel .btn.red[aria-label="Record arm"] { background: linear-gradient(180deg, #ff6e6e, #ff5555); color: #15161c; }
+.is-panel-view .fx-panel .btn.rec.active { box-shadow: 0 0 0 2px #f8f8f2, 0 0 14px var(--red-glow); }
+.is-panel-view .fx-panel .btn.green.play { background: linear-gradient(180deg, #6cff93, #50fa7b); color: #15161c; }
+.is-panel-view .fx-panel .btn.green.play.active { box-shadow: 0 0 0 2px #f8f8f2, 0 0 14px rgba(80,250,123,.75); }
+.is-panel-view .fx-panel .btn:disabled { opacity: .45; }
+.is-panel-view .fx-panel .led.blue-on { background: #bd93f9; box-shadow: 0 0 6px #bd93f9; }
+/* BPM LED: the waveform spectrum on black. */
+.is-panel-view .fx-panel :is(.bezel, .halo) { background: #1d1e27; box-shadow: 0 0 0 2px #000, inset 0 1px 0 rgba(255,255,255,.15); }
+.is-panel-view .fx-panel .led-glass { background: #050506; }
+.fx-panel .led-pixels { display: block; max-width: 92px; }
+.fx-panel .led-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.fx-panel .led-pixels .px0 { fill: #ff5555; } .fx-panel .led-pixels .px1 { fill: #ffb86c; } .fx-panel .led-pixels .px2 { fill: #f1fa8c; }
+.fx-panel .led-pixels .px3 { fill: #50fa7b; } .fx-panel .led-pixels .px4 { fill: #8be9fd; } .fx-panel .led-pixels .px5 { fill: #9fb6fb; }
+.fx-panel .led-pixels .px6 { fill: #bd93f9; }
+.is-panel-view .fx-panel .led-readout.is-text { color: #ff5555; text-shadow: 0 0 6px var(--red-glow); }
+.is-panel-view .fx-panel .led-sub { color: #6272a4; }
+.is-panel-view .fx-panel .jog-dial { background: radial-gradient(circle at 35% 30%, #2e2f3a, #0a0a0b 60%); border-color: #8a8c92; }
+.is-panel-view .fx-panel .jog-dimple { background: #8a8c92; }
+.is-panel-view .fx-panel .tap-btn { background: #15161c; }
+/* Pads: black, purple numbers, pink glow on the lettering while pressed or sounding. */
+.is-panel-view .fx-panel .sp-pad:is(.theme-pink, .theme-blue) { background: linear-gradient(180deg, #1f2029, #15161c 30%); border-color: #000; box-shadow: 0 3px 0 #000, 0 5px 7px rgba(0,0,0,.5), inset 0 1px 1px rgba(255,255,255,.16); }
+.is-panel-view .fx-panel .sp-pad :is(.pad-num, .pad-name) { color: #9a7bcf; }
+.is-panel-view .fx-panel .sp-pad .pad-num { font-family: var(--font-title); font-style: italic; font-size: 17px; }
+.is-panel-view .fx-panel .sp-pad .pad-key { color: #8a8c92; }
+.is-panel-view .fx-panel .sp-pad:is(.active, :active, .is-sounding) :is(.pad-num, .pad-name) { color: #ff79c6; text-shadow: 0 0 6px #ff79c6, 0 0 12px #ff79c6; }
+.is-panel-view .fx-panel .sp-pad.is-sounding { outline: 2px solid #ff79c6; box-shadow: 0 0 14px rgba(255,121,198,.7); }
+.is-panel-view .fx-panel .sp-pad.seq-on { background: linear-gradient(180deg, #343148, #1f2029); }
+.is-panel-view .fx-panel .sp-pad:is(.is-muted, .is-del) { box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red-glow); }
+.is-panel-view .fx-panel .sp-pad.is-soloed { box-shadow: 0 0 0 2px var(--amber), 0 0 14px var(--amber-glow); }
+.is-panel-view .fx-panel .pad-zone { background: #21222c; border-radius: 6px; box-shadow: 0 0 0 5px #21222c; }
+/* TRANSPORT bay, FILL and ⋯ MORE. */
+.fx-panel .tr-bay { flex: 1; min-height: 92px; display: flex; flex-direction: column; }
+.fx-panel .tr-keys { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr 1fr 1fr 1.7fr; gap: 8px; }
+.fx-panel .tr-keys .btn { font-size: 11px; }
+.fx-panel .tr-keys .btn.play { font-size: 13px; }
+.fx-panel .utility-strip .btn.util-lg { flex: 1; min-height: 54px; font-size: 10.5px; }
+.fx-panel .more-key { min-height: 30px; padding: 3px 12px; }
+.fx-panel .chassis.is-portrait .tr-bay { min-height: 76px; }
+.fx-panel .chassis.is-portrait .tr-keys { min-height: 46px; }
+.panel-utility.is-dock { position: absolute; right: 8px; top: 56px; padding: 0; border: 0; }
+.panel-utility.is-dock .pu-menu { position: static; max-width: 640px; }
+/* LCD: the screen status (STEP · SUB, audio, messages, takes, MASTER / PEAK / SAVED). */
+.is-panel-view .fx-panel .lcd-bezel { background: #050506; border-color: #44475a; }
+.is-panel-view .fx-panel .lcd-screen { background: #050506; border-color: #15161c; justify-content: flex-start; gap: 10px; font-size: 13px; }
+.fx-panel .lcd-status { display: flex; justify-content: space-between; color: #8be9fd; }
+.fx-panel .lcd-notice { color: #ffb86c; font-size: 12px; min-height: 16px; overflow: hidden; }
+.fx-panel .lcd-takes { display: flex; gap: 8px; min-height: 34px; }
+.fx-panel .lcd-takes .btn { min-height: 34px; padding: 4px 14px; }
+.fx-panel .lcd-master { margin-top: auto; font-size: 12px; }
+.fx-panel .lcd-master input { width: 90px; accent-color: #bd93f9; }
+.fx-panel .menu-notice { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); z-index: 46; max-width: 80%; padding: 4px 12px; border-radius: 4px; background: #15161c; color: #ffb86c; font-family: var(--font-lcd); font-size: 12px; pointer-events: none; }
+/* LCD phrase views and MENU keys follow the theme. */
+.is-panel-view .fx-panel .phr-screen { background: #050506; border-color: #44475a; }
+.is-panel-view .fx-panel .phr-lcd .phrase-grid-header { background: #050506; color: #8be9fd; border-bottom-color: #44475a; }
+.is-panel-view .fx-panel .phr-lcd .phrase-row { border-bottom-color: #282a36; }
+.is-panel-view .fx-panel .phr-lcd .phrase-row.is-playing, .is-panel-view .fx-panel .phr-lcd .phrase-row.is-playing.is-focused { background: #343148; }
+.is-panel-view .fx-panel .phr-lcd .phrase-row select option, .is-panel-view .fx-panel .phr-head select option { color: #15161c; }
+.is-panel-view .fx-panel .crumb span { color: #bd93f9; }
+.is-panel-view .fx-panel .mit { color: #f8f8f2; background: #1d1e27; }
+.is-panel-view .fx-panel .mit.on { background: #bd93f9; color: #15161c; border-color: #bd93f9; box-shadow: none; }
+.is-panel-view .fx-panel .mit.on b { color: #15161c; }
+.is-panel-view .fx-panel .btn.red.solid { background: linear-gradient(180deg, #ff6e6e, #ff5555); color: #15161c; }
+/* Layout image details: pad lettering in its corners, selected pad by its lit ID, quiet selection rings. */
+.is-panel-view .fx-panel .sp-pad .pad-key { left: 6px; right: auto; top: 6px; padding: 1px 4px; border-radius: 3px; font-size: 8px; }
+.is-panel-view .fx-panel .sp-pad .pad-num { position: absolute; top: 6px; right: 8px; }
+.is-panel-view .fx-panel .sp-pad .pad-name { position: absolute; left: 7px; bottom: 6px; margin: 0; max-width: calc(100% - 14px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.is-panel-view .fx-panel .sp-pad.is-selected { outline: none; box-shadow: 0 3px 0 #000, inset 0 0 0 1px #bd93f9; }
+.is-panel-view .fx-panel .sp-pad.is-selected .pad-key { background: #bd93f9; color: #15161c; }
+.is-panel-view .fx-panel .btn.fx-key.selected, .is-panel-view .fx-panel .fx-keys .btn[aria-current] { outline-color: #bd93f9; }
+.is-panel-view .fx-panel .fx-keys .btn { --amber: #bd93f9; --amber-glow: rgba(189,147,249,.7); }
+.is-panel-view .fx-panel .tk.deckb .sel-key:not(.on) { background: linear-gradient(180deg, #1d1e27, #15161c); color: #ff79c6; }
+.is-panel-view .fx-panel .tk .sel-key.on .hx { color: #15161c; }
+.fx-panel .top-right .brand-row { align-items: center; }
+.fx-panel .top-right .brand-row .more-key { min-height: 26px; height: 26px; }
+.is-panel-view .fx-panel .mled { border-color: #000; background: #050506; box-shadow: inset 0 1px 0 rgba(255,255,255,.15); }
+.is-panel-view .fx-panel input[type=range], .is-panel-view .panel-utility input[type=range] { accent-color: #bd93f9; }
+.fx-panel .lcd-master > div { flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
+.fx-panel .lcd-master input { width: 64px; flex: none; }

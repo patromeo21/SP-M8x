@@ -3,11 +3,14 @@
  * time. Step 2a: the panel face and bays, the red DSEG7 LED (BPM), TAP TEMPO and the jog. The other
  * bays keep their v5 places as empty slots until their part lands (2b-2e); a key is only drawn when
  * it has a function behind it ("no data, no control"), and empty places stay free for keys added later.
+ * Step 4a: the header strip is gone and its controls live on the panel (TRANSPORT bay, FILL under the
+ * pads, ⋯ MORE on the brand row, status on the LCD, audio start on the LED).
  * The panel is drawn at 1080 x 740 and scaled to fit, so every v5 size stays exact.
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { projectController, type PhraseLength } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
+import { PixelReadout } from './PixelReadout';
 import { PanelFxBay } from './PanelFxBay';
 import { MenuFrame, type MenuPage } from './MenuFrame';
 import { PhraseOverlay } from './PhraseOverlay';
@@ -21,6 +24,7 @@ import { ResamplePanel } from '../sampler/ResamplePanel';
 import { EVEN_SLICE_COUNTS } from '../sampler/sliceEdit';
 import { BANKS, type PadBankApi } from '../sampler/usePadBank';
 import './panel.css';
+import './theme-dracula.css';
 
 const PANEL_W = 1080;
 const PANEL_H = 740;
@@ -158,6 +162,27 @@ export interface PanelControls {
   renderPhrase: () => ReactNode;
   /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
   renderPhraseFull: () => ReactNode;
+  /** Step 4a: the old header strip's controls. */
+  audioState: string;
+  audioBlocked: boolean;
+  onStartAudio: () => void;
+  paused: boolean;
+  onPause: () => void;
+  onFill: (held: boolean) => void;
+  fillActive: boolean;
+  countIn: boolean;
+  onCountIn: () => void;
+  click: boolean;
+  onClickToggle: () => void;
+  moreOpen: boolean;
+  onMore: () => void;
+  /** ABORT while recording, KEEP / DISCARD after STOP (null when neither applies). */
+  takeKeys: ReactNode;
+  /** Transport, bundle and storage messages ('' when there is none). */
+  notice: string;
+  /** STEP · SUB and the audio read-out, and MASTER / PEAK / SAVED, shown on the LCD. */
+  statusLine: ReactNode;
+  masterOutput: ReactNode;
 }
 
 export function MainPanel(props: PanelControls) {
@@ -254,7 +279,9 @@ export function MainPanel(props: PanelControls) {
   const ledSub = mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : 'BPM / VALUE';
   // Words on the LED (2e fix, owner 2026-12-20): a short message, or ERASE while ERASE is held, shows
   // in the big readout itself (SP-404 style), not in the small label under it.
-  const ledText = message || (props.eraseHeld ? (props.eraseTarget ? `ERASE ${props.eraseTarget}` : 'ERASE') : '');
+  const audioOff = props.audioState !== 'running';
+  const audioWord = props.audioState === 'closed' ? 'RELOAD' : props.audioBlocked ? 'BLOCKED' : 'TAP';
+  const ledText = (audioOff && mode === 'bpm' && !props.eraseHeld ? audioWord : '') || message || (props.eraseHeld ? (props.eraseTarget ? `ERASE ${props.eraseTarget}` : 'ERASE') : '');
   const ledTextSize = ledText.length <= 5 ? 'is-text' : ledText.length <= 8 ? 'is-text mid' : 'is-text long';
   useEffect(() => {
     if (!message) return undefined;
@@ -264,6 +291,7 @@ export function MainPanel(props: PanelControls) {
 
   // Hold the LED to type a BPM (owner 2026-12-20).
   const ledDown = () => {
+    if (audioOff) { props.onStartAudio(); return; }
     if (mode !== 'bpm') return;
     holdTimer.current = window.setTimeout(() => setTyping(ledBpm(bpm)), 450);
   };
@@ -349,6 +377,14 @@ export function MainPanel(props: PanelControls) {
       } : undefined} />
   );
 
+  const moreKey = (
+    <button type="button" className={`btn more-key ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
+  );
+  const fillKeys = {
+    onPointerDown: () => props.onFill(true), onPointerUp: () => props.onFill(false),
+    onPointerCancel: () => props.onFill(false), onBlur: () => props.onFill(false),
+  };
+
   return (
     <div ref={host} className="fx-panel" aria-label="Main panel">
       <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
@@ -363,7 +399,12 @@ export function MainPanel(props: PanelControls) {
           <section className="top-section">
             <div className="bay lcd-bay">
               <div className="bay-title"><span>DISPLAY</span></div>
-              <div className="lcd-bezel"><div className="lcd-screen" aria-hidden="true" /></div>
+              <div className="lcd-bezel"><div className="lcd-screen">
+                <div className="lcd-status" role="status">{props.statusLine}</div>
+                <div className="lcd-notice" role="alert">{props.notice}</div>
+                <div className="lcd-takes">{props.takeKeys}</div>
+                <div className="lcd-master">{props.masterOutput}</div>
+              </div></div>
               <div className="q-row">{slots(3, 'q')}<div className="q-btns">{slots(3, 'qb')}<button type="button" className={`btn ${menuPage ? 'active' : ''}`} onClick={() => openMenu(lastMenuPage.current)}>MENU</button></div></div>
             </div>
 
@@ -374,8 +415,8 @@ export function MainPanel(props: PanelControls) {
                     onChange={(event) => setTyping(event.target.value)} onBlur={commitTyping}
                     onKeyDown={(event) => { if (event.key === 'Enter') commitTyping(); if (event.key === 'Escape') setTyping(null); }} />
                 ) : (
-                  <div className={`led-readout ${ledText ? ledTextSize : ''}`} role="status" aria-label={ledText || `${ledSub} ${ledValue}`} title="Hold to type a BPM"
-                    onPointerDown={ledDown} onPointerUp={ledUp} onPointerLeave={ledUp} onPointerCancel={ledUp}>{ledText || ledValue}</div>
+                  <div className={`led-readout ${ledText ? ledTextSize : ''}`} role="status" aria-label={ledText || `${ledSub} ${ledValue}`} title={audioOff ? 'Tap to start audio' : 'Hold to type a BPM'}
+                    onPointerDown={ledDown} onPointerUp={ledUp} onPointerLeave={ledUp} onPointerCancel={ledUp}>{ledText || <PixelReadout text={ledValue} />}</div>
                 )}
                 <div className="led-sub">{ledText ? `${ledSub.split(' ')[0]} ${ledValue}` : ledSub}</div>
               </div></div></div>
@@ -397,23 +438,22 @@ export function MainPanel(props: PanelControls) {
             </div>
 
             <div className="top-right">
-              <div className="brand-row"><span className="brand-main">SP-M8x</span></div>
+              <div className="brand-row"><span className="brand-main">SP-M8x</span>{!portrait && moreKey}</div>
               <div className="bay">
                 <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
-                <div className="g4">
+                <div className="g3">
                   <button type="button" className={`btn icy ${phraseOpen ? 'active' : ''}`} aria-pressed={phraseOpen} onClick={() => setPhraseOpen((open) => !open)}>PHRASE</button>
                   <button type="button" className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
                     onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
-                  <button type="button" className={`btn green ${props.playing ? 'active' : ''}`} onClick={props.onPlayStop}>PLAY /<br />STOP</button>
                 </div>
               </div>
               <div className="g4">
                 <button type="button" className={`btn ${props.eraseHeld ? 'active' : ''}`} title="Hold to erase"
                   onPointerDown={() => props.onEraseHold(true)} onPointerUp={() => props.onEraseHold(false)} onPointerCancel={() => props.onEraseHold(false)}>ERASE</button>
                 <button type="button" className={`btn pink ${padSli ? 'active' : ''}`} onClick={toggleSlice}>SLICE</button>
-                {slots(1, 'undo')}
-                <button type="button" className="btn red" onClick={() => setResampleOpen(true)}>RESAMPLE</button>
+                {portrait ? moreKey : slots(1, 'undo')}
+                <button type="button" className="btn red solid" onClick={() => setResampleOpen(true)}>RESAMPLE</button>
               </div>
               <div className="bay">
                 <div className="bay-title"><span>PAD / REC</span><span>PAD {pad.id}</span></div>
@@ -438,6 +478,16 @@ export function MainPanel(props: PanelControls) {
           <section className="bottom-section">
             <div className="bottom-left">
               <PanelFxBay />
+              <div className="bay tr-bay">
+                <div className="bay-title"><span>TRANSPORT</span></div>
+                <div className="tr-keys">
+                  <button type="button" className={`btn red rec ${props.armed ? 'active' : ''}`} aria-pressed={props.armed} onClick={props.onToggleArm}>● REC</button>
+                  <button type="button" className={`btn pause ${props.paused ? 'active' : ''}`} aria-pressed={props.paused} disabled={!props.playing} onClick={props.onPause}>{props.paused ? 'PAUSED' : 'PAUSE'}</button>
+                  <button type="button" className={`btn ${props.countIn ? 'active' : ''}`} aria-pressed={props.countIn} onClick={props.onCountIn}>COUNT IN</button>
+                  <button type="button" className={`btn ${props.click ? 'active' : ''}`} aria-pressed={props.click} onClick={props.onClickToggle}>CLICK</button>
+                  <button type="button" className={`btn green play ${props.playing ? 'active' : ''}`} aria-pressed={props.playing} onClick={props.onPlayStop}>▶ PLAY / STOP</button>
+                </div>
+              </div>
             </div>
             <div className="bottom-right">
               <div className="pad-zone">
@@ -463,7 +513,7 @@ export function MainPanel(props: PanelControls) {
                   <button type="button" className="btn icy active" aria-label={`Slice page ${sli.slicePage + 1}: slices ${sli.slicePage * 64 + 1} to ${sli.slicePage * 64 + 64}`}
                     onClick={() => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0)}>SLI<br />PG {sli.slicePage + 1}</button>
                 ) : slots(1, 'u-vel')}
-                <span className="slot util-lg" aria-hidden="true" />
+                <button type="button" className={`btn pink util-lg ${props.fillActive ? 'active' : ''}`} aria-pressed={props.fillActive} {...fillKeys}>FILL<br />HOLD</button>
               </div>
             </div>
           </section>
@@ -481,7 +531,9 @@ export function MainPanel(props: PanelControls) {
           snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid}
           canUndo={props.canUndo} onUndo={props.onUndo}
           onMenu={menuPage ? undefined : () => { setPhraseFull(false); openMenu(lastMenuPage.current); }}
-          activeBank={padBank.activeBank} onBank={padBank.setActiveBank} />
+          activeBank={padBank.activeBank} onBank={padBank.setActiveBank}
+          paused={props.paused} onPause={props.onPause} fillActive={props.fillActive} onFill={props.onFill}
+          moreOpen={props.moreOpen} onMore={props.onMore} takeKeys={props.takeKeys} notice={props.notice} />
       )}
       {deleteWarn && (
         <div role="alertdialog" aria-modal="true" aria-label="Delete pads"
