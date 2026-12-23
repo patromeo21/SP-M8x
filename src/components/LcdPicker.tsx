@@ -99,8 +99,9 @@ export function LcdPicker({ menu, value, onChoose, onClose }: {
     </div>
   );
 
+  // data-performance-touch: no click follows the touch, so a pick never also taps the key under the list.
   return (
-    <div className="lcd-picker" onPointerDown={down} onPointerMove={move} onPointerUp={up}
+    <div className="lcd-picker" data-performance-touch onPointerDown={down} onPointerMove={move} onPointerUp={up}
       onPointerCancel={(event) => { event.stopPropagation(); finger.current = null; setOver(null); }} onClick={(event) => event.stopPropagation()}>
       <div ref={panel} className="lcd-picker-panel" role="dialog" aria-label={menu.title} style={{ ['--tone' as string]: menu.tone }}>
         <div className="lcd-picker-head">

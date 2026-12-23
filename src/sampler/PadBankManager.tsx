@@ -384,6 +384,8 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     },
   });
 
+  // A pad that acts on the press itself; the pick / erase / copy modes wait for the click instead.
+  const pressPlays = !deletePick && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld;
   if (look === 'panel') {
     // v5 / MPC order: 13-16 on top, 1-4 at the bottom; rows alternate pink / blue from the top.
     const panelOrder = [13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4];
@@ -405,7 +407,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
               padMuted ? 'is-muted' : padSoloed ? 'is-soloed' : isPadSoloedOut(mutes, padId) ? 'is-out' : '',
             ].filter(Boolean).join(' ');
             return (
-              <button key={padId} type="button" className={`sp-pad ${state}`} {...padHandlers(padId, padIndex)}
+              <button key={padId} type="button" className={`sp-pad ${state}`} {...padHandlers(padId, padIndex)} data-performance-touch={pressPlays ? '' : undefined}
                 aria-label={sliView ? (padSlice !== null ? `Pad ${padId}: slice ${sliceTag(padSlice)} of ${selectedPadId}` : `Pad ${padId}: past the last slice`) : `Pad ${padId}`}>
                 <span className="pad-key">{padId}{padMuted ? ' M' : padSoloed ? ' S' : ''}{sidechainSourcePad === padId ? ' SC' : ''}</span>
                 <span className="pad-num">{sliView ? (padSlice !== null ? sliceTag(padSlice) : '—') : padIndex}</span>

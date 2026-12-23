@@ -112,3 +112,85 @@
 .fx-panel .top-right .brand-row .more-key { min-height: 26px; height: 26px; }
 .is-panel-view .fx-panel .mled { border-color: #000; background: #050506; box-shadow: inset 0 1px 0 rgba(255,255,255,.15); }
 .is-panel-view .fx-panel input[type=range], .is-panel-view .panel-utility input[type=range] { accent-color: #bd93f9; }
+
+/* ===== CSS step 4e (owner 2026-12-23): SOUND bay, HOLD · FX and the small phrase in portrait ===== */
+.fx-panel .play-mark { width: .8em; height: 1em; display: inline-block; vertical-align: -.12em; }
+.fx-panel .btn.play .play-mark { margin-right: .45em; }
+.fx-panel .fx-spot { position: relative; }
+.fx-panel .fx-spot > .fx-bay { height: 100%; }
+/* The effects stay mounted while away, so a held effect always ends when its finger lifts. */
+.fx-panel .fx-spot:has(> .sound-bay) > .fx-bay, .fx-panel .is-portrait.phrase-on .fx-spot > .fx-bay { visibility: hidden; }
+.fx-panel .fx-spot > .sound-bay { position: absolute; inset: 0; }
+.fx-panel .fx-held .fx-spot > .fx-bay { visibility: visible !important; }
+.fx-panel .fx-held .fx-spot > .sound-bay, .fx-panel .is-portrait.fx-held > .phr-grid { visibility: hidden; }
+/* TRANSPORT's title line holds HOLD · FX in landscape; in portrait the key joins the row. */
+.fx-panel .tr-bay .bay-title:has(.pads-lock) { padding-bottom: 4px; }
+.fx-panel .tr-bay .pads-lock .lock-track { height: 36px; }
+.fx-panel .tr-bay .pads-lock .btn { min-height: 34px; padding: 3px 16px; font-size: 10px; }
+.fx-panel .is-portrait.phrase-on .tr-bay { min-height: 0; padding-block: 6px; }
+.fx-panel .is-portrait.phrase-on .tr-bay .bay-title { display: none; }
+.fx-panel .is-portrait.phrase-on .fx-spot { height: 186px; }
+.fx-panel .is-portrait.phrase-on .tr-keys { grid-template-columns: 1fr 1fr 1fr 1fr auto 1.5fr; min-height: 44px; }
+.fx-panel .is-portrait .tr-bay .pads-lock .lock-track { height: 44px; }
+.fx-panel .is-portrait .tr-bay .pads-lock .btn { min-height: 44px; padding: 3px 12px; }
+/* SOUND over the SEQUENCER and PAD / REC bays; the LCD, effects and pads stay live. */
+.fx-panel .top-right { position: relative; }
+.fx-panel .top-right > .sound-over { position: absolute; inset: 0 0 -4px; z-index: 12; }
+.fx-panel .chassis:not(.is-portrait) .top-right > .sound-over { top: 34px; }
+.fx-panel .sound-over > .sound-bay { height: 100%; }
+.fx-panel .sound-bay { display: flex; flex-direction: column; min-height: 0; padding: 7px 10px; }
+.fx-panel .sound-head { flex: none; display: flex; align-items: center; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid #6272a4; }
+.fx-panel .sound-head .btn { min-height: 36px; padding: 3px 9px; }
+.fx-panel .sound-tabs { display: flex; gap: 5px; margin-right: auto; }
+.fx-panel .sound-tabs .btn { min-width: 46px; }
+.fx-panel .sound-pad { min-width: 0; flex: 0 1 112px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 700; color: var(--silk); }
+.fx-panel .sound-pad b { color: #bd93f9; font-size: 15px; }
+.fx-panel .sound-body { container-type: size; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+.fx-panel .sound-bay .sound-knobs { flex: 1; display: flex; flex-wrap: nowrap; justify-content: space-around; align-items: center; gap: 4px; }
+.fx-panel .sound-bay .knob-unit { min-width: 56px; }
+.fx-panel .sound-bay .knob-cap { width: 44px; height: 44px; }
+.fx-panel .sound-bay .knob-cap::before { width: 30px; height: 30px; }
+.fx-panel .sound-bay .knob-unit .lbl { white-space: nowrap; }
+.fx-panel .sound-bay .knob-unit input { font-size: 16px; }
+.fx-panel .mod-knobs { display: flex; align-items: center; gap: 8px; height: 100%; }
+.fx-panel .mod-slots, .fx-panel .mod-picks { flex: none; display: grid; gap: 5px; grid-template-columns: 1fr 1fr; }
+.fx-panel .mod-slots .btn { width: 38px; min-height: 38px; padding: 2px; }
+.fx-panel .mod-picks .btn { width: 56px; min-height: 38px; padding: 2px; flex-direction: column; font-size: 10px; }
+.fx-panel .mod-picks small { display: block; font-size: 7.5px; color: var(--silk-dim); font-weight: 700; }
+.fx-panel .sound-bay .mod-knobs .knob-unit { min-width: 0; }
+.fx-panel .sound-bay .mod-knobs .knob-cap { width: 36px; height: 36px; }
+.fx-panel .sound-bay .mod-knobs .knob-cap::before { width: 24px; height: 24px; }
+/* Room for bigger knobs: MOD in two rows. */
+@container (min-height: 165px) {
+  .fx-panel .sound-bay .knob-cap { width: 54px; height: 54px; }
+  .fx-panel .sound-bay .knob-cap::before { width: 38px; height: 38px; }
+  .fx-panel .sound-bay .mod-knobs .sound-knobs { flex-wrap: wrap; gap: 10px 0; }
+  .fx-panel .sound-bay .mod-knobs .knob-unit { flex: 0 0 33%; }
+  .fx-panel .sound-bay .mod-knobs .knob-cap { width: 44px; height: 44px; }
+  .fx-panel .sound-bay .mod-knobs .knob-cap::before { width: 30px; height: 30px; }
+  .fx-panel .mod-slots, .fx-panel .mod-picks { grid-template-columns: 1fr; }
+}
+/* Portrait's shorter spot: the keys go side by side. */
+@container (max-height: 105px) {
+  .fx-panel .sound-bay .sound-decay { flex-direction: row; gap: 10px; }
+  .fx-panel .mod-slots, .fx-panel .mod-picks { grid-template-columns: none; grid-auto-flow: column; }
+  .fx-panel .mod-slots .btn { width: 34px; }
+  .fx-panel .mod-picks .btn { width: 52px; }
+}
+/* SOUND in the MENU frame and the full phrase view: over the page, clear of the pads. */
+.fx-panel .soundpop { position: absolute; left: 16px; bottom: 82px; width: 560px; max-width: calc(100% - 32px); height: 212px; z-index: 44; box-shadow: 0 -10px 30px rgba(0,0,0,.6); border-radius: 8px; }
+.fx-panel .soundpop > .sound-bay { height: 100%; border: 1.5px solid #bd93f9; border-radius: 8px; }
+@media (orientation: portrait) { .fx-panel .soundpop.with-pads { bottom: 460px; } }
+.fx-panel .menu-notice { top: 30px; }
+/* EUCLID's controls stay clear of the pads and SOUND. */
+.fx-panel .menu:has(.euclid-panel) :is(.padpop, .soundpop) { bottom: 154px; }
+@media (orientation: portrait) {
+  .fx-panel .menu:has(.euclid-panel) .padpop { bottom: 212px; }
+  .fx-panel .menu:has(.euclid-panel) .soundpop { bottom: 212px; }
+  .fx-panel .menu:has(.euclid-panel) .soundpop.with-pads { bottom: 592px; }
+}
+/* A pad lighting up only redraws itself. */
+.fx-panel .sp-pad { contain: layout style; }
+/* Each bay on its own layer: a pad tap changes the pads, the pad's name and the voice count at once, and
+   the iPad would otherwise redraw one big area holding all of them. */
+.fx-panel .chassis :is(.bay, .strip, .pad-zone, .utility-strip, .top-center), .fx-panel .menu :is(.padpop, .phr-screen) { will-change: transform; }

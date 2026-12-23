@@ -14,6 +14,10 @@ import { audioEngine } from '../audio/audioEngine';
 import { MainLcd } from '../lcd/MainLcd';
 import { PixelReadout } from './PixelReadout';
 import { PanelFxBay } from './PanelFxBay';
+import { SoundBay } from './SoundBay';
+import { HoldLatchKey } from '../components/HoldLatchKey';
+import { PlayMark } from '../components/PlayMark';
+import type { SoundPage } from '../sampler/SoundPages';
 import { MenuFrame, type MenuPage } from './MenuFrame';
 import { PhraseOverlay } from './PhraseOverlay';
 import { PadBankManager } from '../sampler/PadBankManager';
@@ -164,7 +168,7 @@ export interface PanelControls {
   /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
   renderPhrase: () => ReactNode;
   /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
-  renderPhraseFull: () => ReactNode;
+  renderPhraseFull: (openEuclid: boolean) => ReactNode;
   /** Step 4a: the old header strip's controls. */
   audioState: string;
   audioBlocked: boolean;
@@ -209,6 +213,21 @@ export function MainPanel(props: PanelControls) {
   // PHRASE (step 3b): the small phrase overlay over the LED, bays and strip.
   const [phraseOpen, setPhraseOpen] = useState(false);
   const [phraseFull, setPhraseFull] = useState(false);
+  const [euclidFirst, setEuclidFirst] = useState(false);
+  // SOUND (step 4e, owner 2026-12-23): the pad's VOL / ENV / FLT / MOD, opened and closed by its key.
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [soundPage, setSoundPage] = useState<SoundPage>('VOL');
+  const [menuSound, setMenuSound] = useState(false);
+  // The EFFECTS bay only gives up its place while the small phrase is open; HOLD · FX brings it back over it.
+  const [fxHeld, setFxHeld] = useState(false);
+  const togglePhrase = () => {
+    const open = !phraseOpen;
+    setPhraseOpen(open);
+    setFxHeld(false);
+    // Landscape: the phrase leaves the EFFECTS spot free, so the pad's sound opens there beside it.
+    if (!portrait) setSoundOpen(open);
+  };
+  const openFull = (euclid: boolean) => { setPhraseOpen(false); setFxHeld(false); setSoundOpen(false); setEuclidFirst(euclid); setPhraseFull(true); };
   const lastMenuPage = useRef<MenuPage>('table');
   const openMenu = (page: MenuPage) => {
     // GROOVE keeps its own window for now (its MENU page comes with step 5).
@@ -386,6 +405,15 @@ export function MainPanel(props: PanelControls) {
       } : undefined} />
   );
 
+  const goToPage = (page: MenuPage) => { setPhraseFull(false); openMenu(page); };
+  const soundBay = (
+    <SoundBay padId={pad.id} padName={pad.name} page={soundPage} onPage={setSoundPage}
+      onTable={() => goToPage('table')} onSampler={() => goToPage('sampler')} />
+  );
+  const soundAtFx = soundOpen && phraseOpen && !portrait;
+  const fxGone = phraseOpen && (portrait || soundOpen);
+  const fxKey = fxGone ? <HoldLatchKey label="HOLD · FX" name="Effects" shown={fxHeld} onShow={setFxHeld} /> : null;
+
   const moreKey = (
     <button type="button" className={`btn more-key ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
   );
@@ -397,11 +425,10 @@ export function MainPanel(props: PanelControls) {
   return (
     <div ref={host} className="fx-panel" aria-label="Main panel">
       <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
-        <div className={`chassis ${portrait ? 'is-portrait' : ''}`}
+        <div className={`chassis ${portrait ? 'is-portrait' : ''} ${phraseOpen ? 'phrase-on' : ''} ${fxGone && fxHeld ? 'fx-held' : ''}`}
           style={{ transform: `scale(${scale})`, ['--fit' as string]: scale, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
-            <PhraseOverlay body={props.renderPhrase()} portrait={portrait} onClose={() => setPhraseOpen(false)}
-              onExpand={() => { setPhraseOpen(false); setPhraseFull(true); }} />
+            <PhraseOverlay body={props.renderPhrase()} portrait={portrait} onClose={togglePhrase} onExpand={() => openFull(false)} />
           )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
@@ -449,14 +476,14 @@ export function MainPanel(props: PanelControls) {
               <div className="bay">
                 <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
                 <div className="g3">
-                  <button type="button" className={`btn icy ${phraseOpen ? 'active' : ''}`} aria-pressed={phraseOpen} onClick={() => setPhraseOpen((open) => !open)}>PHRASE</button>
-                  <button type="button" className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
+                  <button type="button" className={`btn icy ${phraseOpen ? 'active' : ''}`} aria-pressed={phraseOpen} onClick={togglePhrase}>PHRASE</button>
+                  <button type="button" data-performance-touch className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
                     onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
                 </div>
               </div>
               <div className="g4">
-                <button type="button" className={`btn ${props.eraseHeld ? 'active' : ''}`} title="Hold to erase"
+                <button type="button" data-performance-touch className={`btn ${props.eraseHeld ? 'active' : ''}`} title="Hold to erase"
                   onPointerDown={() => props.onEraseHold(true)} onPointerUp={() => props.onEraseHold(false)} onPointerCancel={() => props.onEraseHold(false)}>ERASE</button>
                 <button type="button" className={`btn pink ${padSli ? 'active' : ''}`} onClick={toggleSlice}>SLICE</button>
                 {portrait ? moreKey : slots(1, 'undo')}
@@ -467,7 +494,7 @@ export function MainPanel(props: PanelControls) {
                 <div className="g3" style={{ marginBottom: 5 }}>
                   <button type="button" className="btn icy" onClick={nextQuant}>REC QUANT<br />{quantLabel(props.recQuant)}</button>
                   <button type="button" className={`btn ${props.velMode === 'zone' ? 'active' : ''}`} onClick={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}>VEL<br />{props.velMode === 'zone' ? 'ZONE' : 'FIXED'}</button>
-                  {slots(1, 'bpm')}
+                  <button type="button" className="btn" aria-label={`Euclid hits for pad ${pad.id}`} onClick={() => openFull(true)}>EUCLID<br />{pad.id}</button>
                 </div>
                 <div className="g5">
                   <button type="button" className={`btn pink ${pad.triggerMode === 'one-shot' ? 'active' : ''}`} onClick={() => setTrigger('one-shot')}>1-SHOT</button>
@@ -477,6 +504,7 @@ export function MainPanel(props: PanelControls) {
                   <button type="button" className={`btn red ${mode === 'chop' ? 'active' : ''}`} onClick={chop}>CHOP</button>
                 </div>
               </div>
+              {soundOpen && !soundAtFx && <div className="sound-over">{soundBay}</div>}
             </div>
           </section>
 
@@ -484,15 +512,19 @@ export function MainPanel(props: PanelControls) {
 
           <section className="bottom-section">
             <div className="bottom-left">
-              <PanelFxBay />
+              <div className="fx-spot">
+                <PanelFxBay />
+                {soundAtFx && soundBay}
+              </div>
               <div className="bay tr-bay">
-                <div className="bay-title"><span>TRANSPORT</span></div>
+                <div className="bay-title"><span>TRANSPORT</span>{!portrait && fxKey}</div>
                 <div className="tr-keys">
                   <button type="button" className={`btn red rec ${props.armed ? 'active' : ''}`} aria-pressed={props.armed} onClick={props.onToggleArm}>● REC</button>
                   <button type="button" className={`btn pause ${props.paused ? 'active' : ''}`} aria-pressed={props.paused} disabled={!props.playing} onClick={props.onPause}>{props.paused ? 'PAUSED' : 'PAUSE'}</button>
                   <button type="button" className={`btn ${props.countIn ? 'active' : ''}`} aria-pressed={props.countIn} onClick={props.onCountIn}>COUNT IN</button>
                   <button type="button" className={`btn ${props.click ? 'active' : ''}`} aria-pressed={props.click} onClick={props.onClickToggle}>CLICK</button>
-                  <button type="button" className={`btn green play ${props.playing ? 'active' : ''}`} aria-pressed={props.playing} onClick={props.onPlayStop}>▶ PLAY / STOP</button>
+                  {portrait && fxKey}
+                  <button type="button" className={`btn green play ${props.playing ? 'active' : ''}`} aria-pressed={props.playing} onClick={props.onPlayStop}><PlayMark /> PLAY / STOP</button>
                 </div>
               </div>
             </div>
@@ -503,7 +535,7 @@ export function MainPanel(props: PanelControls) {
                     <button key={bank} type="button" className={`btn icy ${padBank.activeBank === bank ? 'active' : ''}`}
                       aria-pressed={padBank.activeBank === bank} aria-label={`Bank ${bank}`} onClick={() => padBank.setActiveBank(bank)}>{bank}</button>
                   ))}
-                  <button type="button" className={`btn pink col ${snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
+                  <button type="button" data-performance-touch className={`btn pink col ${snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
                     onPointerDown={snapDown} onPointerUp={snapUp} onPointerCancel={() => { if (snapHold.current) window.clearTimeout(snapHold.current.timer); snapHold.current = null; }}>
                     SNAP<br /><span className="snap-sub">HOLD = REVERT</span>
                   </button>
@@ -511,33 +543,36 @@ export function MainPanel(props: PanelControls) {
                 {padGrid}
               </div>
               <div className="utility-strip">
-                <button type="button" className="btn icy" onClick={() => setPhraseOpen((open) => !open)}>PHRASE<br />▸</button>
+                <button type="button" className={`btn icy ${phraseOpen ? 'active' : ''}`} aria-pressed={phraseOpen} onClick={togglePhrase}>PHRASE<br />▸</button>
                 <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
                 <button type="button" className={`btn red ${deletePicking ? 'active' : ''}`} aria-pressed={deletePicking}
                   aria-label={deletePicking ? (deletePicked.length ? `Delete ${deletePicked.join(', ')}: opens the warning` : 'Leave delete: no pads picked') : 'Delete pads: pick the pads next'}
                   onClick={pressDelete}>DELETE{deletePicking && deletePicked.length > 0 ? <><br />{deletePicked.length}</> : null}</button>
-                {sliShown && sliceCount > 64 ? (
+                <button type="button" className={`btn icy ${soundOpen ? 'active' : ''}`} aria-pressed={soundOpen}
+                  aria-label={`Sound of pad ${pad.id}: volume, envelope, filter, modulation`} onClick={() => setSoundOpen((open) => !open)}>SOUND</button>
+                {sliShown && sliceCount > 64 && (
                   <button type="button" className="btn icy active" aria-label={`Slice page ${sli.slicePage + 1}: slices ${sli.slicePage * 64 + 1} to ${sli.slicePage * 64 + 64}`}
                     onClick={() => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0)}>SLI<br />PG {sli.slicePage + 1}</button>
-                ) : slots(1, 'u-vel')}
-                <button type="button" className={`btn pink util-lg ${props.fillActive ? 'active' : ''}`} aria-pressed={props.fillActive} {...fillKeys}>FILL<br />HOLD</button>
+                )}
+                <button type="button" data-performance-touch className={`btn pink util-lg ${props.fillActive ? 'active' : ''}`} aria-pressed={props.fillActive} {...fillKeys}>FILL<br />HOLD</button>
               </div>
             </div>
           </section>
         </div>
       </div>
       {(menuPage || phraseFull) && (
-        <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={(page) => { setPhraseFull(false); openMenu(page); }}
+        <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={goToPage}
           onExit={() => { setMenuPage(null); setPhraseFull(false); }}
           title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false}
-          body={menuPage ? props.renderMenuPage(menuPage) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull()}</div>}
+          body={menuPage ? props.renderMenuPage(menuPage) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(euclidFirst)}</div>}
           ledValue={ledBpm(bpm)} ledLabel="BPM" playing={props.playing} onPlayStop={props.onPlayStop}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
           velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}
           snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid}
           canUndo={props.canUndo} onUndo={props.onUndo}
-          onMenu={menuPage ? undefined : () => { setPhraseFull(false); openMenu(lastMenuPage.current); }}
+          sound={soundBay} soundOpen={menuSound} onSound={() => setMenuSound((open) => !open)}
+          onMenu={menuPage ? undefined : () => goToPage(lastMenuPage.current)}
           activeBank={padBank.activeBank} onBank={padBank.setActiveBank}
           paused={props.paused} onPause={props.onPause} fillActive={props.fillActive} onFill={props.onFill}
           moreOpen={props.moreOpen} onMore={props.onMore} takeKeys={props.takeKeys} notice={props.notice} />

@@ -1,4 +1,3 @@
-import { NeutralRange } from '../components/NeutralRange';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sliceTag, toHex } from '../components/hex';
 import {
@@ -17,12 +16,15 @@ import type { PadSlot } from '../sampler/usePadBank';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
+import { EuclidPanel } from './EuclidPanel';
+import { NudgeLane, type LaneHit } from './NudgeLane';
+import { usePhraseCursor } from './usePhraseCursor';
 import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
 import { DragPick, type DragPickProps } from '../components/DragPick';
 import type { PickGroup } from '../components/LcdPicker';
 import { trackerEngine } from './trackerEngine';
-import { clampMtt, MTT_EARLIEST, MTT_LATEST, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
+import { clampMtt, clampMttToRow, MTT_EARLIEST, MTT_LATEST, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
 import { normalizeGrooves } from './grooves';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, commandsFor, showCommandHelp, showHelpMessage, type CommandColumn } from './commands';
 import { shownCellCode } from './commandRegistry';
@@ -104,6 +106,8 @@ export interface EditorProps {
    * FOLLOW), the step ticks and track keys, then all 11 columns, 16 rows a page.
    */
   look?: 'default' | 'lcd' | 'lcd-full';
+  /** Full view: open with EUCLID's controls up (the panel's EUCLID key, step 4f). */
+  openEuclid?: boolean;
 }
 
 /**
@@ -188,7 +192,7 @@ function listSoundTables(): { number: number; label: string }[] {
 export function PhraseTableEditor({
   slots, activeStep, delayedSteps, transportPlaying, transportPaused,
   transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
-  recordedTakeTracks, onTrackViewed, onAuditionPad, look = 'default',
+  recordedTakeTracks, onTrackViewed, onAuditionPad, look = 'default', openEuclid = false,
 }: EditorProps) {
   // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
   const [tableView, setTableView] = useState<'sound' | number>('sound');
@@ -242,8 +246,11 @@ export function PhraseTableEditor({
   const pickPage = (next: number) => { setFollow(false); setFullPage(Math.max(0, Math.min(pageCountNow - 1, next))); };
   // Full view bottom line (3d): which panel the line shows, and EUCLID's own settings (per pad,
   // its own pad pick, separate from CLR ONLY; owner 2026-12-21).
-  const [footPanel, setFootPanel] = useState<'tools' | 'euclid' | 'clr'>('tools');
+  const [footPanel, setFootPanel] = useState<'tools' | 'euclid' | 'clr'>(openEuclid ? 'euclid' : 'tools');
+  // It works on the pad in use; < and > choose another until a pad is hit (step 4f).
   const [euclidPad, setEuclidPad] = useState<string | null>(null);
+  const padInUse = linkedPad?.padId ?? null;
+  useEffect(() => setEuclidPad(null), [padInUse]);
   const [euclidSteps, setEuclidSteps] = useState(16);
   const [euclidHits, setEuclidHits] = useState(4);
   const [euclidRot, setEuclidRot] = useState(0);
@@ -282,12 +289,13 @@ export function PhraseTableEditor({
       }
     : linkedPad;
 
-  // EUCLID pad: its own pick, else the focused pad, else the first loaded pad.
+  // EUCLID pad: its own pick, else the pad in use, else the phrase's focused pad, else the first loaded pad.
   const loadedIds = populatedPads.map((slot) => slot.id);
-  const euclidPadId = [euclidPad, focusedPadId, loadedIds[0]].find((id): id is string => Boolean(id && loadedIds.includes(id))) ?? null;
+  const euclidPadId = [euclidPad, padInUse, focusedPadId, loadedIds[0]].find((id): id is string => Boolean(id && loadedIds.includes(id))) ?? null;
   const euclidStepsNow = Math.min(euclidSteps, pattern.length);
   const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
   const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
+  const songGroove = normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0];
   const euclidPreview = generateEuclideanSteps(euclidStepsNow, euclidHitsNow, euclidRotNow);
 
   return (
@@ -412,13 +420,13 @@ export function PhraseTableEditor({
           transportBusy={transportBusy} page={shownPage} onPage={pickPage} follow={follow} onFollow={() => setFollow((on) => !on)}
           cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
           recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }}
-          preview={footPanel === 'euclid' ? euclidPreview : undefined} />
+          songGroove={songGroove} preview={footPanel === 'euclid' && euclidPadId ? euclidPreview : undefined} />
       )}
       {mode === 'phrase' ? (
         <PhraseRows
           key={`${pattern.id}-${trackIndex}-${pattern.length}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
-          songGroove={normalizeGrooves(state.settings.grooves)[state.settings.defaultGroove ?? 0]}
+          songGroove={songGroove}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} allSteps={look === 'lcd'}
@@ -438,17 +446,31 @@ export function PhraseTableEditor({
       ) : (
         <p className="text-zinc-400">Create a reusable table, then assign it to a phrase step.</p>
       )}
+      {full && mode === 'phrase' && footPanel === 'euclid' && euclidPadId && (
+        <EuclidPanel padId={euclidPadId} padName={slots[euclidPadId]?.name ?? ''} trackIndex={trackIndex} length={pattern.length}
+          steps={euclidStepsNow} hits={euclidHitsNow} rot={euclidRotNow} busy={transportBusy}
+          onPad={(direction) => setEuclidPad(loadedIds[(loadedIds.indexOf(euclidPadId) + direction + loadedIds.length) % loadedIds.length] ?? euclidPadId)}
+          onSteps={(next) => { setEuclidSteps(next); setEuclidHits((hitsNow) => Math.min(hitsNow, next)); }} onHits={setEuclidHits} onRot={setEuclidRot}
+          onApply={() => {
+            const instrumentId = padIdToInstrumentId(euclidPadId);
+            if (instrumentId === null) return;
+            const result = projectController.applyEuclideanPattern(patternIndex, trackIndex, euclidPreview, instrumentId, euclidStacker(slots, euclidPadId, instrumentId));
+            setClearStatus(`EUCLID ${euclidPadId}: ${result.placed} NEW${result.full ? ` · ${result.full} STEP FULL` : ''}`);
+            setFootPanel('tools');
+          }}
+          onClose={() => setFootPanel('tools')} />
+      )}
       {full && mode === 'phrase' && (
-        <div className="phr-foot lcd-row" aria-label="Phrase tools">
-          {footPanel === 'tools' && (
+        <div className="phr-foot" aria-label="Phrase tools">
+          {(footPanel === 'tools' || (footPanel === 'euclid' && !euclidPadId)) && (
             <>
               <span className="phr-tools">
-                <button type="button" aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>＋ PHR</button>{' · '}
+                <button type="button" aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>+PHR</button>
                 <button type="button" className={rerollFlash ? 'on' : ''}
-                  aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`} onClick={reroll}>RE-ROLL {seedTag}</button>{' · '}
+                  aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`} onClick={reroll}>RE-ROLL {seedTag}</button>
                 <button type="button" disabled={transportBusy} aria-label={selectedClearPadIds.length > 0 ? 'Clear selected pads in phrase' : 'Clear full phrase'}
-                  onClick={handleClearPhrase}>CLR PHR</button>{' · '}
-                <button type="button" aria-expanded={false} onClick={() => setFootPanel('clr')}>CLR ONLY: {selectedClearPadIds.length ? selectedClearPadIds.join('+') : 'ALL'}</button>{' · '}
+                  onClick={handleClearPhrase}>CLR PHR</button>
+                <button type="button" aria-expanded={false} onClick={() => setFootPanel('clr')}>CLR ONLY: <b>{selectedClearPadIds.length ? selectedClearPadIds.join('+') : 'ALL'}</b></button>
                 <button type="button" disabled={transportBusy || !euclidPadId} aria-expanded={false} onClick={() => setFootPanel('euclid')}>EUCLID</button>
               </span>
               <span className="phr-foot-msg">{clearStatus ? <span role="status">{clearStatus}</span> : <CommandHelpLine />}</span>
@@ -456,39 +478,14 @@ export function PhraseTableEditor({
           )}
           {footPanel === 'clr' && (
             <span className="phr-tools">
-              CLR ONLY:{' '}
+              <span>CLR ONLY:</span>
               <button type="button" className={selectedClearPadIds.length === 0 ? 'on' : ''} aria-pressed={selectedClearPadIds.length === 0}
                 onClick={() => { setSelectedClearPadIds([]); setClearStatus(''); }}>ALL</button>
               {populatedPads.map((slot) => (
                 <button key={slot.id} type="button" className={selectedClearPadIds.includes(slot.id) ? 'on' : ''} aria-pressed={selectedClearPadIds.includes(slot.id)}
                   aria-label={`Clear only pad ${slot.id}`} onClick={() => toggleClearPad(slot.id)}>{slot.id}</button>
               ))}
-              {' · '}<button type="button" onClick={() => setFootPanel('tools')}>DONE</button>
-            </span>
-          )}
-          {footPanel === 'euclid' && euclidPadId && (
-            <span className="phr-tools phr-euclid">
-              EUCLID{' '}
-              <button type="button" aria-label={`EUCLID pad ${euclidPadId}: tap for the next loaded pad`}
-                onClick={() => {
-                  const ids = populatedPads.map((slot) => slot.id);
-                  setEuclidPad(ids[(ids.indexOf(euclidPadId) + 1) % ids.length] ?? euclidPadId);
-                }}>{euclidPadId}</button>
-              {' '}STEPS <NudgeValue label="EUCLID steps" value={euclidStepsNow} min={1} max={pattern.length} defaultValue={pattern.length} digits={2}
-                format={toHex} onChange={(next) => { setEuclidSteps(next); setEuclidHits((hitsNow) => Math.min(hitsNow, next)); }} />
-              {' '}HITS <NudgeValue label="EUCLID hits" value={euclidHitsNow} min={0} max={euclidStepsNow} defaultValue={Math.min(4, euclidStepsNow)} digits={2}
-                format={toHex} onChange={setEuclidHits} />
-              {' '}ROT <NudgeValue label="EUCLID rotation" value={euclidRotNow} min={0} max={Math.max(0, euclidStepsNow - 1)} defaultValue={0} digits={2}
-                format={toHex} onChange={setEuclidRot} />
-              {' · '}
-              <button type="button" disabled={transportBusy} onClick={() => {
-                const instrumentId = padIdToInstrumentId(euclidPadId);
-                if (instrumentId === null) return;
-                const result = projectController.applyEuclideanPattern(patternIndex, trackIndex, euclidPreview, instrumentId, euclidStacker(slots, euclidPadId, instrumentId));
-                setClearStatus(`EUCLID ${euclidPadId}: ${result.placed} NEW${result.full ? ` · ${result.full} STEP FULL` : ''}`);
-                setFootPanel('tools');
-              }}>APPLY</button>
-              {' · '}<button type="button" onClick={() => setFootPanel('tools')}>CLOSE</button>
+              <button type="button" onClick={() => setFootPanel('tools')}>DONE</button>
             </span>
           )}
         </div>
@@ -524,8 +521,9 @@ function PhraseRows({
   const steps = pattern.tracks[trackIndex].steps;
   // The LCD views draw list cells as short text with hold-and-drag; the small one scrolls, so its drags start with a hold.
   const lcd = allSteps || controlledPage !== undefined;
-  // The cell touched last shows a small ▾: its list opens with a tap.
+  // The cell touched last: > and < stand around it (step 4f).
   const [touched, setTouched] = useState<string | null>(null);
+  const cursor = usePhraseCursor(lcd, focusedStepIndex, `${page} ${openStack ?? ''}`);
   const cell = (id: string, select: React.ReactElement, pick: Omit<DragPickProps, 'children' | 'hold' | 'marked' | 'onTouch'>) =>
     (lcd ? <DragPick {...pick} hold={allSteps} marked={touched === id} onTouch={() => setTouched(id)}>{select}</DragPick> : select);
   const firstLoadedPad = Object.values(slots).find((slot) => slot.sampleKey)?.id;
@@ -565,7 +563,13 @@ function PhraseRows({
   };
 
   return (
-    <div className="phrase-grid-scroll phrase-sequencer-list flex-1 min-h-0" aria-label="Vertical phrase steps">
+    <div ref={cursor.grid} className="phrase-grid-scroll phrase-sequencer-list flex-1 min-h-0" aria-label="Vertical phrase steps" onPointerDownCapture={cursor.onPointerDownCapture}>
+      {cursor.box && (
+        <span className="phrase-cursor" aria-hidden="true" style={{ top: cursor.box.top, height: cursor.box.height, left: cursor.box.left, width: cursor.box.right - cursor.box.left }}>
+          {/* The font's own tall, bold > and < for the cursor. */}
+          <b>{'\uE001'}</b><b>{'\uE002'}</b>
+        </span>
+      )}
       <div className="phrase-grid-header phrase-sequencer-grid" style={PHRASE_GRID_TEMPLATE}>
         <span>STEP</span><span title="MTT: 1/8 ticks (30 = a straight step). 01-7F late, FF-80 early, up to one step of the row. Red: past the row, or more than half a row early.">MTT</span><span>TBL</span><span>TBX</span><span>NOTE</span><span>INST / POLY</span>
         <span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>COND</span>
@@ -677,7 +681,7 @@ function PhraseRows({
           <React.Fragment key={index}>
           <div
             className={`phrase-row phrase-sequencer-grid ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${playing && isCurrent && delayedSteps[index % 16] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
-            style={PHRASE_GRID_TEMPLATE} data-step={index + 1} data-poly-count={step.events?.length ?? stackedPadIds.length}
+            style={PHRASE_GRID_TEMPLATE} data-row={index} data-step={index + 1} data-poly-count={step.events?.length ?? stackedPadIds.length}
             data-poly-stack={isPolyStacked ? stackSummary : undefined}
             onClick={() => { if (padId) onFocusStepPad(index, padId); }}
           >
@@ -857,7 +861,8 @@ function PhraseRows({
           </div>
           {openStack === index && stackEvents.map((ev, eventIndex) => {
             // Stack editing (Stage 4.6c): each pad in the stack has its own note, volume and FX.
-            // The step's own FX still apply to the first pad as well.
+            // The step's own FX still apply to the first pad as well. The row has a step row's eleven columns,
+            // so it lines up with them and takes the same type and colours (step 4f).
             const evPadId = instrumentIdToPadId(typeof ev.instrumentId === 'number' ? ev.instrumentId : ev.padId) ?? '?';
             const eventSlice = sliceForHit(evPadId, ev.note, ev, eventIndex === 0);
             const update = (patch: Parameters<typeof projectController.updateStepEvent>[4]) =>
@@ -868,37 +873,32 @@ function PhraseRows({
               { column: 3 as const, code: shownCellCode(ev.fx3), value: ev.fx3Value, codeKey: 'fx3' as const, valueKey: 'fx3Value' as const },
             ];
             return (
-              <div key={`${index}-${ev.id}`} className="phrase-stack-row phrase-sequencer-grid bg-amber-950/20 text-[9px]" style={PHRASE_GRID_TEMPLATE}
-                data-stack-step={index + 1} data-stack-pad={evPadId}>
+              <div key={`${index}-${ev.id}`} className="phrase-stack-row phrase-sequencer-grid" style={PHRASE_GRID_TEMPLATE}
+                data-row={`${index}.${eventIndex}`} data-stack-step={index + 1} data-stack-pad={evPadId}>
                 <div className="flex items-center gap-1 min-w-0">
-                  <span className="font-bold text-amber-200">└{evPadId}</span>
+                  <span aria-hidden="true" data-poly-notch="true" className="w-1.5 h-5 rounded-sm shrink-0 bg-amber-400" />
+                  <button type="button" disabled={transportBusy} aria-label={`Remove ${evPadId} from the stack on step ${index + 1}`}
+                    onClick={() => { projectController.removeStepEvent(patternIndex, index, trackIndex, eventIndex); if (stackEvents.length <= 2) setOpenStack(null); }}
+                    className="phrase-stack-remove">X</button>
                   {eventSlice !== undefined && (eventSlice === null ? (
-                    <button type="button" className="font-bold tabular-nums text-rose-400 underline decoration-dotted"
+                    <button type="button" className="text-[8px] font-bold tabular-nums text-rose-400 underline decoration-dotted"
                       aria-label={`${evPadId} hit ${eventIndex + 1} is past the last slice: silent. Tap to see why.`}
                       onClick={() => explainSilent(evPadId, ev.note, ev, eventIndex === 0)}>
                       --
                     </button>
                   ) : (
-                    <span className="font-bold tabular-nums text-amber-300" aria-label={`${evPadId} hit ${eventIndex + 1} plays slice ${eventSlice}`}>
+                    <span className="text-[8px] font-bold tabular-nums text-amber-300" aria-label={`${evPadId} hit ${eventIndex + 1} plays slice ${eventSlice}`}>
                       {sliceTag(eventSlice)}
                     </span>
                   ))}
-                  <button type="button" disabled={transportBusy} aria-label={`Remove ${evPadId} from the stack on step ${index + 1}`}
-                    onClick={() => { projectController.removeStepEvent(patternIndex, index, trackIndex, eventIndex); if (stackEvents.length <= 2) setOpenStack(null); }}
-                    className="px-1 text-rose-300">✕</button>
                 </div>
-                <div className="phrase-microtiming-control flex items-center justify-between gap-0.5 min-w-0" aria-label={`MTT of ${evPadId} on step ${index + 1}`}>
-                  <button type="button" className="px-1 shrink-0" aria-label={`Move ${evPadId} on step ${index + 1} earlier`}
-                    onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) - 1 })}>−</button>
-                  <button type="button" className={`phrase-micro-zero px-1 tabular-nums min-w-0 truncate ${mttTone(clampSubtickOffset(ev.subTickOffset), rowUnits)}`}
-                    aria-label={`Reset ${evPadId} on step ${index + 1} MTT to 00`}
-                    onClick={() => update({ subTickOffset: 0 })}>
-                    {mttHex(clampSubtickOffset(ev.subTickOffset))}
-                  </button>
-                  <button type="button" className="px-1 shrink-0" aria-label={`Move ${evPadId} on step ${index + 1} later`}
-                    onClick={() => update({ subTickOffset: clampSubtickOffset(ev.subTickOffset) + 1 })}>+</button>
+                <div className="phrase-microtiming-control flex items-center justify-center min-w-0" aria-label={`MTT of ${evPadId} on step ${index + 1}`}>
+                  <NudgeValue label={`${evPadId} on step ${index + 1} MTT`} value={clampSubtickOffset(ev.subTickOffset)} min={MTT_EARLIEST} max={MTT_LATEST} defaultValue={0} digits={2}
+                    format={mttHex} parse={parseMtt} valueClassName={mttTone(clampSubtickOffset(ev.subTickOffset), rowUnits)} fineDrag
+                    onChange={() => undefined} onEditEnd={(value) => update({ subTickOffset: clampSubtickOffset(value) })} />
                 </div>
-                <span className="text-zinc-500">{eventIndex === 0 ? '+STEP FX' : ''}</span>
+                <span className="phrase-stack-note">{eventIndex === 0 ? '+STEP FX' : ''}</span>
+                <span />
                 {cell(`${index}.${eventIndex}.note`,
                 <select aria-label={`Note of ${evPadId} on step ${index + 1}`} className={fieldClass} value={ev.note}
                   onChange={(e) => update({ note: e.target.value })}>
@@ -906,13 +906,11 @@ function PhraseRows({
                   <option value="OFF">OFF</option>
                 </select>, { value: ev.note, filled: true, onPick: (value) => update({ note: value }), choices: DRAG_NOTES, startAt: 'C-4', format: (value) => value,
                   menu: () => ({ title: `NOTE · ${lcdPad(evPadId)} · STEP ${stepName}`, tone: 'var(--ph-text)', layout: 'notes', top: [NOTE_OFF], groups: NOTE_GROUPS }) })}
-                <span className="text-zinc-400 truncate">{evPadId}</span>
-                <label className="flex items-center gap-1 min-w-0">
-                  <NeutralRange aria-label={`Volume of ${evPadId} on step ${index + 1}`} min="0" max="127" className="w-full min-w-0"
-                    onNeutral={() => update({ velocity: 127 })}
-                    value={ev.velocity} onChange={(e) => update({ velocity: Number(e.target.value) })} />
-                  <span className="tabular-nums shrink-0">{toHex(ev.velocity)}</span>
-                </label>
+                <span className="phrase-stack-pad truncate">{lcd ? lcdPad(evPadId) : evPadId}</span>
+                <div className="phrase-inline-volume flex items-center justify-center min-w-0" aria-label={`Volume of ${evPadId} on step ${index + 1}`}>
+                  <NudgeValue label={`${evPadId} on step ${index + 1} VOL`} value={ev.velocity} min={0} max={127} defaultValue={127} digits={2}
+                    onChange={() => undefined} onEditEnd={(value) => update({ velocity: value })} onReset={() => update({ velocity: 127 })} />
+                </div>
                 {cells.map((fxCell) => {
                   const pickCode = (value: string) => {
                     const code: CellCode = fxCell.column === 3 ? normalizePunchFx3(value) : normalizeVoiceFx(value);
@@ -968,75 +966,65 @@ function PhraseRows({
   );
 }
 
-/** The full ⤢ view's LCD header (CSS step 3c, locked look): phrase, track, LEN, PAGE, FOLLOW, then the
- * page's step ticks and the track keys. Every item is the same control the old toolbar had. */
+/** The full ⤢ view's LCD header (step 3c; finished in 4f): phrase, track and its sound, LEN, the pages, the
+ * track keys and FOLLOW in the phrase's own type, then the nudge lane. */
 function FullHead({
   pattern, patternIndex, queuedPatternIndex, patterns, onSelectPattern, trackIndex, slots, transportBusy,
-  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack, preview,
+  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack, songGroove, preview,
 }: {
   pattern: Pattern; patternIndex: number; queuedPatternIndex: number | null; patterns: readonly Pattern[];
   onSelectPattern: (index: number) => void; trackIndex: number; slots: Record<string, PadSlot>; transportBusy: boolean;
   page: number; onPage: (page: number) => void; follow: boolean; onFollow: () => void; cursorStep: number;
   recordedTakeTracks?: ReadonlySet<number>; onTrack: (trackIndex: number) => void;
-  /** EUCLID open (3d): the ticks preview its pattern instead of the track's hits. */
+  songGroove: readonly number[];
+  /** EUCLID open (3d): its hits, shown in the lane over the track's own. */
   preview?: readonly boolean[];
 }) {
   const steps = pattern.tracks[trackIndex].steps;
   const pageCount = pattern.length / 16;
   const number = (index: number) => String(index + 1).padStart(2, '0');
+  // The lane starts on the page shown; < and > move it a beat at a time until the page changes.
+  const [shift, setShift] = useState(0);
+  useEffect(() => setShift(0), [page, pattern.length]);
+  const laneStart = Math.max(0, Math.min(pattern.length - 16, page * 16 + shift));
+  const hits: LaneHit[] = steps.slice(0, pattern.length).flatMap((step, index) => {
+    if (step.instrumentId === null || step.note === '---' || step.note === 'OFF') return [];
+    const rowUnits = (songGroove[index % songGroove.length] ?? 6) * MTT_PER_TICK;
+    const offsets = step.events && step.events.length > 1 ? step.events.map((event) => event.subTickOffset) : [step.subTickOffset];
+    return [...new Set(offsets.map((offset) => clampMttToRow(offset ?? 0, rowUnits)))].map((offset) => ({ step: index, offset }));
+  });
   // The track's sound: the first pad it plays (the M8 shows an instrument name the same way).
   const firstPad = steps.slice(0, pattern.length).map((step) => instrumentIdToPadId(step.instrumentId)).find((id) => id && slots[id]);
   const sound = firstPad ? (slots[firstPad].name || firstPad).toUpperCase().slice(0, 12) : '';
-  const hit = (index: number) => {
-    const step = steps[index];
-    return Boolean(step && step.instrumentId !== null && step.note !== '---' && step.note !== 'OFF');
-  };
   return (
     <div className="phr-head">
-      <div className="lcd-row phr-head-1">
-        <span>
-          <label>PHRASE <select aria-label="Active phrase" value={queuedPatternIndex ?? patternIndex} onChange={(event) => onSelectPattern(Number(event.target.value))}>
-            {patterns.map((item, index) => <option key={item.id} value={index}>{number(index)}</option>)}
-          </select></label>
-          {queuedPatternIndex !== null && <span role="status"> QUEUED</span>}
-          {' · '}T{trackIndex + 1}{sound ? ` ${sound}` : ''}{' · '}
-          <label>LEN <select aria-label="Phrase length" value={pattern.length} disabled={transportBusy}
-            onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
-            {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
-          </select></label>
-        </span>
-        <span className="phr-pages">
-          PAGE {toHex(page * 16)} ·{' '}
-          <button type="button" aria-label="Previous page" disabled={page === 0} onClick={() => onPage(page - 1)}>◀</button>
+      <div className="phr-title">
+        <label className="phr-field">PHRASE <select aria-label="Active phrase" value={queuedPatternIndex ?? patternIndex} onChange={(event) => onSelectPattern(Number(event.target.value))}>
+          {patterns.map((item, index) => <option key={item.id} value={index}>{number(index)}</option>)}
+        </select></label>
+        {queuedPatternIndex !== null && <span role="status" className="phr-field">QUEUED</span>}
+        <span className="phr-field phr-sound"><b>T{trackIndex + 1}</b> <em>{sound}</em></span>
+        <label className="phr-field">LEN <select aria-label="Phrase length" value={pattern.length} disabled={transportBusy}
+          onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
+          {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
+        </select></label>
+        <span className="phr-field phr-pages">PAGE
           {Array.from({ length: 4 }, (_, index) => (
             <button key={index} type="button" className={index === page ? 'on' : ''} disabled={index >= pageCount} aria-pressed={index === page}
               aria-label={`Phrase page ${index + 1}${cursorStep >= index * 16 && cursorStep < index * 16 + 16 ? ', playing' : ''}`}
               onClick={() => onPage(index)}>{toHex(index * 16)}</button>
           ))}
-          <button type="button" aria-label="Next page" disabled={page >= pageCount - 1} onClick={() => onPage(page + 1)}>▶</button>
         </span>
-        <button type="button" className={`phr-follow ${follow ? 'on' : ''}`} aria-pressed={follow} onClick={onFollow}>FOLLOW <i>●</i></button>
-      </div>
-      <div className="lcd-row phr-head-2">
-        <span className="lcd-tick" aria-label={`Steps ${toHex(page * 16)} to ${toHex(page * 16 + 15)}`}>
-          {Array.from({ length: 16 }, (_, row) => {
-            const index = page * 16 + row;
-            const on = preview ? Boolean(preview[index]) : hit(index);
-            return <i key={row} className={`${on ? 'h' : ''} ${index === cursorStep ? 'c' : ''}`} />;
-          })}
-        </span>
-        <span className="phr-tracks">
+        <span className="phr-field phr-tracks">
           {Array.from({ length: 8 }, (_, index) => (
-            <React.Fragment key={index}>
-              {index === 4 && <span aria-hidden="true">·</span>}
-              <button type="button" aria-pressed={index === trackIndex} aria-label={`Track ${index + 1}${recordedTakeTracks?.has(index) ? ', new recorded hits' : ''}`}
-                className={recordedTakeTracks?.has(index) ? 'rec' : ''} onClick={() => onTrack(index)}>
-                {index === trackIndex ? `[T${index + 1}]` : `T${index + 1}`}
-              </button>
-            </React.Fragment>
+            <button key={index} type="button" aria-pressed={index === trackIndex} aria-label={`Track ${index + 1}${recordedTakeTracks?.has(index) ? ', new recorded hits' : ''}`}
+              className={`${index === trackIndex ? 'on' : ''} ${recordedTakeTracks?.has(index) ? 'rec' : ''}`} onClick={() => onTrack(index)}>T{index + 1}</button>
           ))}
         </span>
+        <button type="button" className={`phr-follow ${follow ? 'on' : ''}`} aria-pressed={follow} onClick={onFollow}>FOLLOW</button>
       </div>
+      <NudgeLane start={laneStart} length={pattern.length} hits={hits} cursorStep={cursorStep} preview={preview}
+        onMove={(by) => setShift(Math.max(0, Math.min(pattern.length - 16, laneStart + by)) - page * 16)} />
     </div>
   );
 }

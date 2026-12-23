@@ -83,6 +83,9 @@ export class WaveScene {
   private readonly drift = new Float32Array(W + 1);
   private head = 0;
   private level = 0;
+  /** Where the auditioned pad was last frame, and how high (-1: just started). */
+  private soundAt = -1;
+  private soundHeight = 0;
   private stage = 0;
   private phase = 0;
   private hasRelief = false;
@@ -108,6 +111,7 @@ export class WaveScene {
     this.power.fill(0);
     this.spread.fill(-1);
     this.lift.fill(0);
+    this.soundAt = -1;
     this.level = 0;
   }
 
@@ -115,6 +119,7 @@ export class WaveScene {
   public setSample(relief: Relief | null): void {
     this.hasRelief = relief !== null;
     this.lift.fill(0);
+    this.soundAt = -1;
     if (!relief) return;
     const { bands, peaks } = relief;
     for (let r = 0; r <= D; r++) {
@@ -161,11 +166,25 @@ export class WaveScene {
     this.head = (this.head + 1) % HISTORY;
   }
 
+  /** The auditioned pad has stopped: the next one starts fresh. */
+  public silence(): void {
+    this.soundAt = -1;
+  }
+
   /** While stopped, an auditioned pad lifts its own waveform where it is sounding (0-1 of the sample). */
   public sound(position: number, levelDb: number): void {
     const height = dbHeight(levelDb);
     const at = Math.round(clamp(position, 0, 1) * W);
-    for (let i = Math.max(0, at - 5); i <= Math.min(W, at + 5); i++) if (height > this.lift[i]) this.lift[i] = height;
+    // A short sample crosses many dots between two frames: join them up. A jump back is a new hit or a loop.
+    const from = this.soundAt >= 0 && at >= this.soundAt ? this.soundAt : at;
+    for (let i = Math.max(0, from - 5); i <= Math.min(W, at + 5); i++) {
+      const between = at > from ? clamp((i - from) / (at - from), 0, 1) : 1;
+      const here = this.soundHeight + (height - this.soundHeight) * between;
+      const lift = at > from ? here : height;
+      if (lift > this.lift[i]) this.lift[i] = lift;
+    }
+    this.soundAt = at;
+    this.soundHeight = height;
   }
 
   public draw(view: SceneView): HTMLCanvasElement {

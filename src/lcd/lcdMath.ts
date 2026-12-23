@@ -127,6 +127,15 @@ const bandHz = (band: number): number => 40 * Math.pow(350, band / RELIEF_BANDS)
 
 /** A sample's own landscape: start to end across, low to high notes in depth. */
 export function sampleRelief(channels: readonly Float32Array[], sampleRate: number, columns: number): Relief {
+  const work = sampleReliefSteps(channels, sampleRate, columns);
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** The same in small pieces (each well under a millisecond), so the LCD can spread it over frames. */
+export function* sampleReliefSteps(channels: readonly Float32Array[], sampleRate: number, columns: number): Generator<undefined, Relief, undefined> {
   const length = channels[0]?.length ?? 0;
   const peaks = new Float32Array(columns);
   for (const data of channels) {
@@ -134,6 +143,7 @@ export function sampleRelief(channels: readonly Float32Array[], sampleRate: numb
       const at = Math.min(columns - 1, Math.floor((i / length) * columns));
       const value = Math.abs(data[i]);
       if (value > peaks[at]) peaks[at] = value;
+      if ((i & 16383) === 16383) yield undefined;
     }
   }
   const size = 1024;
@@ -162,6 +172,7 @@ export function sampleRelief(channels: readonly Float32Array[], sampleRate: numb
     for (let band = 0; band < RELIEF_BANDS; band++) {
       bands[row + band] = Math.max(0, 1 + toDb(bands[row + band] / top) / 30) ** 1.8;
     }
+    yield undefined;
   }
   return { peaks, bands };
 }

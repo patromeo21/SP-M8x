@@ -10,14 +10,14 @@ import { projectController } from '../project/projectController';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import type { PadSlot } from '../sampler/usePadBank';
 import { getDisplaySubtick } from '../tracker/subtickReadout';
-import { dbHeight, formatDb, peakLevel, sampleRelief, toDb, type Relief } from './lcdMath';
+import { dbHeight, formatDb, peakLevel, toDb } from './lcdMath';
+import { ReliefStore } from './reliefStore';
 import { NOTICE_MS, noticeStays, padReadout, type PadReadout } from './lcdReadout';
 import { DOTS_H, DOTS_W, K, LCD_COLORS as C, box, dottedLine, drawBig, drawSmall, smallWidth } from './lcdText';
 import { FRONT_W, SCENE_X, SCENE_Y, WaveScene, heightColor } from './waveScene';
 
 const FALL_DB_PER_SECOND = 55;
 const PEAK_HOLD_MS = 1600;
-const RELIEF_PEAKS = 483;
 
 export interface MainLcdProps {
   slots: Record<string, PadSlot>;
@@ -37,16 +37,7 @@ export interface MainLcdProps {
   takeKeys: ReactNode;
 }
 
-const reliefs = new WeakMap<AudioBuffer, Relief>();
-function reliefOf(buffer: AudioBuffer): Relief {
-  let relief = reliefs.get(buffer);
-  if (!relief) {
-    const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
-    relief = sampleRelief(channels, buffer.sampleRate, RELIEF_PEAKS);
-    reliefs.set(buffer, relief);
-  }
-  return relief;
-}
+const reliefs = new ReliefStore();
 
 /** Everything still between hits: header, pad, numbers, slice ticks. Redrawn only when it changes. */
 function paintStill(g: CanvasRenderingContext2D, track: number, padId: string, pad: PadReadout, phrase: number, bpm: number, playing: boolean): void {
@@ -123,6 +114,7 @@ export function MainLcd(props: MainLcdProps) {
     let slice = 0;
     let stillKey = '';
     let sample: AudioBuffer | null | undefined;
+    let shownRelief = false;
 
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
@@ -133,7 +125,8 @@ export function MainLcd(props: MainLcdProps) {
       const state = projectController.getState();
       const patternIndex = state.settings.activePatternIndex;
       const pattern = state.tracker.patterns[patternIndex];
-      const track = projectController.getSelectedTrackIndex();
+      // Playing: the followed track. Stopped: the track the shown pad plays on.
+      const track = playing ? projectController.getSelectedTrackIndex() : state.sampler.pads[selectedPadId]?.targetTrack ?? projectController.getSelectedTrackIndex();
       const steps = pattern?.tracks[track]?.steps;
 
       // Which pad: playing, the newest one on this track; stopped, the selected pad.
@@ -184,11 +177,20 @@ export function MainLcd(props: MainLcdProps) {
       if (!playing) {
         const buffer = pad?.buffer ?? null;
         if (buffer !== sample) {
+          // The new picture goes up on the next frame, so it never lands on top of the tap's own work.
           sample = buffer;
-          scene.setSample(buffer ? reliefOf(buffer) : null);
+          shownRelief = false;
+          if (!buffer) scene.setSample(null);
+        } else if (buffer && !shownRelief) {
+          const relief = reliefs.get(buffer);
+          if (relief) scene.setSample(relief);
+          shownRelief = relief !== null;
         }
         if (voice && buffer) scene.sound(voice.position / buffer.duration, heardDb);
+        else scene.silence();
       }
+
+      if (!playing) reliefs.work(slots, sample ?? null, sample && !shownRelief ? 5 : 1.5);
 
       const key = [track, padId, readout.name, readout.detail, readout.start, readout.end, readout.slice, readout.mode, readout.marks.length, patternIndex, bpm, playing].join('|');
       if (key !== stillKey) {

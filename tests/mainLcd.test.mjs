@@ -109,3 +109,14 @@ test('track meters follow one track, and a reused voice slot moves with its new 
   assert.equal(first.to.size, 0);
   assert.equal(second.to.size, 1);
 });
+
+test('a sample picture made in slices is the same picture, and no slice does the whole job', () => {
+  const data = Float32Array.from({ length: 90000 }, (_, i) => Math.sin(i / 9) * (1 - i / 90000));
+  const whole = lcd.sampleRelief([data], 48000, 100);
+  const work = lcd.sampleReliefSteps([data], 48000, 100);
+  let slices = 0;
+  let step = work.next();
+  while (!step.done) { slices++; step = work.next(); }
+  assert.deepEqual(step.value, whole);
+  assert.ok(slices > 40, `${slices} slices`);
+});

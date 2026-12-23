@@ -7,9 +7,9 @@
 .fx-panel .phr-small { --size: calc(20px / clamp(.9, var(--fit, 1), 1.12)); --u: calc(1px / clamp(.9, var(--fit, 1), 1.12)); }
 
 /* Rows are whole pixels (scan lines stay even); the title line takes what is left over. */
-.fx-panel .phr-full .phrase-row { height: max(20px, calc((100cqh - 24px) / 16)); height: max(20px, round(down, calc((100cqh - 24px) / 16), 1px)); }
+.fx-panel .phr-full :is(.phrase-row, .phrase-stack-row) { height: max(20px, calc((100cqh - 24px) / 16)); height: max(20px, round(down, calc((100cqh - 24px) / 16), 1px)); }
 .fx-panel .phr-full .phrase-grid-header { height: 24px; height: max(24px, calc(100cqh - 16 * round(down, calc((100cqh - 24px) / 16), 1px))); }
-.fx-panel .phr-small .phrase-row { height: max(36px, calc((100cqh - 22px) / 8)); height: max(36px, round(down, calc((100cqh - 22px) / 8), 1px)); grid-template-rows: minmax(0, 1fr) 15px; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-stack-row) { height: max(36px, calc((100cqh - 22px) / 8)); height: max(36px, round(down, calc((100cqh - 22px) / 8), 1px)); grid-template-rows: minmax(0, 1fr) 15px; }
 .fx-panel .phr-small .phrase-grid-header { height: 22px; height: clamp(22px, calc(100cqh - 8 * round(down, calc((100cqh - 22px) / 8), 1px)), 30px); }
 
 /* Columns: each as wide as its longest text, FX lanes share the rest. */
@@ -26,56 +26,53 @@
 .fx-panel .phr-small .phrase-grid-header > :nth-child(1)::after { content: '/MTT'; }
 
 /* Cells. */
-.fx-panel .phr-lcd .phrase-row, .fx-panel .phr-lcd .phrase-row :is(button, .nudge-value, input), .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .drag-pick {
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row), .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) :is(button, .nudge-value, input, .drag-pick) {
   font-family: var(--beam); font-size: var(--size); line-height: 1; text-shadow: none; letter-spacing: 0; font-weight: 400; }
-.fx-panel .phr-lcd .phrase-row > * { height: 100%; }
-.fx-panel .phr-lcd .phrase-row > .drag-pick, .fx-panel .phr-lcd .phrase-row > div { justify-content: flex-start; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > * { height: 100%; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > .drag-pick, .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > div { justify-content: flex-start; }
 .fx-panel .phr-lcd .phrase-inline-volume { overflow: visible; }
 .fx-panel .drag-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; height: 100%; white-space: nowrap; color: var(--ph-empty); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .fx-panel .drag-pick-text { pointer-events: none; }
 .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .drag-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; font-size: 16px; pointer-events: none; }
-/* The cell touched last: ▾ says it opens. It sits in the space after the text. */
-.fx-panel .drag-pick[data-marked]::after { content: ''; position: absolute; right: calc(-6 * var(--u)); bottom: 3px; border: calc(3 * var(--u)) solid transparent; border-top-color: var(--ph-vol); border-bottom: 0; pointer-events: none; }
-.fx-panel .phrase-row > :nth-child(n+8) > .drag-pick[data-marked]:only-child::after { right: auto; left: calc(34 * var(--u)); }
 .fx-panel .drag-pick[data-live] { box-shadow: 0 0 0 1px var(--ph-vol); }
-.fx-panel .drag-pick:focus-within { outline: 1px solid var(--ph-title); outline-offset: 1px; }
-.fx-panel .phr-lcd .phrase-row .nudge-value { height: 100%; }
+.fx-panel .drag-pick:has(:focus-visible) { outline: 1px solid var(--ph-title); outline-offset: 1px; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .nudge-value { height: 100%; }
 .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .nudge-value > [role='spinbutton'] { display: inline-flex; align-items: center; height: 100%; min-width: 0; padding: 0; }
-.fx-panel .phr-lcd .phrase-row .nudge-value > input { width: 60px; font-family: var(--beam); font-size: var(--size); color: var(--ph-text); background: #15161c; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .nudge-value > input { width: 60px; font-family: var(--beam); font-size: var(--size); color: var(--ph-text); background: #15161c; }
 
 /* Small view: the step on top, its MTT small under it. */
-.fx-panel .phr-small .phrase-row { padding-block: 2px; }
+.fx-panel .phr-small :is(.phrase-row, .phrase-stack-row) { padding-block: 2px; }
 .fx-panel .phr-small .phrase-microtiming-control .nudge-value, .fx-panel .phr-small .phrase-microtiming-control .nudge-value > span { font-family: var(--solid) !important; font-size: calc(var(--size) / 2) !important; }
 .fx-panel .phr-small .phrase-grid-header > :nth-child(1) { grid-row: 1 / 3; align-self: center; height: auto; }
 /* Step number: one digit; every fourth step bright. */
-.fx-panel .phr-lcd .phrase-row > :nth-child(1) { gap: calc(2 * var(--u)); }
-.fx-panel .phr-lcd .phrase-row [data-poly-notch], .fx-panel .phr-lcd .phrase-row > :nth-child(1) > span[aria-hidden] { position: absolute; left: 1px; width: 4px; }
-.fx-panel .phr-lcd .phrase-row { position: relative; }
-.fx-panel .phr-lcd .phrase-row .phrase-step-toggle { font-size: var(--size); height: 100%; padding-right: 4px; color: var(--ph-step); background: transparent; border: 0; }
-.fx-panel .phr-lcd .phrase-row .phrase-step-toggle.is-beat { color: var(--ph-text); }
-.fx-panel .phr-lcd .phrase-row > :nth-child(1) .text-\[8px\] { font-family: var(--solid); font-size: 10px; line-height: 1; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(1) { gap: calc(2 * var(--u)); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) [data-poly-notch], .fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(1) > span[aria-hidden] { position: absolute; left: 1px; width: 4px; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) { position: relative; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .phrase-step-toggle { font-size: var(--size); height: 100%; padding-right: 4px; color: var(--ph-step); background: transparent; border: 0; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) .phrase-step-toggle.is-beat { color: var(--ph-text); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(1) .text-\[8px\] { font-family: var(--solid); font-size: 10px; line-height: 1; }
 
 /* Column colours. */
 .fx-panel .phr-lcd .phrase-microtiming-control .nudge-value { font-size: var(--size); color: var(--ph-empty); }
 .fx-panel .phr-lcd .phrase-microtiming-control .text-yellow-300 { color: var(--ph-late); }
 .fx-panel .phr-lcd .phrase-microtiming-control .text-emerald-300 { color: var(--ph-early); }
 .fx-panel .phr-lcd .phrase-microtiming-control .text-red-400 { color: var(--ph-warn); }
-.fx-panel .phr-lcd .phrase-row > .drag-pick[data-filled] { color: var(--ph-text); }
-.fx-panel .phr-lcd .phrase-row > .drag-pick:nth-child(11)[data-filled] { color: var(--ph-cond); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > .drag-pick[data-filled] { color: var(--ph-text); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > .drag-pick:nth-child(11)[data-filled] { color: var(--ph-cond); }
 .fx-panel .phr-lcd .phrase-poly-inst-cell .drag-pick[data-filled] { color: var(--ph-inst); }
 .fx-panel .phr-lcd .phrase-inline-volume .nudge-value { color: var(--ph-vol); }
 .fx-panel .phr-lcd .phrase-inline-volume .nudge-value[data-disabled] { color: var(--ph-empty); opacity: 1; }
 .fx-panel .phr-lcd .phrase-inline-volume { gap: 0; }
 /* A stacked step has two volumes, so both go small, like its two pads. */
 .fx-panel .phr-lcd .phrase-row[data-poly-stack] .phrase-inline-volume :is(.nudge-value, .nudge-value > span, span) { font-family: var(--solid); font-size: 10px; line-height: 1; color: var(--ph-vol); }
-.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) { gap: calc(6 * var(--u)); }
-.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) > span.flex { gap: 0; height: 100%; }
-.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) > * { flex-shrink: 0; }
-.fx-panel .phr-lcd .phrase-row > :nth-child(8) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx1); }
-.fx-panel .phr-lcd .phrase-row > :nth-child(9) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx2); }
-.fx-panel .phr-lcd .phrase-row > :nth-child(10) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx3); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(n+8) { gap: calc(6 * var(--u)); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(n+8) > span.flex { gap: 0; height: 100%; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(n+8) > * { flex-shrink: 0; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(8) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx1); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(9) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx2); }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(10) :is(.drag-pick[data-filled], .nudge-value) { color: var(--ph-fx3); }
 /* An empty FX cell takes the whole lane, so there is room to grab it. */
-.fx-panel .phr-lcd .phrase-row > :nth-child(n+8) > .drag-pick:only-child { flex: 1; }
+.fx-panel .phr-lcd :is(.phrase-row, .phrase-stack-row) > :nth-child(n+8) > .drag-pick:only-child { flex: 1; }
 
 /* A stacked step: its first pad, then ▾ and the pad under it. */
 .fx-panel .phr-lcd .phrase-poly-inst-cell { gap: 2px; }
@@ -83,9 +80,6 @@
 .fx-panel .phr-lcd .phrase-poly-badges { height: 100%; }
 .fx-panel .phr-lcd .phrase-poly-badges button:not([aria-expanded]) { display: none; }
 .fx-panel .phr-lcd .phrase-poly-badges button { font-family: var(--solid) !important; font-size: 10px !important; height: 100%; color: var(--ph-late) !important; white-space: nowrap; }
-.fx-panel .phr-lcd .phrase-stack-row :is(.nudge-value, button, span) { font-family: var(--solid); }
-.fx-panel .phr-lcd .phrase-stack-row .drag-pick { font-family: var(--solid); font-size: 10px; min-height: 22px; }
-.fx-panel .phr-lcd .phrase-stack-row .drag-pick[data-filled] { color: var(--ph-text); }
 
 /* Narrow INST: the two pads sit one above the other. */
 .fx-panel .phr-lcd .phrase-poly-inst-cell[data-poly-stacked] { flex-direction: column; align-items: flex-start; justify-content: center !important; gap: 3px; }
@@ -93,7 +87,8 @@
 
 /* Room for the full size: the iPad in landscape. */
 @container (min-width: 1000px) and (min-height: 456px) {
-  .fx-panel .phr-full .phrase-row { --beam: 'SPM8x Big Beam', monospace; --size: 30px; --u: 1.5px; }
+  .fx-panel .phr-full .phrase-cursor { --cursor: 30px; }
+  .fx-panel .phr-full :is(.phrase-row, .phrase-stack-row) { --beam: 'SPM8x Big Beam', monospace; --size: 30px; --u: 1.5px; }
   .fx-panel .phr-full :is(.phrase-grid-header, .phrase-row, .phrase-stack-row) {
     grid-template-columns: 58px 44px 70px 79px 65px 66px 46px repeat(3, minmax(0, 1fr)) 58px !important; column-gap: 12px !important; }
   .fx-panel .phr-full .phrase-grid-header, .fx-panel .phr-full .phrase-grid-header > :nth-child(6)::before { font-size: 20px; }
@@ -125,3 +120,99 @@
 .fx-panel .is-notes .lcd-pick { height: 44px; min-width: 58px; justify-content: center; padding: 0; }
 .fx-panel .is-notes .lcd-pick > b { min-width: 0; }
 @media (max-width: 799px) { .fx-panel .is-notes .lcd-pick { min-width: 0; } .fx-panel .is-notes .lcd-pick > b { font: 400 10px/1 'SPM8x Big Solid', monospace; } }
+
+/* ===== CSS step 4f (owner 2026-12-23): cursor, stacked rows, the full view's header, lane and tools ===== */
+.is-panel-view .fx-panel :is(.phr-small, .phr-full) { --ph-cursor: #f1fa8c; }
+/* > and < around the cell being edited, in place of the outlined row. */
+.fx-panel .phrase-cursor { position: absolute; z-index: 1; pointer-events: none; font: 400 var(--cursor, 20px)/1 'SPM8x Big Solid', monospace; color: var(--ph-cursor); }
+.fx-panel .phrase-cursor b { position: absolute; top: 50%; font-weight: 400; transform: translateY(-50%); }
+.fx-panel .phrase-cursor b:first-child { right: calc(100% - .06em); }
+.fx-panel .phrase-cursor b:last-child { left: calc(100% - .06em); }
+.fx-panel .phr-small .phrase-cursor { --cursor: calc(20px / clamp(.9, var(--fit, 1), 1.12)); }
+.fx-panel .phr-lcd .phrase-row:is(.is-focused, .is-focused.is-playing) { box-shadow: none; }
+.fx-panel .phr-lcd .phrase-row.is-focused:not(.is-playing) { background-color: transparent; }
+/* A stack's pads: rows like any other, a shade lighter, with the stack's bar down the side. */
+.fx-panel .phr-lcd .phrase-stack-row { background: #15161c; border-bottom: 1px solid #282a36; }
+.fx-panel .phr-lcd .phrase-stack-row [data-poly-notch] { height: 100%; border-radius: 0; }
+.fx-panel .phr-lcd .phrase-stack-row > span { display: flex; align-items: center; white-space: nowrap; }
+.fx-panel .phr-lcd .phrase-stack-row .phrase-stack-remove { height: 100%; min-width: 24px; text-align: left; color: var(--ph-warn); }
+.fx-panel .phr-lcd .phrase-stack-row .phrase-stack-pad { color: var(--ph-inst); }
+.fx-panel .phr-lcd .phrase-stack-row .phrase-stack-note { font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-title); overflow: visible; }
+.fx-panel .phr-lcd .phrase-inline-volume .nudge-value { font-size: var(--size); }
+/* Header: names small in dusty purple, values in the phrase's type. */
+.fx-panel .phr-full .phr-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 14px; min-height: 25px; padding: 0 8px; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-title); }
+.fx-panel .phr-field { display: inline-flex; align-items: center; gap: 7px; height: 25px; white-space: nowrap; }
+.fx-panel .phr-title :is(select, button) { height: 25px; padding: 0 5px; font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-text); text-shadow: none; opacity: 1; }
+.fx-panel .phr-title select { padding: 0; }
+.fx-panel .phr-sound { min-width: 0; }
+.fx-panel .phr-sound b { font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-text); }
+.fx-panel .phr-sound em { font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-inst); }
+.fx-panel .phr-title :is(.phr-pages, .phr-tracks) { gap: 0; }
+.fx-panel .phr-title .phr-pages button { margin: 0 0 0 4px; }
+.fx-panel .phr-title :is(.phr-pages, .phr-tracks) button { color: var(--ph-step); }
+.fx-panel .phr-title :is(.phr-pages, .phr-tracks) button.on { color: #050506; background: var(--ph-inst); }
+.fx-panel .phr-title .phr-tracks button.rec:not(.on) { color: var(--ph-late); }
+.fx-panel .phr-title .phr-pages button:not(.on) { opacity: 1; }
+.fx-panel .phr-title .phr-pages button:not(:disabled):not(.on) { color: var(--ph-text); }
+.fx-panel .phr-title .phr-pages button:disabled { color: var(--ph-empty); }
+.fx-panel .phr-title .phr-follow { font-family: 'SPM8x Big Solid', monospace; font-size: 10px; padding: 0 9px; color: var(--ph-step); }
+.fx-panel .phr-title .phr-follow.on { color: #050506; background: var(--ph-early); }
+/* The nudge lane. */
+.fx-panel .nudge-lane { display: flex; align-items: stretch; height: 29px; border-top: 1px solid #282a36; }
+.fx-panel .nudge-lane > button { flex: none; width: 34px; padding: 0; background: transparent; border: 0; font: 400 20px/1 'SPM8x Big Solid', monospace; color: var(--ph-cursor); }
+.fx-panel .nudge-lane > button:disabled { color: var(--ph-empty); }
+.fx-panel .nl-view { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.fx-panel .nl-step { position: absolute; top: 0; bottom: 0; padding: 1px 0 0 3px; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-step); }
+.fx-panel .nl-step.is-beat { color: var(--ph-text); }
+.fx-panel .nl-step.is-side { background: #15161c; color: var(--ph-empty); }
+.fx-panel .nl-step.is-now { background: #343148; }
+.fx-panel .nl-track { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; }
+.fx-panel .nl-track svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fx-panel .nl-track path { fill: none; vector-effect: non-scaling-stroke; stroke: #282a36; }
+.fx-panel .nl-track path.nl-tick { stroke: #44475a; }
+.fx-panel .nl-track path.nl-line { stroke: #44475a; }
+.fx-panel .nl-track path.nl-beat { stroke: var(--ph-title); }
+.fx-panel .nl-hit { --tone: var(--ph-text); }
+.fx-panel .nl-hit.early { --tone: var(--ph-early); }
+.fx-panel .nl-hit.late { --tone: var(--ph-late); }
+.fx-panel .nl-hit.is-side { opacity: .45; }
+.fx-panel .nl-hit b { position: absolute; bottom: 2px; width: 6px; height: 14px; background: repeating-linear-gradient(0deg, var(--tone) 0 3px, transparent 3px 4px); }
+.fx-panel .nl-tail { position: absolute; bottom: 8px; height: 2px; background: var(--tone); }
+.fx-panel .has-preview .nl-hit b { height: 6px; }
+.fx-panel .has-preview .nl-tail { bottom: 4px; }
+.fx-panel .nl-preview { position: absolute; top: 0; width: 10px; height: 10px; background: var(--ph-cursor); }
+.fx-panel .nl-preview.is-side { opacity: .4; }
+/* Bottom line: the phrase tools, or EUCLID's controls over the last rows. */
+.fx-panel .phr-full .phr-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 26px; padding: 0 8px; border-top: 1px solid #44475a; color: var(--ph-title); font: 400 10px/1 'SPM8x Big Solid', monospace; }
+.fx-panel .phr-full .phr-tools { display: flex; align-items: center; gap: 6px; height: 100%; }
+.fx-panel .phr-full .phr-tools button { height: 100%; padding: 0 9px; border: 0; background: #1d1e27; color: var(--ph-text); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
+.fx-panel .phr-full .phr-tools button b { font-weight: 400; color: var(--ph-inst); }
+.fx-panel .phr-full .phr-tools button.on { background: var(--ph-inst); color: #050506; }
+.fx-panel .phr-full .phr-foot-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; font: 600 15px/1.2 'Barlow Condensed', sans-serif; color: var(--ph-step); }
+.fx-panel .euclid-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr 92px 72px; gap: 8px; padding: 8px; background: #050506; border-top: 2px solid var(--ph-title); }
+.fx-panel .euclid-panel button { min-height: 48px; padding: 0; border: 0; border-radius: 3px; background: #1d1e27; color: var(--ph-cursor); font: 400 20px/1 'SPM8x Big Solid', monospace; }
+.fx-panel .euclid-panel button:disabled { color: var(--ph-empty); }
+.fx-panel .euclid-slide { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 3px; min-width: 0; }
+.fx-panel .euclid-value { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 9px; overflow: hidden; border-radius: 3px; background: #15161c; touch-action: none; cursor: ew-resize; }
+.fx-panel .euclid-panel, .fx-panel .euclid-panel *, .fx-panel .phr-title * { text-shadow: none; }
+.fx-panel .euclid-value > * { position: relative; }
+.fx-panel .euclid-value > i { position: absolute; left: 0; top: 0; bottom: 0; background: #343148; border-bottom: 5px solid var(--ph-inst); }
+.fx-panel .euclid-value span { font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-title); }
+.fx-panel .euclid-value b { margin-left: auto; font: 400 30px/1 'SPM8x Big Beam', monospace; color: var(--ph-vol); }
+.fx-panel .euclid-pad .euclid-value { cursor: default; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-content: center; }
+.fx-panel .euclid-pad .euclid-value span { grid-column: 1 / 3; }
+.fx-panel .euclid-pad .euclid-value b { margin: 0; font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-inst); }
+.fx-panel .euclid-pad .euclid-value em { align-self: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 14px/1 'Barlow Condensed', sans-serif; color: var(--ph-text); }
+.fx-panel .euclid-panel .euclid-key { font-size: 10px; color: var(--ph-text); }
+.fx-panel .euclid-panel .euclid-key.is-apply { background: var(--ph-early); color: #050506; }
+@media (orientation: portrait) {
+  .fx-panel .euclid-panel { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .fx-panel .euclid-panel > .euclid-slide { grid-column: span 2; }
+  .fx-panel .euclid-panel > .euclid-pad { grid-column: span 4; }
+  .fx-panel .euclid-panel > .euclid-key { order: 1; }
+  .fx-panel .euclid-panel > .euclid-slide:not(.euclid-pad) { order: 2; }
+  .fx-panel .nudge-lane { height: 42px; }
+  .fx-panel .nl-track { height: 26px; }
+  .fx-panel :is(.phr-field, .phr-title select, .phr-title button) { height: 34px; }
+  .fx-panel .phr-full .phr-foot { height: 36px; }
+}

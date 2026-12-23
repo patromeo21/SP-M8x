@@ -905,8 +905,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
                 queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             )}
-            renderPhraseFull={() => (
-              <PhraseTableEditor look="lcd-full" slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
+            renderPhraseFull={(openEuclid) => (
+              <PhraseTableEditor look="lcd-full" openEuclid={openEuclid} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
                 queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />

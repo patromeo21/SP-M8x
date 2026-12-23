@@ -1,8 +1,9 @@
 /**
- * PHRASE overlay (CSS step 3b, owner 2026-12-20, option A): the kept v5 phrase screen over the LED,
- * jog, bays and T1-T8 strip, with the LCD, effects and pads left visible and live. The screen is the
+ * PHRASE overlay (CSS step 3b, owner 2026-12-20, option A). Landscape: over the LED, jog, bays and
+ * T1-T8 strip, with the LCD, effects and pads left live. Portrait (step 4e, owner 2026-12-23): in the
+ * EFFECTS bay's place, so no key is covered; HOLD · FX brings the effects back over it. The screen is the
  * real phrase editor in the locked LCD look (every step in one scroll); the column holds CLOSE,
- * FOLLOW, ⤢ (the full view) and the scroll slider. Portrait covers the bays and the strip.
+ * FOLLOW, ⤢ (the full view) and the scroll slider.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { projectController } from '../project/projectController';
@@ -29,17 +30,22 @@ export function PhraseOverlay({ body, portrait, onClose, onExpand }: {
   const [follow, setFollow] = useState(true);
   const [thumb, setThumb] = useState({ top: 0, height: 40, label: '00–07' });
 
-  // Cover the LED / jog, the bays and the strip (landscape), or the bays and the strip (portrait).
+  // Cover the LED / jog, the bays and the strip (landscape), or the EFFECTS bay's spot (portrait).
   useLayoutEffect(() => {
     const chassis = root.current?.closest('.chassis');
     if (!(chassis instanceof HTMLElement)) return;
     const get = (selector: string) => chassis.querySelector(selector);
-    const section = get('.top-section'), center = get('.top-center'), right = get('.top-right'), strip = get('.strip');
-    if (!(section instanceof HTMLElement && center instanceof HTMLElement && right instanceof HTMLElement && strip instanceof HTMLElement)) return;
-    const left = portrait ? right.offsetLeft : center.offsetLeft;
-    const top = portrait ? right.offsetTop : section.offsetTop;
+    const section = get('.top-section'), center = get('.top-center'), right = get('.top-right'), strip = get('.strip'), fxSpot = get('.fx-spot');
+    if (!(section instanceof HTMLElement && center instanceof HTMLElement && right instanceof HTMLElement && strip instanceof HTMLElement && fxSpot instanceof HTMLElement)) return;
+    if (portrait) {
+      setBox({ left: fxSpot.offsetLeft, top: fxSpot.offsetTop, right: chassis.offsetWidth - (fxSpot.offsetLeft + fxSpot.offsetWidth), height: fxSpot.offsetHeight });
+      setSide(null);
+      return;
+    }
+    const left = center.offsetLeft;
+    const top = section.offsetTop;
     setBox({ left, top, right: chassis.offsetWidth - (right.offsetLeft + right.offsetWidth), height: strip.offsetTop + strip.offsetHeight - top });
-    setSide(portrait ? null : { left: strip.offsetLeft, top: strip.offsetTop, width: left - strip.offsetLeft - 8, height: strip.offsetHeight });
+    setSide({ left: strip.offsetLeft, top: strip.offsetTop, width: left - strip.offsetLeft - 8, height: strip.offsetHeight });
   }, [portrait]);
 
   const scroller = () => screen.current?.querySelector('.phrase-grid-scroll');

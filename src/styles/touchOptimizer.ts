@@ -61,6 +61,14 @@ export function applyTouchOptimizations(): void {
     if (event.cancelable) event.preventDefault();
   };
   document.addEventListener('touchmove', preventPerformanceGesture, { passive: false });
+  // Holding a pad or a hold key must never start the iPad's text selection ("Create link", 2026-12-23).
+  // These keys work on pointer events, so stopping the touch's default costs them nothing.
+  const preventHoldSelection = (event: TouchEvent) => {
+    const target = event.target;
+    if (!(target instanceof Element) || !target.closest('.fx-key, .jog-dial, .lcd-main canvas, [data-performance-touch]')) return;
+    if (event.cancelable) event.preventDefault();
+  };
+  document.addEventListener('touchstart', preventHoldSelection, { passive: false });
   const preventCallout = (event: Event) => {
     const target = event.target;
     if (!(target instanceof Element) || !target.closest('.app-shell')) return;
