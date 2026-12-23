@@ -259,9 +259,28 @@ export function MainPanel(props: PanelControls) {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const endDelete = () => { setDeletePicking(false); setDeletePicked([]); setDeleteWarn(false); };
   const pressDelete = () => {
+    setCopyFrom(null);
     if (!deletePicking) { setDeletePicking(true); setDeletePicked([]); setMessage('PICK PADS'); return; }
     if (deletePicked.length === 0) { endDelete(); return; }
     setDeleteWarn(true);
+  };
+  // COPY (owner 2026-12-23): tap COPY, then each empty pad to paste on, in any bank; tap COPY again to finish.
+  // A loaded pad is refused, so a copy can never replace a sample.
+  const [copyFrom, setCopyFrom] = useState<string | null>(null);
+  const pressCopy = () => {
+    if (copyFrom) { setCopyFrom(null); setMessage('COPY END'); return; }
+    if (!padBank.selectedPad.sampleKey) { setMessage('EMPTY PAD'); return; }
+    endDelete();
+    setCopyFrom(padBank.selectedPad.id);
+    setMessage('PICK PADS');
+  };
+  const pasteTo = (padId: string) => {
+    if (!copyFrom) return;
+    if (padId === copyFrom) { setCopyFrom(null); setMessage('COPY END'); return; }
+    if (padBank.slots[padId]?.sampleKey) { setMessage(`${padId} FULL`); return; }
+    padBank.copyPad(copyFrom, padId)
+      .then(() => { projectController.copyPadSound(copyFrom, padId); setMessage(`${copyFrom}>${padId}`); })
+      .catch(() => setMessage('COPY FAIL'));
   };
   const holdTimer = useRef<number | null>(null);
   const patternIndex = projectController.getState().settings.activePatternIndex;
@@ -390,15 +409,20 @@ export function MainPanel(props: PanelControls) {
     window.setTimeout(() => setTapLit(false), 90);
   };
 
+  const copyKey = (
+    <button type="button" className={`btn copy-key ${copyFrom ? 'active' : ''}`} aria-pressed={copyFrom !== null}
+      aria-label={copyFrom ? `Copying ${copyFrom}: tap empty pads, then here to finish` : `Copy pad ${pad.id}`} onClick={pressCopy}>COPY{copyFrom ? <><br />{copyFrom}</> : null}</button>
+  );
   const padGrid = (
     <PadBankManager look="panel" slots={padBank.slots} activeBank={padBank.activeBank} selectedPadId={padBank.selectedPadId}
       padPlayMode={padBank.padPlayMode} chromaticRootOffset={padBank.chromaticRootOffset}
       setPadPlayMode={sli.handleSetPadPlayMode} setChromaticRootOffset={padBank.setChromaticRootOffset}
       triggerPad={sli.handleTriggerPad} deletePads={padBank.deletePads} copyPad={padBank.copyPad}
       storageReady={padBank.storageReady} updatePad={padBank.updatePad}
-      sliActive={sliShown} setSliActive={sli.handleSetSliActive}
+      sliActive={sliShown && !copyFrom} setSliActive={sli.handleSetSliActive}
       sliceNotes={sli.selectedPadSliceNotes} setSliceNotes={sli.setSliceNotes}
       slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad}
+      copyPick={copyFrom ? { source: copyFrom, onPaste: pasteTo } : undefined}
       deletePick={deletePicking ? {
         selected: deletePicked,
         onToggle: (padId) => setDeletePicked((list) => list.includes(padId) ? list.filter((id) => id !== padId) : [...list, padId]),
@@ -407,7 +431,7 @@ export function MainPanel(props: PanelControls) {
 
   const goToPage = (page: MenuPage) => { setPhraseFull(false); openMenu(page); };
   const soundBay = (
-    <SoundBay padId={pad.id} padName={pad.name} page={soundPage} onPage={setSoundPage}
+    <SoundBay padId={pad.id} padName={pad.name} pitch={pad.pitch} onPitch={(pitch) => padBank.updatePad(pad.id, { pitch })} page={soundPage} onPage={setSoundPage}
       onTable={() => goToPage('table')} onSampler={() => goToPage('sampler')} />
   );
   const soundAtFx = soundOpen && phraseOpen && !portrait;
@@ -500,7 +524,7 @@ export function MainPanel(props: PanelControls) {
                   <button type="button" className={`btn pink ${pad.triggerMode === 'one-shot' ? 'active' : ''}`} onClick={() => setTrigger('one-shot')}>1-SHOT</button>
                   <button type="button" className={`btn pink ${pad.triggerMode === 'gate' ? 'active' : ''}`} onClick={() => setTrigger('gate')}>GATE</button>
                   <button type="button" className={`btn pink ${pad.triggerMode === 'legato' ? 'active' : ''}`} onClick={() => setTrigger('legato')}>LEGATO</button>
-                  {slots(1, 'chrom')}
+                  {copyKey}
                   <button type="button" className={`btn red ${mode === 'chop' ? 'active' : ''}`} onClick={chop}>CHOP</button>
                 </div>
               </div>
@@ -565,11 +589,11 @@ export function MainPanel(props: PanelControls) {
           onExit={() => { setMenuPage(null); setPhraseFull(false); }}
           title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false}
           body={menuPage ? props.renderMenuPage(menuPage) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(euclidFirst)}</div>}
-          ledValue={ledBpm(bpm)} ledLabel="BPM" playing={props.playing} onPlayStop={props.onPlayStop}
+          ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : 'BPM'} playing={props.playing} onPlayStop={props.onPlayStop}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
           velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}
-          snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid}
+          snapLit={snapLit} onSnapDown={snapDown} onSnapUp={snapUp} pads={padGrid} copyKey={copyKey}
           canUndo={props.canUndo} onUndo={props.onUndo}
           sound={soundBay} soundOpen={menuSound} onSound={() => setMenuSound((open) => !open)}
           onMenu={menuPage ? undefined : () => goToPage(lastMenuPage.current)}

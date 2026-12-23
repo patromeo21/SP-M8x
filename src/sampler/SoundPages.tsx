@@ -42,12 +42,15 @@ function formatPan(pan: number): string {
   return `${pan < 0 ? 'L' : 'R'}${amount}`;
 }
 
-export function SoundPages({ page, padId, targets, look = 'ring' }: {
+export function SoundPages({ page, padId, targets, look = 'ring', pitch, onPitch }: {
   page: SoundPage;
   padId: string;
   targets: readonly string[];
   /** 'cap': the panel's knobs; 'ring': SAMPLER's. */
   look?: 'ring' | 'cap';
+  /** The pad's pitch in semitones (its sample setting, so the pad bank saves it); left out = no knob. */
+  pitch?: number;
+  onPitch?: (semitones: number) => void;
 }) {
   const [, setRevision] = useState(0);
   useEffect(() => projectController.subscribe(() => setRevision((revision) => revision + 1)), []);
@@ -82,6 +85,11 @@ export function SoundPages({ page, padId, targets, look = 'ring' }: {
             format={(v) => `${Math.round(v * 100)}%`} toText={(v) => String(Math.round(v * 100))} fromText={percentText}
             onChange={(value) => audioEngine.setTrackVolume(track, value)}
             onEnd={(value) => { projectController.setTrackVolume(track, value); audioEngine.setTrackVolume(track, value); }} />
+          {onPitch && (
+            <Knob look={look} label="PITCH" ariaLabel="Selected pad pitch in semitones" value={pitch ?? 0} min={-24} max={24} step={1} neutral={0}
+              format={(v) => `${v > 0 ? '+' : ''}${v} st`} toText={(v) => String(v)} fromText={numberText}
+              onChange={() => undefined} onEnd={(value) => onPitch(Math.round(value))} />
+          )}
           <Knob look={look} label="FINE" ariaLabel="Selected instrument fine tune in cents" value={instrument?.fineTune ?? 0}
             min={-FINE_TUNE_LIMIT_CENTS} max={FINE_TUNE_LIMIT_CENTS} step={1} neutral={0}
             format={(v) => `${v > 0 ? '+' : ''}${v}c`} toText={(v) => String(v)} fromText={numberText}

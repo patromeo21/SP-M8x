@@ -7,6 +7,7 @@
 import { useState, type ReactNode } from 'react';
 import type { BankId } from '../project/projectController';
 import { BANKS } from '../sampler/usePadBank';
+import { MixStrip } from './MixStrip';
 import { HoldLatchKey } from '../components/HoldLatchKey';
 import { PlayMark } from '../components/PlayMark';
 import { usePerformanceMutes } from '../components/MuteSolo';
@@ -42,6 +43,8 @@ export interface MenuFrameProps {
   onSnapUp: () => void;
   /** The pads, shown while HOLD · PADS is held (or latched). */
   pads: ReactNode;
+  /** COPY (4i), beside the bank keys. */
+  copyKey: ReactNode;
   /** SOUND (step 4e): the current pad's sound knobs, opened over the page. */
   sound: ReactNode;
   soundOpen: boolean;
@@ -69,6 +72,7 @@ export interface MenuFrameProps {
 export function MenuFrame(props: MenuFrameProps) {
   const mutes = usePerformanceMutes();
   const [padsShown, setPadsShown] = useState(false);
+  const [mixShown, setMixShown] = useState(false);
   let n = 0;
   return (
     <div className="menu open" role="dialog" aria-label={props.title ?? `Menu: ${NAMES[props.page]}`}>
@@ -77,6 +81,7 @@ export function MenuFrame(props: MenuFrameProps) {
           ? <span className="crumb">{props.title.split(' › ')[0]} › <span>{props.title.split(' › ')[1] ?? ''}</span></span>
           : <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>}
         {props.onMenu && <button type="button" className="btn" onClick={props.onMenu}>MENU</button>}
+        {props.onMenu && <button type="button" className={`btn icy ${mixShown ? 'active' : ''}`} aria-pressed={mixShown} aria-label="Quick mix: track levels and mutes" onClick={() => setMixShown((shown) => !shown)}>MIX</button>}
         <span className="mstat" aria-label="Tracks playing">
           {Array.from({ length: 8 }, (_, track) => {
             const on = !trackIsOn(mutes, 'mute', track) && !isTrackSoloedOut(mutes, track);
@@ -126,6 +131,7 @@ export function MenuFrame(props: MenuFrameProps) {
           onPointerDown={props.onSnapDown} onPointerUp={props.onSnapUp}>SNAP</button>
         <HoldLatchKey label="HOLD · PADS" name="Pads" shown={padsShown} onShow={setPadsShown} />
       </footer>
+      {props.onMenu && mixShown && <MixStrip />}
       {props.soundOpen && <div className={`soundpop ${padsShown ? 'with-pads' : ''}`}>{props.sound}</div>}
       {padsShown && (
         <div className="padpop show">
@@ -134,6 +140,7 @@ export function MenuFrame(props: MenuFrameProps) {
               <button key={bank} type="button" className={`btn icy ${props.activeBank === bank ? 'active' : ''}`}
                 aria-pressed={props.activeBank === bank} aria-label={`Bank ${bank}`} onClick={() => props.onBank(bank)}>{bank}</button>
             ))}
+            {props.copyKey}
           </div>
           {props.pads}
         </div>

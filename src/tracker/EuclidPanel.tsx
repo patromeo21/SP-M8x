@@ -7,8 +7,8 @@ import { useRef } from 'react';
 import { DoubleTap } from '../components/dragEngine';
 import { toHex } from '../components/hex';
 
-function EuclidSlide({ label, value, min, max, neutral, onChange }: {
-  label: string; value: number; min: number; max: number; neutral: number; onChange: (value: number) => void;
+function EuclidSlide({ label, value, min, max, neutral, format = (shown) => toHex(shown, 1), onChange }: {
+  label: string; value: number; format?: (value: number) => string; min: number; max: number; neutral: number; onChange: (value: number) => void;
 }) {
   const tap = useRef(new DoubleTap());
   const drag = useRef<{ id: number; x: number; value: number; moved: boolean } | null>(null);
@@ -17,7 +17,7 @@ function EuclidSlide({ label, value, min, max, neutral, onChange }: {
   return (
     <div className="euclid-slide">
       <button type="button" aria-label={`EUCLID ${label.toLowerCase()} down`} disabled={value <= min} onClick={() => onChange(clamp(value - 1))}>&lt;</button>
-      <div className="euclid-value" role="slider" tabIndex={0} aria-label={`EUCLID ${label.toLowerCase()}`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={toHex(value)}
+      <div className="euclid-value" role="slider" tabIndex={0} aria-label={`EUCLID ${label.toLowerCase()}`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={format(value)}
         data-performance-touch
         onKeyDown={(event) => {
           const step = event.key === 'ArrowUp' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowDown' || event.key === 'ArrowLeft' ? -1 : 0;
@@ -44,7 +44,7 @@ function EuclidSlide({ label, value, min, max, neutral, onChange }: {
           if (tap.current.release(event.clientX, event.clientY, event.timeStamp)) onChange(clamp(neutral));
         }}
         onPointerCancel={() => { drag.current = null; }}>
-        <i style={{ width: `${share * 100}%` }} /><span>{label}</span><b>{toHex(value)}</b>
+        <i style={{ width: `${share * 100}%` }} /><span>{label}</span><b>{format(value)}</b>
       </div>
       <button type="button" aria-label={`EUCLID ${label.toLowerCase()} up`} disabled={value >= max} onClick={() => onChange(clamp(value + 1))}>&gt;</button>
     </div>
@@ -65,7 +65,8 @@ export function EuclidPanel({ padId, padName, trackIndex, length, steps, hits, r
         <div className="euclid-value" aria-live="polite"><span>EUCLID PAD</span><b>{padId}</b><em>{padName}</em></div>
         <button type="button" aria-label="Next loaded pad" onClick={() => onPad(1)}>&gt;</button>
       </div>
-      <EuclidSlide label="STEPS" value={steps} min={1} max={length} neutral={Math.min(16, length)} onChange={onSteps} />
+      {/* Read like the step lane (owner 2026-12-23): STEPS = the last step it runs to (F = the whole 16), ROT = the step the first hit lands on; HITS is a count. */}
+      <EuclidSlide label="STEPS" format={(count) => toHex(count - 1, 1)} value={steps} min={1} max={length} neutral={Math.min(16, length)} onChange={onSteps} />
       <EuclidSlide label="HITS" value={hits} min={0} max={steps} neutral={Math.min(4, steps)} onChange={onHits} />
       <EuclidSlide label="ROT" value={rot} min={0} max={Math.max(0, steps - 1)} neutral={0} onChange={onRot} />
       <button type="button" className="euclid-key is-apply" disabled={busy} aria-label={`Write these hits for pad ${padId} on track ${trackIndex + 1}`} onClick={onApply}>APPLY T{trackIndex + 1}</button>

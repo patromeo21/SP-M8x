@@ -4,9 +4,11 @@
  */
 import { SOUND_PAGES, SOUND_PAGE_NAMES, SoundPages, type SoundPage } from '../sampler/SoundPages';
 
-export function SoundBay({ padId, padName, page, onPage, onTable, onSampler }: {
+export function SoundBay({ padId, padName, pitch, onPitch, page, onPage, onTable, onSampler }: {
   padId: string;
   padName: string;
+  pitch: number;
+  onPitch: (semitones: number) => void;
   page: SoundPage;
   onPage: (page: SoundPage) => void;
   onTable: () => void;
@@ -25,7 +27,7 @@ export function SoundBay({ padId, padName, page, onPage, onTable, onSampler }: {
         <button type="button" className="btn" aria-label={`Table of pad ${padId}`} onClick={onTable}>TABLE ▸</button>
         <button type="button" className="btn" aria-label={`Sampler page of pad ${padId}`} onClick={onSampler}>SAMPLER ▸</button>
       </div>
-      <div className="sound-body"><SoundPages page={page} padId={padId} targets={[padId]} look="cap" /></div>
+      <div className="sound-body"><SoundPages page={page} padId={padId} targets={[padId]} look="cap" pitch={pitch} onPitch={onPitch} /></div>
     </section>
   );
 }

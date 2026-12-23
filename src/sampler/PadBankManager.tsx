@@ -28,6 +28,8 @@ export interface PadBankManagerProps {
   deletePads: PadBankApi['deletePads'];
   /** Panel DELETE key (3e): while set, a pad press picks or unpicks the pad instead of playing it. */
   deletePick?: { selected: readonly string[]; onToggle: (padId: string) => void };
+  /** Panel COPY key (4i): while set, a pad press pastes on that pad instead of playing it. */
+  copyPick?: { source: string; onPaste: (padId: string) => void };
   copyPad: PadBankApi['copyPad'];
   storageReady: boolean;
   updatePad: PadBankApi['updatePad'];
@@ -72,7 +74,7 @@ const clampPitchSemitones = (pitch: number): number =>
 
 export const PadBankManager: React.FC<PadBankManagerProps> = ({
   slots, activeBank, selectedPadId, padPlayMode, chromaticRootOffset,
-  setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad, deletePick,
+  setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad, deletePick, copyPick,
   storageReady, updatePad, sliActive, setSliActive, sidechainSourcePad = null, onClearPad, onCropPad,
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
@@ -204,6 +206,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     const copied: string[] = [];
     for (const destId of targets) {
       await Promise.resolve(copyPad(sourceId, destId));
+      projectController.copyPadSound(sourceId, destId);
       copied.push(destId);
     }
     setCopySourcePadId(null);
@@ -344,7 +347,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   /** One pad's touch handlers (play, MUTE / SOLO modes, erase, edit modes), shared by both looks. */
   const padHandlers = (padId: string, padIndex: number) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (deletePick) return;
+      if (deletePick || copyPick) return;
       if (perfMode) {
         releasePadPointer(event.pointerId);
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -376,6 +379,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       releasePadHold();
     },
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (copyPick) { copyPick.onPaste(padId); return; }
       if (deletePick) { deletePick.onToggle(padId); return; }
       if (perfMode) {
         // Keyboard press in a MUTE / SOLO mode: toggle (pointer presses are handled on down).
@@ -388,7 +392,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   });
 
   // A pad that acts on the press itself; the pick / erase / copy modes wait for the click instead.
-  const pressPlays = !deletePick && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld;
+  const pressPlays = !deletePick && !copyPick && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld;
   if (look === 'panel') {
     // v5 / MPC order: 13-16 on top, 1-4 at the bottom; rows alternate pink / blue from the top.
     const panelOrder = [13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4];
@@ -406,6 +410,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
               Math.floor(position / 4) % 2 === 0 ? 'theme-pink' : 'theme-blue',
               padId === selectedPadId ? 'is-selected' : '',
               deletePick?.selected.includes(padId) ? 'is-del' : '',
+              copyPick?.source === padId ? 'is-copy' : '',
               sliView ? (padSlice === null ? 'is-off' : padSlice === soundingSlice ? 'is-sounding' : '') : hasSample ? '' : 'is-empty',
               padMuted ? 'is-muted' : padSoloed ? 'is-soloed' : isPadSoloedOut(mutes, padId) ? 'is-out' : '',
             ].filter(Boolean).join(' ');

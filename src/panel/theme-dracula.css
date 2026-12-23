@@ -210,3 +210,33 @@
 .fx-panel .track-pick > div { display: grid; grid-template-columns: 34px 44px 34px; align-items: center; }
 .fx-panel .track-pick .btn { min-height: 38px; padding: 0; font-size: 15px; }
 .fx-panel .track-pick b { text-align: center; font-size: 15px; color: #f1fa8c; }
+
+/* ===== CSS step 4i (owner 2026-12-23): MIX over the phrase title lines, PITCH and COPY on the panel ===== */
+.fx-panel .mix-strip { position: absolute; left: 17px; right: 17px; top: 70px; z-index: 43; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; height: 56px; padding: 5px;
+  background: #282a36; border: 1.5px solid #bd93f9; border-radius: 6px; box-shadow: 0 8px 18px rgba(0,0,0,.55); }
+.fx-panel .mix-track { display: grid; grid-template-columns: minmax(0, 1fr) 30px; gap: 3px; min-width: 0; }
+.fx-panel .mix-track .mk { min-height: 0; padding: 0; font-size: 12px; }
+.fx-panel .mix-track .mk.active { background: linear-gradient(180deg, #ffc98a, #ffb86c); color: #15161c; }
+.fx-panel .mix-fader { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; padding: 0 5px; overflow: hidden; border-radius: 4px; background: #050506; color: #f8f8f2; touch-action: none; cursor: ew-resize; }
+.fx-panel .mix-fader > * { position: relative; }
+.fx-panel .mix-fader i { position: absolute; left: 0; top: 0; bottom: 0; background: #343148; border-bottom: 5px solid #50fa7b; }
+.fx-panel .mix-fader b { font-size: 15px; color: #bd93f9; }
+.fx-panel .mix-fader span { font: 700 13px/1 var(--font-lcd); }
+.fx-panel .mix-track.on .mix-fader { box-shadow: 0 0 0 2px #f1fa8c; }
+.fx-panel .mix-track.is-silent .mix-fader { opacity: .45; }
+@media (orientation: portrait) {
+  .fx-panel .mix-strip { height: 111px; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: 1fr 1fr; }
+}
+.fx-panel .sound-bay .sound-knobs { gap: 2px; }
+.fx-panel .sound-bay .knob-unit { min-width: 48px; }
+/* EUCLID shows its hits in the step lane, so MIX moves down over the scrolled steps while it is open. */
+.fx-panel .menu:has(.euclid-panel) .mix-strip { top: auto; bottom: 154px; }
+@media (orientation: portrait) { .fx-panel .menu:has(.euclid-panel) .mix-strip { bottom: 212px; } }
+.fx-panel .chassis .sp-pad.is-copy { box-shadow: 0 0 0 2px #50fa7b, 0 0 12px rgba(80,250,123,.6); }
+.fx-panel .padpop .pop-banks { grid-template-columns: repeat(4, 1fr) 1.4fr; }
+.fx-panel .copy-key { line-height: 1.05; }
+.fx-panel .copy-key.active { background: linear-gradient(180deg, #7dfc9c, #50fa7b); color: #15161c; }
+@container (min-height: 165px) {
+  .fx-panel .sound-bay .sound-body > .sound-knobs .knob-cap { width: 48px; height: 48px; }
+  .fx-panel .sound-bay .sound-body > .sound-knobs .knob-cap::before { width: 34px; height: 34px; }
+}

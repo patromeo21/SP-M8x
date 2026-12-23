@@ -1282,6 +1282,21 @@ class ProjectController {
     this.notify();
   }
 
+  /** COPY (owner 2026-12-23): the new pad starts with the source's whole sound, as its own from then on. */
+  public copyPadSound(sourceId: string, targetId: string): void {
+    this.assertWritable();
+    const map = this.state.sampler.padInstruments;
+    const own = padIdToInstrumentId(targetId);
+    if (own === null || !(sourceId in map) || !(targetId in map)) throw new Error('Invalid pad ID.');
+    const copy = structuredClone(this.state.sampler.instruments[map[sourceId]]);
+    this.state.sampler.instruments[own] = { ...copy, id: own, name: this.state.sampler.instruments[own].name };
+    map[targetId] = own;
+    // Its choke group and voices come too; its track stays its own.
+    const { chokeGroup, isPolyphonic } = this.state.sampler.pads[sourceId];
+    this.state.sampler.pads[targetId] = { ...this.state.sampler.pads[targetId], chokeGroup, isPolyphonic };
+    this.notify();
+  }
+
   /**
    * Deleting a pad's sample gives a fresh pad, SP-style (decision 2026-12-07): its whole sound goes back to
    * defaults, its link ends, and its hits are removed from every pattern. Pads linked to it keep the sound
