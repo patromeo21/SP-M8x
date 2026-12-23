@@ -14,7 +14,7 @@ test('pad pointer releases its own voice without a second click trigger', async 
     useMemo(value) { return value(); },
     useEffect(effect) { effects.push(effect); },
   };
-  const controller = { getLiveEraseState: () => ({ isPadHeld: false }) };
+  const controller = { getLiveEraseState: () => ({ isPadHeld: false }), assignedPadTrack: () => null };
   const previousWindow = globalThis.window;
   const previousDocument = globalThis.document;
   globalThis.window = {

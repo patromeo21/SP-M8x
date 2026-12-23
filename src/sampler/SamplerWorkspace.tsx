@@ -179,11 +179,12 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
             <select
               aria-label="Selected pad target track"
               className="bg-zinc-950 text-zinc-300"
-              value={selectedPad?.targetTrack ?? 0}
-              onChange={(event) =>
-                projectController.setPadTargetTrack(selectedPadId, Number(event.target.value))
-              }
+              value={projectController.assignedPadTrack(selectedPadId) ?? 'auto'}
+              onChange={(event) => (event.target.value === 'auto'
+                ? projectController.setPadTrackAuto(selectedPadId)
+                : projectController.setPadTargetTrack(selectedPadId, Number(event.target.value)))}
             >
+              <option value="auto">AUTO</option>
               {Array.from({ length: 8 }, (_, index) => (
                 <option key={index} value={index}>
                   {index + 1}

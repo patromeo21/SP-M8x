@@ -125,8 +125,8 @@ export function MainLcd(props: MainLcdProps) {
       const state = projectController.getState();
       const patternIndex = state.settings.activePatternIndex;
       const pattern = state.tracker.patterns[patternIndex];
-      // Playing: the followed track. Stopped: the track the shown pad plays on.
-      const track = playing ? projectController.getSelectedTrackIndex() : state.sampler.pads[selectedPadId]?.targetTrack ?? projectController.getSelectedTrackIndex();
+      // The track on screen everywhere else too: a pad with a track of its own selects it when hit (4h).
+      const track = projectController.getSelectedTrackIndex();
       const steps = pattern?.tracks[track]?.steps;
 
       // Which pad: playing, the newest one on this track; stopped, the selected pad.

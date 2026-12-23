@@ -476,7 +476,7 @@ export function MainPanel(props: PanelControls) {
               <div className="bay">
                 <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
                 <div className="g3">
-                  <button type="button" className={`btn icy ${phraseOpen ? 'active' : ''}`} aria-pressed={phraseOpen} onClick={togglePhrase}>PHRASE</button>
+                  <button type="button" className="btn icy" aria-label="Full phrase view" onClick={() => openFull(false)}>PHRASE</button>
                   <button type="button" data-performance-touch className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
                     onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>

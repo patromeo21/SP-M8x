@@ -17,6 +17,7 @@ import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { generateEuclideanSteps } from './euclideanGenerator';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { EuclidPanel } from './EuclidPanel';
+import { LightSelect } from './LightSelect';
 import { NudgeLane, type LaneHit } from './NudgeLane';
 import { usePhraseCursor } from './usePhraseCursor';
 import { defaultPatternSeed } from './variation';
@@ -293,8 +294,8 @@ export function PhraseTableEditor({
   const loadedIds = populatedPads.map((slot) => slot.id);
   const euclidPadId = [euclidPad, padInUse, focusedPadId, loadedIds[0]].find((id): id is string => Boolean(id && loadedIds.includes(id))) ?? null;
   // EUCLID opens on its pad's own track, and follows when the pad changes (owner 2026-12-23), as live pads
-  // record there. Pads that share a track stack as usual. The T keys can still choose another track after.
-  const euclidTrack = footPanel === 'euclid' && euclidPadId ? state.sampler.pads[euclidPadId]?.targetTrack ?? null : null;
+  // record there. A pad on AUTO (no track chosen) leaves the track on screen. Pads that share a track stack as usual. The T keys can still choose another track after.
+  const euclidTrack = footPanel === 'euclid' && euclidPadId ? projectController.assignedPadTrack(euclidPadId) : null;
   useEffect(() => {
     if (euclidTrack === null || euclidTrack === projectController.getSelectedTrackIndex()) return;
     projectController.setSelectedTrackIndex(euclidTrack);
@@ -533,8 +534,8 @@ function PhraseRows({
   // The cell touched last: > and < stand around it (step 4f).
   const [touched, setTouched] = useState<string | null>(null);
   const cursor = usePhraseCursor(lcd, focusedStepIndex, `${page} ${openStack ?? ''}`);
-  const cell = (id: string, select: React.ReactElement, pick: Omit<DragPickProps, 'children' | 'hold' | 'marked' | 'onTouch'>) =>
-    (lcd ? <DragPick {...pick} hold={allSteps} marked={touched === id} onTouch={() => setTouched(id)}>{select}</DragPick> : select);
+  const cell = (id: string, select: React.ReactElement<React.SelectHTMLAttributes<HTMLSelectElement>>, pick: Omit<DragPickProps, 'children' | 'hold' | 'marked' | 'onTouch'>) =>
+    (lcd ? <DragPick {...pick} hold={allSteps} marked={touched === id} onTouch={() => setTouched(id)}><LightSelect value={String(select.props.value ?? '')}>{select}</LightSelect></DragPick> : select);
   const firstLoadedPad = Object.values(slots).find((slot) => slot.sampleKey)?.id;
   const pads = Object.values(slots).filter((slot) => slot.sampleKey);
   const pageCount = pattern.length / 16;

@@ -123,6 +123,8 @@ export interface PadProjectData {
   isPolyphonic: boolean;
   fileName: string | null;
   targetTrack: number;
+  /** The owner chose this track (step 4h). Off = AUTO: the bank's first track, and the view stays put. */
+  trackSet?: boolean;
   chokeGroup: number | null;
   sliActive: boolean;
   /** SLICE NOTES (Stage 4.5b): phrase notes and the keyboard play slices, C-1 = slice 1. */
@@ -637,6 +639,9 @@ function migrateProject(state: ProjectState): boolean {
         }
         if (pad.sliceNotes !== undefined && typeof pad.sliceNotes !== 'boolean') {
           throw new Error(`Invalid SLICE NOTES state for ${id}.`);
+        }
+        if (pad.trackSet !== undefined && typeof pad.trackSet !== 'boolean') {
+          throw new Error(`Invalid track choice for ${id}.`);
         }
         if (pad.targetTrack === undefined) {
           pad.targetTrack = defaultTrackForBank(bank);
@@ -1731,7 +1736,25 @@ class ProjectController {
     if (!this.state.sampler.pads[padId]) throw new Error('Invalid pad ID.');
     if (!validTrack(track)) throw new Error('Invalid target track.');
     this.state.sampler.pads[padId].targetTrack = track;
+    this.state.sampler.pads[padId].trackSet = true;
     this.notify();
+  }
+
+  /** AUTO: back on the bank's first track, with no track of its own chosen. */
+  public setPadTrackAuto(padId: string): void {
+    this.assertWritable();
+    const pad = this.state.sampler.pads[padId];
+    if (!pad) throw new Error('Invalid pad ID.');
+    pad.targetTrack = defaultTrackForBank(pad.bank);
+    pad.trackSet = false;
+    this.notify();
+  }
+
+  /** The track chosen for a pad, or null on AUTO. A project from before AUTO counts a moved pad as chosen. */
+  public assignedPadTrack(padId: string): number | null {
+    const pad = this.state.sampler.pads[padId];
+    if (!pad) return null;
+    return pad.trackSet ?? pad.targetTrack !== defaultTrackForBank(pad.bank) ? pad.targetTrack : null;
   }
 
   public setPadVolume(padId: string, volume: number): void {

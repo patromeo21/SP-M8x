@@ -292,6 +292,9 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       return triggerPad(selectedPadId, undefined, 0, undefined, slice, false);
     }
     const targetPadId = canPlayActivePadSlices && selectedPadId ? selectedPadId : padId;
+    // A pad with a track of its own brings that track up, stopped or playing (owner 2026-12-23).
+    const ownTrack = projectController.assignedPadTrack(targetPadId);
+    if (ownTrack !== null) projectController.setSelectedTrackIndex(ownTrack);
     // SLI mode (Stage 4.5b): A1-D16 are slices 1-64, PAGE 2 is 65-128; pads past the last slice are silent.
     const resolvedSliceIndex = canPlayActivePadSlices ? padSliceNumber(padId, slicePage) ?? undefined : undefined;
     if (canPlayActivePadSlices && sliceIfPresent(resolvedSliceIndex, activeSliceCount) === null) return undefined;

@@ -11,6 +11,7 @@ import { projectController } from '../project/projectController';
 import { FINE_TUNE_LIMIT_CENTS, HIGHPASS_RANGE_HZ, LOWPASS_RANGE_HZ, instrumentLabel } from '../project/instruments';
 import { ModKnobs } from './ModKnobs';
 import { ModSlotsDrawer } from './ModSlotsDrawer';
+import { PadTrackPick } from './PadTrackPick';
 
 export type SoundPage = 'VOL' | 'ENV' | 'FLT' | 'MOD';
 export const SOUND_PAGES: readonly SoundPage[] = ['VOL', 'ENV', 'FLT', 'MOD'];
@@ -72,6 +73,7 @@ export function SoundPages({ page, padId, targets, look = 'ring' }: {
     <>
       {page === 'VOL' && (
         <div className="sound-knobs">
+          {look === 'cap' && <PadTrackPick padId={padId} />}
           <Knob look={look} label="PAD" ariaLabel="Selected pad volume" value={instrument?.volume ?? 1} min={0} max={1} step={0.01} neutral={1}
             format={(v) => `${Math.round(v * 100)}%`} toText={(v) => String(Math.round(v * 100))} fromText={percentText}
             onChange={(value) => { targets.forEach((id) => audioEngine.setPadVolume(id, value)); }}

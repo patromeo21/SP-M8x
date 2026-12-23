@@ -161,7 +161,6 @@ class AudioEngine {
   private masterGain: GainNode | null = null;
   private tubeWarmthGain: GainNode | null = null;
   private tubeWarmthPercent = 0;
-  private confirmedCtrl: [number, number, number] = [0, 0, 0];
   private metronomeOscillator: OscillatorNode | null = null;
   private metronomeGain: GainNode | null = null;
   private masterOutput: AudioNode | null = null;
@@ -340,18 +339,6 @@ class AudioEngine {
 
   public getTubeWarmth(): number {
     return this.tubeWarmthPercent;
-  }
-
-  public setConfirmedCtrl(values: [number, number, number]): void {
-    this.confirmedCtrl = [
-      Math.round(clamp(values[0], 0, 100)),
-      Math.round(clamp(values[1], 0, 100)),
-      Math.round(clamp(values[2], 0, 100)),
-    ];
-  }
-
-  public getConfirmedCtrl(): [number, number, number] {
-    return [...this.confirmedCtrl] as [number, number, number];
   }
 
   public getContext(): AudioContext | null {

@@ -76,16 +76,12 @@ function collectPatternPadIds(pattern: Pattern): string[] {
 
 export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'panel', activeStep = -1 }) => {
   const [currentTab, setCurrentTab] = useState<WorkspaceTab>(initialTab);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sidechainOpen, setSidechainOpen] = useState(false);
   // Stage 5: Silent setting (PLAY = heard on Silent, MIX = other apps keep playing), per device.
   const [silent, setSilent] = useState(silentMode.getMode());
   useEffect(() => silentMode.subscribe(setSilent), []);
-  const [stagedCtrl, setStagedCtrl] = useState<[number, number, number]>([0, 0, 0]);
-  const [confirmedCtrl, setConfirmedCtrl] = useState<[number, number, number]>(() => audioEngine.getConfirmedCtrl());
-  const [tubeWarmthStaged, setTubeWarmthStaged] = useState(() => audioEngine.getTubeWarmth());
-  const [tubeWarmthConfirmed, setTubeWarmthConfirmed] = useState(() => audioEngine.getTubeWarmth());
+  const [tubeWarmth, setTubeWarmth] = useState(() => audioEngine.getTubeWarmth());
   const padBank = usePadBank();
   const selectedPadContext: EditorProps['linkedPad'] = padBank.selectedPad ? {
     padId: padBank.selectedPadId,
@@ -721,23 +717,21 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     window.setTimeout(() => release(), 1500);
   }, [padBank.triggerPad]);
 
-  const setStagedCtrlValue = useCallback((index: 0 | 1 | 2, rawValue: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(rawValue)));
-    setStagedCtrl((prev) => {
-      const next: [number, number, number] = [...prev] as [number, number, number];
-      next[index] = clamped;
-      return next;
-    });
-  }, []);
+  const changeTubeWarmth = (percent: number) => {
+    audioEngine.setTubeWarmth(percent);
+    setTubeWarmth(audioEngine.getTubeWarmth());
+  };
 
-  const confirmStagedDrawerValues = useCallback(() => {
-    const nextCtrl: [number, number, number] = [...stagedCtrl] as [number, number, number];
-    const nextWarmth = Math.max(0, Math.min(100, Math.round(tubeWarmthStaged)));
-    audioEngine.setConfirmedCtrl(nextCtrl);
-    audioEngine.setTubeWarmth(nextWarmth);
-    setConfirmedCtrl(audioEngine.getConfirmedCtrl());
-    setTubeWarmthConfirmed(audioEngine.getTubeWarmth());
-  }, [stagedCtrl, tubeWarmthStaged]);
+  // MORE closes on any press outside it: another key, another screen, the panel itself (owner 2026-12-23).
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const close = (event: Event) => {
+      if (event.target instanceof Element && !event.target.closest('.pu-menu, .more-key')) setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', close, true);
+    document.addEventListener('click', close, true);
+    return () => { document.removeEventListener('pointerdown', close, true); document.removeEventListener('click', close, true); };
+  }, [moreOpen]);
 
   if (projectController.isReadOnly()) {
     return <main className="app-shell bg-black text-rose-300 p-6 font-mono" role="alert">PROJECT COULD NOT BE LOADED — EDITING DISABLED. EXISTING DATA WAS NOT OVERWRITTEN. CHECK BROWSER STORAGE AND RELOAD.</main>;
@@ -810,7 +804,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           <div className="pu-menu-row"><span className="pu-label">EDIT</span>
             <button type="button" className="pu-btn" onClick={handleRedo} disabled={!projectController.canRedo()}>REDO</button>
             <button type="button" className="pu-btn" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD {padBank.selectedPadId}</button>
-            <button type="button" className="pu-btn" aria-expanded={drawerOpen} onClick={() => { setMoreOpen(false); setDrawerOpen((o) => !o); }}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
           </div>
           <div className="pu-menu-row"><span className="pu-label">PROJECT</span>
             <button type="button" className="pu-btn" onClick={() => void exportBundle()} disabled={bundleBusy || !padBank.storageReady}>EXPORT .SP8</button>
@@ -818,6 +811,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             <button type="button" className="pu-btn" aria-pressed={silent === 'play'}
               title={silent === 'play' ? 'Heard on Silent; other apps pause' : 'Other apps keep playing; Silent mutes SP-M8x'}
               onClick={() => silentMode.setMode(silent === 'play' ? 'mix' : 'play')}>SILENT: {silent === 'play' ? 'PLAY' : 'MIX'}</button>
+          </div>
+          <div className="pu-menu-row"><span className="pu-label">MASTER</span>
+            <label className="pu-read">TUBE WARMTH
+              <NeutralRange aria-label="Tube warmth" min={0} max={100} step={1} value={tubeWarmth} className="w-20"
+                onNeutral={() => changeTubeWarmth(0)} onChange={(e) => changeTubeWarmth(Number(e.target.value))} />
+              {tubeWarmth}%
+            </label>
           </div>
           <div className="pu-menu-row"><span className="pu-label">REC</span>
             <button type="button" aria-pressed={calibrating} disabled={calibrating} onClick={() => { setMoreOpen(false); void startCalibration(); }}
@@ -854,7 +854,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           ))}
         </nav>
         <div className="app-header-actions flex flex-wrap items-center gap-1">
-          <button type="button" className="transport-control" aria-expanded={drawerOpen} aria-label="Toggle FX and menu drawer" onClick={() => setDrawerOpen((o) => !o)}>{drawerOpen ? 'CLOSE DRAWER' : 'DRAWER'}</button>
           <button type="button" className="transport-control" onClick={handleUndo} disabled={!projectController.canUndo()} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">UNDO</button>
           <button type="button" className="transport-control" onClick={handleRedo} disabled={!projectController.canRedo()} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">REDO</button>
           {/* SNAPSHOT / REVERT (step 9): one slot for this session; REVERT is one undo step. */}
@@ -924,24 +923,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
             {viewFor(currentTab === 'song' ? 'song' : 'mixer')}
           </section>
-        )}
-        {drawerOpen && (
-          <aside aria-label="FX and menu drawer" className="spm8x-popout-drawer">
-            <div><strong>FX / MENU DRAWER</strong><button type="button" onClick={() => setDrawerOpen(false)}>HIDE</button></div>
-            <div>
-              {([0, 1, 2] as const).map((idx) => (
-                <label key={idx}>CTRL {idx + 1} (STAGED {stagedCtrl[idx]} / LIVE {confirmedCtrl[idx]})
-                  <NeutralRange min={0} max={100} step={1} value={stagedCtrl[idx]} onNeutral={() => setStagedCtrlValue(idx, 0)} onChange={(e) => setStagedCtrlValue(idx, Number(e.target.value))} />
-                </label>
-              ))}
-            </div>
-            <div>
-              <label>TUBE AMP WARMTH (STAGED {tubeWarmthStaged} / LIVE {tubeWarmthConfirmed})
-                <NeutralRange min={0} max={100} step={1} value={tubeWarmthStaged} onNeutral={() => setTubeWarmthStaged(0)} onChange={(e) => setTubeWarmthStaged(Math.max(0, Math.min(100, Number(e.target.value))))} />
-              </label>
-            </div>
-            <div><span>MASTER BUS CHAIN: GLUE -&gt; TAPE -&gt; LIMITER -&gt; SAFETY</span><button type="button" onClick={confirmStagedDrawerValues}>CONFIRM STAGED</button></div>
-          </aside>
         )}
       </main>
       <footer className="flex items-center justify-between px-4 py-2 bg-[var(--bg-canvas)] border-t border-[var(--border-grid)] text-[10px] text-zinc-400 shrink-0">

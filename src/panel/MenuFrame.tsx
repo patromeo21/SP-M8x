@@ -84,7 +84,7 @@ export function MenuFrame(props: MenuFrameProps) {
           })}
         </span>
         <div className="mled" aria-label={`${props.ledLabel} ${props.ledValue}`}><b>{props.ledValue}</b><span>{props.ledLabel}</span></div>
-        <button type="button" className={`btn ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
+        <button type="button" className={`btn more-key ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
         <button type="button" className="btn red" onClick={props.onExit}>EXIT</button>
       </header>
       {props.notice && <div className="menu-notice" role="alert">{props.notice}</div>}
