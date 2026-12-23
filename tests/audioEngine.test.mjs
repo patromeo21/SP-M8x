@@ -102,6 +102,7 @@ test('preallocated voices reset FX without stopping dry audio and steal the olde
     .replace("'./normalize'", `'${normalizeUrl}'`)
     .replace("'./modulation'", `'${modulationUrl}'`)
     .replace("'./performanceMutes'", `'${asModuleUrl(await compile('../src/audio/performanceMutes.ts'))}'`)
+    .replace("'./trackMeters'", `'${asModuleUrl(await compile('../src/audio/trackMeters.ts'))}'`)
     .replace("'./voiceColour'", `'${asModuleUrl(await compile('../src/audio/voiceColour.ts'))}'`)
     .replace("'../fx/VoiceFxPool'", `'${poolUrl}'`)
     .replace("'../fx/fxEngine'", `'${fxUrl}'`)

@@ -10,7 +10,7 @@ import { SamplerWorkspace } from '../sampler/SamplerWorkspace';
 import { usePadBank, useEngineStatus } from '../sampler/usePadBank';
 import { useInputRecorder } from '../sampler/useInputRecorder';
 import { audioEngine } from '../audio/audioEngine';
-import { MasterOutput } from '../audio/MasterOutput';
+import { MasterOutput, MasterVolume, StorageStatus } from '../audio/MasterOutput';
 import { trackerEngine, type RecordedPosition } from '../tracker/trackerEngine';
 import { GroovePanel } from '../tracker/GroovePanel';
 import { grooveDelayedSteps } from '../tracker/grooves';
@@ -895,8 +895,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             countIn={countInEnabled} onCountIn={() => setCountInEnabled(!countInEnabled)}
             click={metronomeEnabled} onClickToggle={() => handleMetronomeChange(!metronomeEnabled)}
             moreOpen={moreOpen} onMore={() => setMoreOpen((open) => !open)} takeKeys={takeKeys} notice={panelNotice}
-            statusLine={<><span>STEP {displayStepNumber} · SUB <SubtickNumber /></span><span>{engineStatus.state === 'running' ? `AUDIO ON · ${engineStatus.voices} V` : engineStatus.state === 'closed' ? 'AUDIO CLOSED — RELOAD' : 'TAP THE LED FOR AUDIO'}</span></>}
-            masterOutput={<MasterOutput savedLocally={savedLocally} />}
+            noticeStuck={padBank.storageError || projectController.hasSaveError()} step={visibleStep}
+            audioHint={engineStatus.state === 'running' ? '' : engineStatus.state === 'closed' ? 'AUDIO CLOSED — RELOAD' : 'TAP THE LED FOR AUDIO'}
+            displayStatus={<>{engineStatus.state === 'running' && <span>{engineStatus.voices} V</span>}<StorageStatus savedLocally={savedLocally} /></>}
+            masterVolume={<MasterVolume />}
             renderPhrase={() => (
               <PhraseTableEditor look="lcd" slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"

@@ -3,6 +3,7 @@
  * audioEngine.ts — Single Web Audio API authority, polyphonic voice manager, and scheduled playback
  */
 
+import { TrackMeters, type TrackMeter } from './trackMeters';
 import {
   duckEnd, duckValueAt, fillReleaseCurve, freshSidechain, isSidechainSource, isSidechainTarget, normalizeSidechain,
   sidechainAmount, sidechainTiming, type DuckTrigger, type SidechainSettings, type SidechainTiming,
@@ -198,6 +199,9 @@ class AudioEngine {
   };
   private slotOwners = new Map<VoiceFxSlot, string>();
   private nextSlotIndex = 0;
+  /** CSS step 4d: which track each voice slot last played for, and the LCD's read-only track meter. */
+  private readonly slotTracks = new Map<VoiceFxSlot, number>();
+  private trackMeters: TrackMeters | null = null;
   /** Track volumes as playing now (VT commands move them); `mixerTrackVolumes` are the MIXER faders. */
   private trackVolumes = Array.from({ length: 8 }, () => 1);
   private mixerTrackVolumes = Array.from({ length: 8 }, () => 1);
@@ -496,6 +500,37 @@ class AudioEngine {
         context?.state === 'running' &&
         this.voicePosition(voice, context.currentTime) !== null,
     );
+  }
+
+  /**
+   * CSS step 4d: the LCD's meter, pointed at one track (after its volume, pan and duck, before the buses).
+   * Built the first time the LCD asks; null until audio has started.
+   */
+  public meterTrack(trackIndex: number): TrackMeter | null {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.fxPool) return null;
+    if (!this.trackMeters) {
+      this.trackMeters = new TrackMeters(this.ctx);
+      for (const [slot, track] of this.slotTracks) this.trackMeters.route(slot, track);
+    }
+    this.trackMeters.follow(trackIndex);
+    return this.trackMeters.meter;
+  }
+
+  /** The newest voice sounding now on a track, or of a pad: which pad, which track, and where it is (seconds). */
+  public getLatestVoice(match: { trackIndex?: number; padId?: string }): { padId: string; trackIndex: number; position: number } | null {
+    const now = this.ctx?.currentTime;
+    if (now === undefined || this.ctx?.state !== 'running') return null;
+    let found: { padId: string; trackIndex: number; position: number } | null = null;
+    let started = -1;
+    for (const voice of this.activeVoices.values()) {
+      if ((match.trackIndex !== undefined && voice.trackIndex !== match.trackIndex)
+        || (match.padId !== undefined && voice.padId !== match.padId) || voice.startTime < started) continue;
+      const position = this.voicePosition(voice, now);
+      if (position === null) continue;
+      started = voice.startTime;
+      found = { padId: voice.padId, trackIndex: voice.trackIndex, position };
+    }
+    return found;
   }
 
   /** Position of the most recently triggered sounding voice for this exact buffer. */
@@ -811,6 +846,8 @@ class AudioEngine {
       targetGainTime,
     );
     this.setSlotBus(slot, trackIndex, targetGainTime);
+    this.slotTracks.set(slot, trackIndex);
+    this.trackMeters?.route(slot, trackIndex);
     // T5: a reused slot starts un-ducked; sidechainOnTrigger dips it if needed.
     holdAudioParam(slot.duckGain.gain, targetGainTime);
     slot.duckGain.gain.setValueAtTime(1, targetGainTime);

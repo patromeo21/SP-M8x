@@ -5,11 +5,13 @@
  * it has a function behind it ("no data, no control"), and empty places stay free for keys added later.
  * Step 4a: the header strip is gone and its controls live on the panel (TRANSPORT bay, FILL under the
  * pads, ⋯ MORE on the brand row, status on the LCD, audio start on the LED).
+ * Step 4d: the LCD is the live track display (lcd/MainLcd); MASTER sits under it, SAVED on its title line.
  * The panel is drawn at 1080 x 740 and scaled to fit, so every v5 size stays exact.
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { projectController, type PhraseLength } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
+import { MainLcd } from '../lcd/MainLcd';
 import { PixelReadout } from './PixelReadout';
 import { PanelFxBay } from './PanelFxBay';
 import { MenuFrame, type MenuPage } from './MenuFrame';
@@ -181,9 +183,15 @@ export interface PanelControls {
   takeKeys: ReactNode;
   /** Transport, bundle and storage messages ('' when there is none). */
   notice: string;
-  /** STEP · SUB and the audio read-out, and MASTER / PEAK / SAVED, shown on the LCD. */
-  statusLine: ReactNode;
-  masterOutput: ReactNode;
+  /** A save or storage failure: the LCD keeps the message up until it clears. */
+  noticeStuck: boolean;
+  /** Step 4d: the step the LCD shows, what to do while audio is off, and the controls that sat on the old LCD. */
+  step: number;
+  audioHint: string;
+  /** Voices, SAVED and KEPT, on the DISPLAY title line. */
+  displayStatus: ReactNode;
+  /** MASTER volume and output peak, under the LCD. */
+  masterVolume: ReactNode;
 }
 
 export function MainPanel(props: PanelControls) {
@@ -399,14 +407,12 @@ export function MainPanel(props: PanelControls) {
 
           <section className="top-section">
             <div className="bay lcd-bay">
-              <div className="bay-title"><span>DISPLAY</span></div>
+              <div className="bay-title"><span>DISPLAY</span><span className="lcd-status">{props.displayStatus}</span></div>
               <div className="lcd-bezel"><div className="lcd-screen">
-                <div className="lcd-status" role="status">{props.statusLine}</div>
-                <div className="lcd-notice" role="alert">{props.notice}</div>
-                <div className="lcd-takes">{props.takeKeys}</div>
-                <div className="lcd-master">{props.masterOutput}</div>
+                <MainLcd slots={padBank.slots} selectedPadId={padBank.selectedPadId} playing={props.playing} step={props.step} bpm={bpm}
+                  active={!menuPage && !phraseFull} notice={props.notice} noticeStuck={props.noticeStuck} audioHint={props.audioHint} takeKeys={props.takeKeys} />
               </div></div>
-              <div className="q-row">{slots(3, 'q')}<div className="q-btns">{slots(3, 'qb')}<button type="button" className={`btn ${menuPage ? 'active' : ''}`} onClick={() => openMenu(lastMenuPage.current)}>MENU</button></div></div>
+              <div className="q-row"><div className="lcd-master">{props.masterVolume}</div><div className="q-btns">{slots(3, 'qb')}<button type="button" className={`btn ${menuPage ? 'active' : ''}`} onClick={() => openMenu(lastMenuPage.current)}>MENU</button></div></div>
             </div>
 
             <div className="top-center">

@@ -60,15 +60,28 @@
 .fx-panel .chassis.is-portrait .tr-keys { min-height: 46px; }
 .panel-utility.is-dock { position: absolute; right: 8px; top: 56px; padding: 0; border: 0; }
 .panel-utility.is-dock .pu-menu { position: static; max-width: 640px; }
-/* LCD: the screen status (STEP · SUB, audio, messages, takes, MASTER / PEAK / SAVED). */
-.is-panel-view .fx-panel .lcd-bezel { background: #050506; border-color: #44475a; }
-.is-panel-view .fx-panel .lcd-screen { background: #050506; border-color: #15161c; justify-content: flex-start; gap: 10px; font-size: 13px; }
-.fx-panel .lcd-status { display: flex; justify-content: space-between; color: #8be9fd; }
-.fx-panel .lcd-notice { color: #ffb86c; font-size: 12px; min-height: 16px; overflow: hidden; }
-.fx-panel .lcd-takes { display: flex; gap: 8px; min-height: 34px; }
+/* LCD (step 4d): the live track display fills the bezel; MASTER sits under it, voices and SAVED on the title line. */
+.is-panel-view .fx-panel .lcd-bezel { background: #000; border-color: #44475a; padding: 0; overflow: hidden; }
+.is-panel-view .fx-panel .lcd-screen { background: #000; border: 0; padding: 0; box-shadow: none; cursor: default; display: block; }
+.fx-panel .lcd-main { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.fx-panel .lcd-main canvas { display: block; flex: none; height: 100%; width: auto; max-width: 100%; aspect-ratio: 512 / 276; object-fit: contain; touch-action: none; }
+.fx-panel .lcd-line { position: absolute; left: 0; right: 0; bottom: 0; min-height: 26px; padding: 4px 8px; display: none; align-items: center; background: #000; color: #ffb86c;
+  font-family: var(--font-lcd); font-size: 12.5px; line-height: 1.25; pointer-events: none; }
+.fx-panel .lcd-line.is-up { display: flex; }
+.fx-panel .lcd-line.is-hint { color: #8be9fd; }
+.fx-panel .lcd-takes { position: absolute; left: 8px; top: 25px; display: flex; gap: 8px; }
 .fx-panel .lcd-takes .btn { min-height: 34px; padding: 4px 14px; }
-.fx-panel .lcd-master { margin-top: auto; font-size: 12px; }
-.fx-panel .lcd-master input { width: 90px; accent-color: #bd93f9; }
+.fx-panel .bay-title .lcd-status { display: flex; align-items: center; gap: 8px; font-family: var(--font-lcd); font-size: 10px; font-weight: 400; letter-spacing: 0; color: var(--silk-dim); }
+.fx-panel .lcd-status > span { white-space: nowrap; }
+.fx-panel .lcd-master { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; font-family: var(--font-lcd); font-size: 12px; color: var(--silk); }
+.fx-panel .lcd-master input { width: 104px; height: 34px; flex: none; }
+.fx-panel .chassis.is-portrait .lcd-bay { display: grid; grid-template-columns: minmax(0, 1fr) 132px; grid-template-rows: auto minmax(0, 1fr); }
+.fx-panel .chassis.is-portrait .lcd-bay .bay-title { grid-column: 1 / 3; }
+.fx-panel .chassis.is-portrait .lcd-bay .lcd-bezel { height: 100%; min-height: 0; }
+.fx-panel .chassis.is-portrait .lcd-bay .q-row { grid-template-columns: 1fr; align-content: space-between; align-self: stretch; }
+.fx-panel .chassis.is-portrait .lcd-master { grid-column: 1; flex-direction: column; align-items: flex-start; gap: 2px; }
+.fx-panel .chassis.is-portrait .lcd-master label { flex-direction: column; align-items: flex-start; }
+.fx-panel .chassis.is-portrait .lcd-master input { width: 124px; }
 .fx-panel .menu-notice { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); z-index: 46; max-width: 80%; padding: 4px 12px; border-radius: 4px; background: #15161c; color: #ffb86c; font-family: var(--font-lcd); font-size: 12px; pointer-events: none; }
 /* LCD phrase views and MENU keys follow the theme. */
 /* Phrase text (owner 2026-12-22, "B rich"): the Dracula colours 15% darker with deeper colour; dusty purple column titles. */
@@ -99,5 +112,3 @@
 .fx-panel .top-right .brand-row .more-key { min-height: 26px; height: 26px; }
 .is-panel-view .fx-panel .mled { border-color: #000; background: #050506; box-shadow: inset 0 1px 0 rgba(255,255,255,.15); }
 .is-panel-view .fx-panel input[type=range], .is-panel-view .panel-utility input[type=range] { accent-color: #bd93f9; }
-.fx-panel .lcd-master > div { flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
-.fx-panel .lcd-master input { width: 64px; flex: none; }
