@@ -79,6 +79,12 @@ export type SoundCommandCode = 'VOL' | 'PIT' | 'FIN' | 'PAN' | 'LPF' | 'HPF' | '
 export const SOUND_COMMAND_RANGES: Readonly<Record<SoundCommandCode, readonly [number, number]>> = {
   VOL: [-127, 127], PIT: [-48, 48], FIN: [-100, 100], PAN: [-64, 64], LPF: [-127, 127], HPF: [-127, 127], RES: [-127, 127],
 };
+/** The three FX lanes of a step or a stacked hit. */
+const FX_LANES = [
+  { lane: 1, code: 'fx', value: 'fxValue' },
+  { lane: 2, code: 'fx2', value: 'fx2Value' },
+  { lane: 3, code: 'fx3', value: 'fx3Value' },
+] as const;
 const isSoundCommand = (code: unknown): code is SoundCommandCode => typeof code === 'string' && code in SOUND_COMMAND_RANGES;
 /**
  * Mod commands (Stage 4.4e-5), allowed in any FX cell: EA1-4 / LA1-4 add -100..100 % to an
@@ -1867,12 +1873,10 @@ class ProjectController {
     // stack. Changing the pad or slice of a stacked step still clears the stack: the phrase editor adds
     // a different pad as a new stack entry instead (addStepEvent).
     const stack = previous.events;
-    const recordedLane = stack?.[0]?.recordedSliceLane;
-    const editsRecordedSlice = recordedLane === 1 ? ('fx' in stepData || 'fxValue' in stepData) :
-      recordedLane === 2 ? ('fx2' in stepData || 'fx2Value' in stepData) :
-      recordedLane === 3 ? ('fx3' in stepData || 'fx3Value' in stepData) : false;
+    // A stack's first hit may hold its own copy of the row's FX. The lane edited last is the one that plays.
+    const editedFx = FX_LANES.filter(({ code, value }) => code in stepData || value in stepData);
     const editsPrimary = Boolean(stack?.length) &&
-      (stepData.note !== undefined || stepData.subTickOffset !== undefined || stepData.velocity !== undefined || editsRecordedSlice);
+      (stepData.note !== undefined || stepData.subTickOffset !== undefined || stepData.velocity !== undefined || editedFx.length > 0);
     const invalidatesRecordedEvents =
       Boolean(stack?.length) &&
       (stepData.note === '---' || stepData.note === 'OFF' ||
@@ -1886,11 +1890,10 @@ class ProjectController {
           ...(stepData.velocity !== undefined && stepData.velocity !== null ? { velocity: stepData.velocity } : {}),
           ...(stepData.subTickOffset !== undefined && stepData.subTickOffset !== null ? { subTickOffset: stepData.subTickOffset } : {}),
         };
-        if (editsRecordedSlice) {
-          delete primary.recordedSliceLane;
-          if (recordedLane === 1) { delete primary.fx; delete primary.fxValue; }
-          else if (recordedLane === 2) { delete primary.fx2; delete primary.fx2Value; }
-          else if (recordedLane === 3) { delete primary.fx3; delete primary.fx3Value; }
+        for (const { lane, code, value } of editedFx) {
+          if (primary.recordedSliceLane === lane) delete primary.recordedSliceLane;
+          delete primary[code];
+          delete primary[value];
         }
         return [primary, ...stack.slice(1)];
       })()
@@ -2356,8 +2359,16 @@ class ProjectController {
     validateStepEvent(next);
     const events = [...step.events];
     events[eventIndex] = next;
+    // The first hit plays its own FX, or the row's where it has none. An FX edit here also moves the row's
+    // command in that lane, so the row shows what plays and OFF is really off. An empty row lane stays empty.
+    const rowFx: Partial<TrackerStepItem> = {};
+    if (eventIndex === 0) for (const { code, value } of FX_LANES) {
+      if (!(code in patch || value in patch) || !step[code] || step[code] === 'OFF') continue;
+      Object.assign(rowFx, { [code]: checked[code] ?? 'OFF', [value]: checked[value] });
+    }
     // The primary hit's offset is also the step's own SUB value, so keep the two in step.
     const primaryFields = eventIndex === 0 ? {
+      ...rowFx,
       note: next.note,
       velocity: next.velocity,
       subTickOffset: next.subTickOffset,
