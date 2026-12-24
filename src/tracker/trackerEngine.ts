@@ -1017,11 +1017,23 @@ export class TrackerEngine {
     this.trackRowListeners.forEach((listener) => listener(this.displayedRows));
   }
 
-  /** After a track's step: GRV, RMX and GGR that played on it. */
-  private applyTrackFlow(trackIndexes: readonly number[], stepEnds: (track: number) => number, length: number): void {
+  /** When each track's step at the moment being scheduled ends (its next step starts). */
+  private readonly momentEnds = new Map<number, number>();
+
+  /**
+   * GRV, RMX and GGR take effect once every step of the same moment has played, so it never matters
+   * which track's step was scheduled first (two clocks can round the same moment differently).
+   */
+  private applyTrackFlow(): void {
+    const segment = this.currentSegment;
+    const ends = [...this.momentEnds].sort(([a], [b]) => a - b);
+    this.momentEnds.clear();
+    if (!segment || ends.length === 0) return;
+    const stepEnds = new Map(ends);
+    const length = segment.length;
     const groove = trackerBridge.takeGroove?.();
     if (groove !== undefined) {
-      this.switchGroove(groove, this.nextStep + (this.processingSongStep ? 1 : 0));
+      this.switchGroove(groove, this.nextStep);
       // GGR (M8: "sets the groove for all tracks"): a track on its own clock takes groove XX too,
       // from its own next step, keeping its own phase. A GRV on the same step still wins below.
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
@@ -1029,17 +1041,19 @@ export class TrackerEngine {
         if (clock) this.trackClocks[trackIndex] = this.makeTrackClock(groove, this.clockTime(clock, clock.nextCount));
       }
     }
-    for (const trackIndex of trackIndexes) {
+    for (const [trackIndex, end] of ends) {
       const grv = trackerBridge.takeTrackGroove?.(trackIndex);
       if (grv !== undefined) {
         // GRV: from this track's next step it runs groove XX on its own clock (count 0 = that step).
-        this.trackClocks[trackIndex] = this.makeTrackClock(grv, stepEnds(trackIndex));
+        this.trackClocks[trackIndex] = this.makeTrackClock(grv, end);
       }
     }
-    for (const remix of trackerBridge.takeRemixes?.() ?? []) {
+    const remixes = [...(trackerBridge.takeRemixes?.() ?? [])].sort((a, b) => a.track - b.track);
+    for (const remix of remixes) {
       // RMX XY (M8, choice c): tracks 1 to X (0 = all) left of the conductor restart at row Y on the
       // conductor's next step; a track on its own clock restarts its groove there too.
-      const restartAt = stepEnds(remix.track);
+      const restartAt = stepEnds.get(remix.track);
+      if (restartAt === undefined) continue;
       const last = remix.x === 0 ? remix.track - 1 : Math.min(remix.track - 1, remix.x - 1);
       for (let target = 0; target <= last; target++) {
         this.trackRows[target] = remix.y % length;
@@ -1051,9 +1065,6 @@ export class TrackerEngine {
       }
     }
   }
-
-  /** Set while the song clock's step is being processed (GGR lands on the song's next step). */
-  private processingSongStep = false;
 
   private tick(): void {
     const context = audioEngine.getContext();
@@ -1076,27 +1087,28 @@ export class TrackerEngine {
     // Replayed steps started in the past on purpose; otherwise a late timer skips what it missed.
     const lateBefore = this.replaying ? Number.NEGATIVE_INFINITY : now;
     if (!this.replaying && currentPosition && this.nextStep < currentPosition.absoluteStep) this.nextStep = currentPosition.absoluteStep;
-    // Song steps and the steps of tracks on their own clocks, earliest first.
+    // Song steps and the steps of tracks on their own clocks, one moment at a time, earliest first.
     for (let guard = 0; guard < 4096; guard++) {
-      const songTime = this.stepTime(this.nextStep);
-      let ownTrack = -1;
-      let ownTime = Number.POSITIVE_INFINITY;
+      let moment = this.stepTime(this.nextStep);
+      for (const clock of this.trackClocks) {
+        if (clock) moment = Math.min(moment, this.clockTime(clock, clock.nextCount));
+      }
+      if (moment >= horizon) break;
+      const due = moment + SAME_MOMENT;
+      const checkpoint = this.checkpoint(moment);
+      // The song goes first: a phrase change restarts the tracks' own clocks. A 00 row takes no
+      // time, so one clock can have more than one step at this moment.
+      for (let steps = 0; steps < 16 && this.stepTime(this.nextStep) <= due; steps++) {
+        if (!this.processSongStep(lateBefore)) return;
+      }
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
-        const clock = this.trackClocks[trackIndex];
-        if (!clock) continue;
-        const time = this.clockTime(clock, clock.nextCount);
-        if (time < ownTime) {
-          ownTime = time;
-          ownTrack = trackIndex;
+        for (let steps = 0; steps < 16; steps++) {
+          const clock = this.trackClocks[trackIndex];
+          if (!clock || this.clockTime(clock, clock.nextCount) > due) break;
+          this.processTrackStep(trackIndex, lateBefore);
         }
       }
-      if (Math.min(songTime, ownTime) >= horizon) break;
-      const checkpoint = this.checkpoint(Math.min(songTime, ownTime));
-      if (songTime <= ownTime) {
-        if (!this.processSongStep(lateBefore)) return;
-      } else {
-        this.processTrackStep(ownTrack, lateBefore);
-      }
+      this.applyTrackFlow();
       checkpoint.hits = trackerBridge.takeScheduledHits?.() ?? [];
     }
   }
@@ -1134,8 +1146,7 @@ export class TrackerEngine {
     }
     this.remember(trackIndex, time, duration, row);
     this.advanceTrack(trackIndex, length);
-    this.processingSongStep = false;
-    this.applyTrackFlow([trackIndex], () => time + duration, length);
+    this.momentEnds.set(trackIndex, time + duration);
   }
 
   /** One step of the song clock: every track that follows it, phrase changes, DJFX LOOPER, the click. */
@@ -1253,10 +1264,7 @@ export class TrackerEngine {
       for (const trackIndex of songTracks) this.remember(trackIndex, stepTime, duration, this.trackRows[trackIndex]);
       this.advanceTracks(segment.length);
       this.trackClockStep = scheduledStep + 1;
-      this.processingSongStep = true;
-      // GGR / GRV / RMX that played on this step (the next song step plays a new song groove).
-      this.applyTrackFlow(songTracks, () => stepTime + duration, segment.length);
-      this.processingSongStep = false;
+      for (const trackIndex of songTracks) this.momentEnds.set(trackIndex, stepTime + duration);
       // The click follows the song's steps: every 4th step, accented on each bar.
       if (this.metronomeEnabled && scheduledStep % 4 === 0 && !(this.replaying && stepTime < this.replayTime)) {
         audioEngine.scheduleMetronomeClick(stepTime, this.metronomeVolume, scheduledStep % BAR_STEPS === 0);

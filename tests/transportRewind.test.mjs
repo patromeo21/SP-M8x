@@ -72,26 +72,26 @@ function write(tracks) {
 }
 
 /** Plays `seconds` at `bpm`; `events` are [seconds in, action]. Returns the hits and clicks heard. */
-async function play(bpm, seconds, events = []) {
+async function play(bpm, seconds, events = [], from = 10) {
   hits = [];
   clicks = [];
-  context.currentTime = 10;
+  context.currentTime = from;
   const engine = new TrackerEngine(bpm);
   engine.setMetronome(true);
   await engine.start(bpm);
   const waiting = [...events];
   for (let tick = 1; tick * 0.025 <= seconds; tick++) {
-    const until = 10 + tick * 0.025;
-    while (waiting.length && 10 + waiting[0][0] <= until) {
+    const until = from + tick * 0.025;
+    while (waiting.length && from + waiting[0][0] <= until) {
       const [at, action] = waiting.shift();
-      context.currentTime = 10 + at;
+      context.currentTime = from + at;
       await action(engine);
     }
     context.currentTime = until;
     interval?.();
   }
   engine.stop();
-  const heard = (list) => list.filter((item) => item.live && item.time < 10 + seconds - 0.3);
+  const heard = (list) => list.filter((item) => item.live && item.time < from + seconds - 0.3);
   return { hits: heard(hits).map((hit) => [hit.pad, hit.time]), clicks: heard(clicks).map((click) => ['click', click.time]) };
 }
 
@@ -151,4 +151,37 @@ test('a step edited while paused plays as edited', async () => {
     [1.3, (engine) => engine.resume()],
   ]);
   assert.ok(paused.hits.every(([, time]) => time <= 11.1));
+});
+
+test('GRV with RMX and GGR plays the same on every PLAY, whatever the audio clock says', async () => {
+  // Two clocks reach the same moment by different sums, so rounding must not pick whose command acts first.
+  write({
+    0: (step) => (step === 0 ? { fx: 'GRV', fxValue: 1 } : {}),
+    1: (step) => (step === 3 ? { fx: 'GRV', fxValue: 1 } : {}),
+    2: (step) => (step === 15 ? { fx: 'RMX', fxValue: 0x10 } : step === 6 ? { fx: 'GGR', fxValue: 1 } : step === 10 ? { fx: 'GGR', fxValue: 0 } : null),
+    3: () => ({}),
+  });
+  for (const bpm of [90, 133, 174]) {
+    const first = (await play(bpm, 6)).hits;
+    for (let turn = 1; turn < 25; turn++) {
+      const from = 10 + turn * 1.7131;
+      const again = (await play(bpm, 6, [], from)).hits;
+      assert.equal(again.length, first.length, `${bpm} BPM, play ${turn}`);
+      again.forEach(([pad, time], index) => {
+        assert.equal(pad, first[index][0]);
+        assert.ok(Math.abs(time - from - (first[index][1] - 10)) < 1e-6, `${bpm} BPM, play ${turn}, hit ${index}`);
+      });
+    }
+  }
+});
+
+test('RMX re-syncs a GRV track on the step after it, once the steps of that moment have played', async () => {
+  write({
+    0: (step) => (step === 0 ? { fx: 'GRV', fxValue: 2 } : {}),
+    2: (step) => (step === 3 ? { fx: 'RMX', fxValue: 0x10 } : null),
+  });
+  projectController.setGrooveRows(2, [6, 6]);
+  const { hits: heard } = await play(120, 1.5);
+  const track = heard.filter(([pad]) => pad === 'A1').map(([, time]) => Math.round((time - 10.08) / 0.125));
+  assert.deepEqual(track.slice(0, 8), [0, 1, 2, 3, 4, 5, 6, 7], 'the hit on the RMX step itself still plays');
 });
