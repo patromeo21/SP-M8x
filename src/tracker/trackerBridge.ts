@@ -525,8 +525,9 @@ export class TrackerBridge {
       noteSemitones,
       plyMode.endsWith('-loop') || sustained,
     );
-    // TBL and TBX are voice-scope (Stage 4.4d-4): the step's own values belong to its first event only.
-    const tbxId = primary ? step.tableId : undefined;
+    // TBX runs on every hit of the track, both hits of a stacked step included (owner 2026-12-24).
+    // TBL replaces the sound's own table for the step's first hit only (Stage 4.4d-4).
+    const tbxId = step.tableId;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
     const trackTable = buildTableModulation(tbxId, safeDuration, instrument.tableTic, window, random);
