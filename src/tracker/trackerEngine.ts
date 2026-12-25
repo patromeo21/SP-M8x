@@ -1,4 +1,4 @@
-import { trackerBridge, type RmxScope } from './trackerBridge';
+import { trackerBridge, type RmxScope, type ScheduledHit, type StepMemory } from './trackerBridge';
 import { audioEngine } from '../audio/audioEngine';
 import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode, RMX_TICKS_PER_STEP, type FxBus, type RmxMode } from '../fx/fxEngine';
 import { projectController } from '../project/projectController';
@@ -126,6 +126,30 @@ interface TrackHistory {
   size: number;
 }
 
+/**
+ * The transport as it was just before it scheduled one step. Steps are scheduled up to a fifth of a
+ * second early, so a pause or a tempo change goes back to the first step not fully heard.
+ */
+interface StepCheckpoint {
+  time: number;
+  hits: ScheduledHit[];
+  nextStep: number;
+  startTime: number;
+  grooveId: number;
+  grooveRows: number[];
+  rows: number[];
+  passes: number[];
+  stopped: boolean[];
+  clocks: (TrackClock | null)[];
+  clockStep: number;
+  segmentStart: number;
+  segment: PatternSegment | null;
+  memory: StepMemory | undefined;
+}
+
+/** Two times closer than this are the same moment. */
+const SAME_MOMENT = 1e-6;
+
 const HISTORY_SIZE = 16;
 
 function passesTrig(trig: ConditionalTrig | undefined, cycle: number, fillActive: boolean): boolean {
@@ -237,6 +261,16 @@ export class TrackerEngine {
   private readonly trackHistory: TrackHistory[] = Array.from({ length: TRACK_COUNT }, () => ({
     times: new Float64Array(HISTORY_SIZE), durations: new Float64Array(HISTORY_SIZE), rows: new Int32Array(HISTORY_SIZE), head: 0, size: 0,
   }));
+  /** Steps scheduled and not fully heard yet, oldest first. */
+  private checkpoints: StepCheckpoint[] = [];
+  /** The song was running when it was paused, so resume goes on from that exact spot. */
+  private heldInSong = false;
+  /** How far each track's own clock had started before the pause, in engine positions. */
+  private heldClockAges: (number | null)[] = Array(TRACK_COUNT).fill(null);
+  private heldTime = 0;
+  /** Set while already heard steps are scheduled again (resume, tempo change). */
+  private replaying = false;
+  private replayTime = 0;
   private readonly displayedRows: number[] = Array(TRACK_COUNT).fill(-1);
   private readonly trackRowListeners = new Set<(rows: readonly number[]) => void>();
 
@@ -337,6 +371,8 @@ export class TrackerEngine {
     this.pausedDuringCountIn = false;
     this.nextStep = 0;
     this.trackClockStep = -1;
+    this.checkpoints = [];
+    trackerBridge.takeScheduledHits?.();
     this.clearTrackRhythm();
     trackerBridge.resetVariationMemory?.();
     const state = projectController.getState();
@@ -374,11 +410,13 @@ export class TrackerEngine {
       this.countInActive = false;
       this.startTime = context.currentTime - this.elapsedAtStep(this.heldStep, this.heldFraction);
       this.transportStart = context.currentTime;
-      this.nextStep = this.heldSubtick === 0 ? this.heldStep : this.heldStep + 1;
+      if (this.heldInSong) this.moveTrackTimes(this.heldTime, context.currentTime);
+      else this.nextStep = this.heldStep;
     }
     this.lastDisplayedStep = -1;
     this.lastDisplayedSubtick = -1;
-    this.tick();
+    if (this.heldInSong && !this.pausedDuringCountIn) this.replay(context.currentTime);
+    else this.tick();
     if (!this.playing) throw new Error('Audio paused before transport resumed.');
     this.startClock();
     this.startDisplayLoop();
@@ -396,11 +434,19 @@ export class TrackerEngine {
     if (!this.playing) return;
     const now = audioEngine.getContext()?.currentTime ?? this.transportStart;
     this.pausedDuringCountIn = this.countInActive && now < this.transportStart;
+    const inSong = now >= this.transportStart;
+    if (inSong) this.rewind(now);
     const position = this.positionAtTime(now);
+    this.heldInSong = position !== null;
+    this.checkpoints = [];
+    trackerBridge.takeScheduledHits?.();
+    if (!position) this.clearTrackRhythm();
+    this.heldTime = now;
+    this.holdTrackClocks(now);
     if (position) {
       this.heldStep = position.absoluteStep;
       this.heldSubtick = Math.min(SUBTICKS_PER_STEP - 1, Math.floor(position.stepFraction * SUBTICKS_PER_STEP));
-      this.heldFraction = this.heldSubtick / SUBTICKS_PER_STEP;
+      this.heldFraction = position.stepFraction;
       const segment = this.segmentAt(this.heldStep);
       if (segment) {
         const step = (this.heldStep - segment.startStep) % segment.length;
@@ -437,6 +483,7 @@ export class TrackerEngine {
     this.heldSubtick = 0;
     this.heldFraction = 0;
     this.clearTimer();
+    this.checkpoints = [];
     this.clearTrackRhythm();
     trackerBridge.cancelPending();
     trackerBridge.setTempo?.(null);
@@ -495,7 +542,13 @@ export class TrackerEngine {
     if (!Number.isFinite(bpm) || bpm < 40 || bpm > 300) throw new Error('Invalid tempo.');
     if (bpm === this.bpm) return;
     const context = audioEngine.getContext();
-    const position = this.playing && context && context.currentTime >= this.transportStart ? this.positionAtTime(context.currentTime) : null;
+    const inSong = this.playing && context !== null && context.currentTime >= this.transportStart;
+    if (inSong && context) {
+      // Steps not heard yet are taken back and scheduled again at the new tempo.
+      for (const voice of this.rewind(context.currentTime)) audioEngine.stopVoice(voice);
+      this.holdTrackClocks(context.currentTime);
+    }
+    const position = inSong && context ? this.positionAtTime(context.currentTime) : null;
     this.bpm = bpm;
     if (this.playing) trackerBridge.setTempo?.(bpm);
     if (position && context) {
@@ -503,9 +556,8 @@ export class TrackerEngine {
       audioEngine.cancelMetronomeClicks();
       this.startTime = context.currentTime - this.elapsedAtStep(position.absoluteStep, position.stepFraction);
       this.transportStart = Math.min(this.transportStart, context.currentTime);
-      this.nextStep = position.absoluteStep + 1;
-      // Tracks on their own grooves pick up the new tempo from the song's next step.
-      this.restartTrackClocks(this.stepTime(this.nextStep));
+      this.moveTrackTimes(context.currentTime, context.currentTime);
+      this.replay(context.currentTime);
     } else if (this.playing && this.countInActive && context) {
       audioEngine.cancelMetronomeClicks();
       this.startTime = this.countInStartTime + this.countInDuration;
@@ -538,6 +590,7 @@ export class TrackerEngine {
     this.transportStart = start;
     this.nextStep = 0;
     this.trackClockStep = -1;
+    this.checkpoints = [];
     this.clearTrackRhythm();
     this.lastDisplayedStep = -1;
     this.lastDisplayedSubtick = -1;
@@ -829,6 +882,99 @@ export class TrackerEngine {
     }
   }
 
+  /** Notes the transport's state before it schedules a step at `time`; returns the note for its hits. */
+  private checkpoint(time: number): StepCheckpoint {
+    const checkpoint: StepCheckpoint = {
+      time,
+      hits: [],
+      nextStep: this.nextStep,
+      startTime: this.startTime,
+      grooveId: this.grooveId,
+      grooveRows: this.grooveRows,
+      rows: [...this.trackRows],
+      passes: [...this.trackPasses],
+      stopped: [...this.trackStopped],
+      clocks: this.trackClocks.map((clock) => (clock ? { ...clock } : null)),
+      clockStep: this.trackClockStep,
+      segmentStart: this.trackSegmentStart,
+      segment: this.currentSegment ? { ...this.currentSegment } : null,
+      memory: trackerBridge.saveStepMemory?.(),
+    };
+    this.checkpoints.push(checkpoint);
+    return checkpoint;
+  }
+
+  private unheard(checkpoint: StepCheckpoint, now: number): boolean {
+    return checkpoint.time > now + SAME_MOMENT || checkpoint.hits.some((hit) => hit.when > now + SAME_MOMENT);
+  }
+
+  /**
+   * Puts the transport back to just before the first step not fully heard at `now`. Returns the voices
+   * of the hits still to come; hits already heard keep ringing, with their RET re-hits.
+   */
+  private rewind(now: number): string[] {
+    const first = this.checkpoints.findIndex((checkpoint) => this.unheard(checkpoint, now));
+    const undone = first < 0 ? [] : this.checkpoints.slice(first);
+    this.checkpoints = [];
+    const back = undone[0];
+    if (!back) return [];
+    this.nextStep = back.nextStep;
+    if (back.grooveId !== this.grooveId || back.grooveRows !== this.grooveRows) {
+      this.grooveId = back.grooveId;
+      this.loadGrooveRows(back.grooveRows);
+      this.grooveListeners.forEach((listener) => listener(back.grooveId, back.grooveRows));
+    }
+    this.startTime = back.startTime;
+    for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+      this.trackRows[trackIndex] = back.rows[trackIndex];
+      this.trackPasses[trackIndex] = back.passes[trackIndex];
+      this.trackStopped[trackIndex] = back.stopped[trackIndex];
+      this.trackClocks[trackIndex] = back.clocks[trackIndex];
+    }
+    this.trackClockStep = back.clockStep;
+    this.trackSegmentStart = back.segmentStart;
+    this.currentSegment = back.segment;
+    if (back.memory) trackerBridge.restoreStepMemory?.(back.memory);
+    return undone.flatMap((checkpoint) => checkpoint.hits)
+      .filter((hit) => hit.when > now + SAME_MOMENT)
+      .flatMap((hit) => hit.voices);
+  }
+
+  /** Keeps how far each track's own clock has run at `now`, in positions, so a new tempo fits it. */
+  private holdTrackClocks(now: number): void {
+    for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+      const clock = this.trackClocks[trackIndex];
+      this.heldClockAges[trackIndex] = clock ? ((now - clock.origin) * this.bpm * POSITIONS_PER_BAR) / (4 * 60) : null;
+    }
+  }
+
+  /** Moves the tracks' own clocks and row history from the moment `from` to the moment `to`. */
+  private moveTrackTimes(from: number, to: number): void {
+    for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+      const clock = this.trackClocks[trackIndex];
+      const age = this.heldClockAges[trackIndex];
+      if (clock && age !== null) clock.origin = to - this.positionsToSeconds(age);
+      const history = this.trackHistory[trackIndex];
+      for (let index = 0; index < HISTORY_SIZE; index++) {
+        // Rows planned but not heard are planned again.
+        history.times[index] = history.times[index] > from ? Number.POSITIVE_INFINITY : history.times[index] + to - from;
+      }
+    }
+  }
+
+  /** Schedules again from where rewind() went back to, leaving out everything heard before `now`. */
+  private replay(now: number): void {
+    this.replaying = true;
+    this.replayTime = now + SAME_MOMENT;
+    trackerBridge.setReplayFrom?.(now + SAME_MOMENT);
+    try {
+      this.tick();
+    } finally {
+      this.replaying = false;
+      trackerBridge.setReplayFrom?.(null);
+    }
+  }
+
   private remember(trackIndex: number, time: number, duration: number, row: number): void {
     const history = this.trackHistory[trackIndex];
     history.times[history.head] = time;
@@ -871,11 +1017,23 @@ export class TrackerEngine {
     this.trackRowListeners.forEach((listener) => listener(this.displayedRows));
   }
 
-  /** After a track's step: GRV, RMX and GGR that played on it. */
-  private applyTrackFlow(trackIndexes: readonly number[], stepEnds: (track: number) => number, length: number): void {
+  /** When each track's step at the moment being scheduled ends (its next step starts). */
+  private readonly momentEnds = new Map<number, number>();
+
+  /**
+   * GRV, RMX and GGR take effect once every step of the same moment has played, so it never matters
+   * which track's step was scheduled first (two clocks can round the same moment differently).
+   */
+  private applyTrackFlow(): void {
+    const segment = this.currentSegment;
+    const ends = [...this.momentEnds].sort(([a], [b]) => a - b);
+    this.momentEnds.clear();
+    if (!segment || ends.length === 0) return;
+    const stepEnds = new Map(ends);
+    const length = segment.length;
     const groove = trackerBridge.takeGroove?.();
     if (groove !== undefined) {
-      this.switchGroove(groove, this.nextStep + (this.processingSongStep ? 1 : 0));
+      this.switchGroove(groove, this.nextStep);
       // GGR (M8: "sets the groove for all tracks"): a track on its own clock takes groove XX too,
       // from its own next step, keeping its own phase. A GRV on the same step still wins below.
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
@@ -883,17 +1041,19 @@ export class TrackerEngine {
         if (clock) this.trackClocks[trackIndex] = this.makeTrackClock(groove, this.clockTime(clock, clock.nextCount));
       }
     }
-    for (const trackIndex of trackIndexes) {
+    for (const [trackIndex, end] of ends) {
       const grv = trackerBridge.takeTrackGroove?.(trackIndex);
       if (grv !== undefined) {
         // GRV: from this track's next step it runs groove XX on its own clock (count 0 = that step).
-        this.trackClocks[trackIndex] = this.makeTrackClock(grv, stepEnds(trackIndex));
+        this.trackClocks[trackIndex] = this.makeTrackClock(grv, end);
       }
     }
-    for (const remix of trackerBridge.takeRemixes?.() ?? []) {
+    const remixes = [...(trackerBridge.takeRemixes?.() ?? [])].sort((a, b) => a.track - b.track);
+    for (const remix of remixes) {
       // RMX XY (M8, choice c): tracks 1 to X (0 = all) left of the conductor restart at row Y on the
       // conductor's next step; a track on its own clock restarts its groove there too.
-      const restartAt = stepEnds(remix.track);
+      const restartAt = stepEnds.get(remix.track);
+      if (restartAt === undefined) continue;
       const last = remix.x === 0 ? remix.track - 1 : Math.min(remix.track - 1, remix.x - 1);
       for (let target = 0; target <= last; target++) {
         this.trackRows[target] = remix.y % length;
@@ -905,9 +1065,6 @@ export class TrackerEngine {
       }
     }
   }
-
-  /** Set while the song clock's step is being processed (GGR lands on the song's next step). */
-  private processingSongStep = false;
 
   private tick(): void {
     const context = audioEngine.getContext();
@@ -924,27 +1081,35 @@ export class TrackerEngine {
     const currentDuration = currentPosition ? this.stepDuration(currentPosition.absoluteStep) : this.stepDuration(0);
     const horizon = now + LOOKAHEAD_SECONDS + currentDuration / 2;
     this.scheduleCountIn(now, horizon);
-    if (currentPosition && this.nextStep < currentPosition.absoluteStep) this.nextStep = currentPosition.absoluteStep;
-    // Song steps and the steps of tracks on their own clocks, earliest first.
+    let heard = 0;
+    while (heard < this.checkpoints.length && !this.unheard(this.checkpoints[heard], now)) heard++;
+    if (heard > 0) this.checkpoints.splice(0, heard);
+    // Replayed steps started in the past on purpose; otherwise a late timer skips what it missed.
+    const lateBefore = this.replaying ? Number.NEGATIVE_INFINITY : now;
+    if (!this.replaying && currentPosition && this.nextStep < currentPosition.absoluteStep) this.nextStep = currentPosition.absoluteStep;
+    // Song steps and the steps of tracks on their own clocks, one moment at a time, earliest first.
     for (let guard = 0; guard < 4096; guard++) {
-      const songTime = this.stepTime(this.nextStep);
-      let ownTrack = -1;
-      let ownTime = Number.POSITIVE_INFINITY;
+      let moment = this.stepTime(this.nextStep);
+      for (const clock of this.trackClocks) {
+        if (clock) moment = Math.min(moment, this.clockTime(clock, clock.nextCount));
+      }
+      if (moment >= horizon) break;
+      const due = moment + SAME_MOMENT;
+      const checkpoint = this.checkpoint(moment);
+      // The song goes first: a phrase change restarts the tracks' own clocks. A 00 row takes no
+      // time, so one clock can have more than one step at this moment.
+      for (let steps = 0; steps < 16 && this.stepTime(this.nextStep) <= due; steps++) {
+        if (!this.processSongStep(lateBefore)) return;
+      }
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
-        const clock = this.trackClocks[trackIndex];
-        if (!clock) continue;
-        const time = this.clockTime(clock, clock.nextCount);
-        if (time < ownTime) {
-          ownTime = time;
-          ownTrack = trackIndex;
+        for (let steps = 0; steps < 16; steps++) {
+          const clock = this.trackClocks[trackIndex];
+          if (!clock || this.clockTime(clock, clock.nextCount) > due) break;
+          this.processTrackStep(trackIndex, lateBefore);
         }
       }
-      if (Math.min(songTime, ownTime) >= horizon) break;
-      if (songTime <= ownTime) {
-        if (!this.processSongStep(now)) return;
-      } else {
-        this.processTrackStep(ownTrack, now);
-      }
+      this.applyTrackFlow();
+      checkpoint.hits = trackerBridge.takeScheduledHits?.() ?? [];
     }
   }
 
@@ -981,8 +1146,7 @@ export class TrackerEngine {
     }
     this.remember(trackIndex, time, duration, row);
     this.advanceTrack(trackIndex, length);
-    this.processingSongStep = false;
-    this.applyTrackFlow([trackIndex], () => time + duration, length);
+    this.momentEnds.set(trackIndex, time + duration);
   }
 
   /** One step of the song clock: every track that follows it, phrase changes, DJFX LOOPER, the click. */
@@ -1100,12 +1264,9 @@ export class TrackerEngine {
       for (const trackIndex of songTracks) this.remember(trackIndex, stepTime, duration, this.trackRows[trackIndex]);
       this.advanceTracks(segment.length);
       this.trackClockStep = scheduledStep + 1;
-      this.processingSongStep = true;
-      // GGR / GRV / RMX that played on this step (the next song step plays a new song groove).
-      this.applyTrackFlow(songTracks, () => stepTime + duration, segment.length);
-      this.processingSongStep = false;
+      for (const trackIndex of songTracks) this.momentEnds.set(trackIndex, stepTime + duration);
       // The click follows the song's steps: every 4th step, accented on each bar.
-      if (this.metronomeEnabled && scheduledStep % 4 === 0) {
+      if (this.metronomeEnabled && scheduledStep % 4 === 0 && !(this.replaying && stepTime < this.replayTime)) {
         audioEngine.scheduleMetronomeClick(stepTime, this.metronomeVolume, scheduledStep % BAR_STEPS === 0);
       }
     }

@@ -237,6 +237,18 @@ function buildTableModulation(
   );
 }
 
+/** One scheduled hit: when it starts, and the voices it plays (the hit and its RET re-hits). */
+export interface ScheduledHit {
+  when: number;
+  voices: string[];
+}
+
+/** See TrackerBridge.saveStepMemory. */
+export interface StepMemory {
+  lanes: [number, LaneMemory][];
+  tables: [number, number][];
+}
+
 export class TrackerBridge {
   private provider: PadSettingsProvider | null = null;
   private activeGateVoices = new Map<string, (time?: number) => void>();
@@ -277,6 +289,7 @@ export class TrackerBridge {
     // A bare OFF releases the ringing note (and its GATE / LEGATO hold).
     if (note.toUpperCase() === 'OFF') {
       const offAt = Number.isFinite(time) ? time + this.mttShift(step.subTickOffset, stepDuration) : time;
+      if (this.replayFrom !== null && offAt < this.replayFrom) return;
       this.stopGateVoice(last.gateKey, offAt);
       audioEngine.releaseVoiceAt(last.voiceId, offAt);
       return;
@@ -286,6 +299,7 @@ export class TrackerBridge {
     if (!isNote && !hasFx) return;
     const ctx = audioEngine.getContext();
     const when = Number.isFinite(time) ? time + this.mttShift(step.subTickOffset, stepDuration) : (ctx?.currentTime ?? 0);
+    if (this.replayFrom !== null && when < this.replayFrom) return;
     const tickSeconds = this.tickSecondsFor(stepDuration);
     const cellValue = (code: string): number | undefined => {
       const cell = cells.find(([cellCode]) => cellCode === code);
@@ -398,6 +412,7 @@ export class TrackerBridge {
     const delayTicks = noteCommand('DEL')?.value ?? 0;
     const shiftedTime = baseTime + mttSeconds + delayTicks * tickSeconds;
 
+    if (this.replayFrom !== null && shiftedTime < this.replayFrom) return;
     if (ctx && shiftedTime < ctx.currentTime - safeDuration) return;
     const when = ctx ? Math.max(ctx.currentTime, shiftedTime) : Math.max(0, shiftedTime);
 
@@ -510,8 +525,9 @@ export class TrackerBridge {
       noteSemitones,
       plyMode.endsWith('-loop') || sustained,
     );
-    // TBL and TBX are voice-scope (Stage 4.4d-4): the step's own values belong to its first event only.
-    const tbxId = primary ? step.tableId : undefined;
+    // TBX runs on every hit of the track, both hits of a stacked step included (owner 2026-12-24).
+    // TBL replaces the sound's own table for the step's first hit only (Stage 4.4d-4).
+    const tbxId = step.tableId;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
     const trackTable = buildTableModulation(tbxId, safeDuration, instrument.tableTic, window, random);
@@ -567,6 +583,7 @@ export class TrackerBridge {
       // RET XY: re-hit every Y ticks until the next step, each hit cutting the last; X ramps the
       // volume (1-7 quieter, 9-F louder, 0/8 steady). Y = 0: one re-hit after X ticks.
       const voices = [voiceId];
+      this.scheduledHits.push({ when, voices });
       const retrigger = noteCommand('RET');
       if (retrigger) {
         const rampDigit = retrigger.value >> 4;
@@ -710,6 +727,35 @@ export class TrackerBridge {
       this.laneMemories.set(trackId, memory);
     }
     return memory;
+  }
+
+  /** The hits scheduled since the transport last asked: when each one starts, with its re-hits' voices. */
+  private scheduledHits: ScheduledHit[] = [];
+
+  takeScheduledHits(): ScheduledHit[] {
+    const hits = this.scheduledHits;
+    this.scheduledHits = [];
+    return hits;
+  }
+
+  /** While the transport replays steps (resume, tempo change): anything before this was already heard. */
+  private replayFrom: number | null = null;
+
+  setReplayFrom(time: number | null): void {
+    this.replayFrom = time;
+  }
+
+  /** What earlier steps left behind for later ones (RND's last commands, held TBX tables). */
+  saveStepMemory(): StepMemory {
+    return {
+      lanes: [...this.laneMemories].map(([track, memory]) => [track, [...memory] as LaneMemory]),
+      tables: [...this.heldTbx],
+    };
+  }
+
+  restoreStepMemory(memory: StepMemory): void {
+    this.laneMemories = new Map(memory.lanes.map(([track, lanes]) => [track, [...lanes] as LaneMemory]));
+    this.heldTbx = new Map(memory.tables);
   }
 
   /** Forgets what RND would re-play, pending HOPs and held TBX tables; the transport calls this on PLAY. */
@@ -898,6 +944,8 @@ export class TrackerBridge {
       }
       this.fireStep(step, events, stepTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
     }
+    // A replayed step's delay and mixer moves already happened.
+    if (this.replayFrom !== null && stepTime < this.replayFrom) return;
     if (stepSendFx) audioEngine.scheduleSendDelayChange(stepSendFx, stepTime);
     if (stepMixerFx) audioEngine.scheduleMixerChange(stepMixerFx, stepTime);
   }
