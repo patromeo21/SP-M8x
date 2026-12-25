@@ -37,21 +37,8 @@ export function clampValue(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-/** Pixels of finger travel per value step when dragging on a number. */
-export const DRAG_PX_PER_STEP = 6;
 /** Finger travel before a touch counts as a drag rather than a tap. */
 export const DRAG_START_PX = 6;
-
-/**
- * Value after dragging `dy` pixels (up is negative, so dragging up raises the value), like a knob.
- * Wide ranges move faster so FF is reachable in one swipe, unless `fine` asks for single steps.
- */
-export function dragValue(start: number, dy: number, min: number, max: number, fine = false): number {
-  const span = max - min;
-  const stepSize = span > 64 && !fine ? 2 : 1;
-  const steps = Math.trunc(-dy / DRAG_PX_PER_STEP);
-  return clampValue(start + steps * stepSize, min, max);
-}
 
 /** A 1-based number (step, row, slice) shown M8-style from 00: 1 -> "00", 16 -> "0F". */
 export function hexFrom1(oneBased: number, digits = 2): string {

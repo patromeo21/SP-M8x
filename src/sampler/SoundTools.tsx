@@ -1,19 +1,26 @@
 /**
  * The SOUND bay's SMP and PAD tabs (step 4j, owner 2026-12-25): the sample and pad keys that only SAMPLER
- * had. SMP: how the sample plays and its cuts. PAD: mute, share and remove. Used wherever SOUND opens.
+ * had. Settings are slide cells; anything that acts once (CROP, COPY, DELETE...) stays a key, so a slip of the
+ * finger can't set it off. Used wherever SOUND opens.
  */
 import type { ReactNode } from 'react';
+import { ListCell, type ListChoice } from '../components/ListCell';
 import { usePadPerfKey, usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import type { MuteKind } from '../audio/performanceMutes';
 import { projectController } from '../project/projectController';
 import type { PadSlot } from './usePadBank';
 
-const PLY_LABELS: Record<PadSlot['plyMode'], string> = { fwd: 'PLY FWD', rev: 'PLY REV', 'fwd-loop': 'FWD LOOP', 'rev-loop': 'REV LOOP' };
-const TRIGGERS: readonly [PadSlot['triggerMode'], string][] = [['one-shot', '1-SHOT'], ['gate', 'GATE'], ['legato', 'LEGATO']];
+const PLAYS: readonly (ListChoice & { value: PadSlot['plyMode'] })[] = [
+  { value: 'fwd', code: 'FWD', name: 'Forward' }, { value: 'rev', code: 'REV', name: 'Reverse' },
+  { value: 'fwd-loop', code: 'FLOP', name: 'Forward, looping' }, { value: 'rev-loop', code: 'RLOP', name: 'Reverse, looping' }];
+const TRIGGERS: readonly (ListChoice & { value: PadSlot['triggerMode'] })[] = [
+  { value: 'one-shot', code: '1SHT', name: 'One-shot' }, { value: 'gate', code: 'GATE', name: 'Gate: only while held' }, { value: 'legato', code: 'LEGA', name: 'Legato' }];
+const SWITCH: readonly ListChoice[] = [{ value: 'off', code: 'OFF' }, { value: 'on', code: 'ON' }];
+const CHOKES: readonly ListChoice[] = [{ value: 'off', code: 'OFF' }, ...Array.from({ length: 8 }, (_, at) => ({ value: String(at + 1), code: String(at + 1), name: `Group ${at + 1}` }))];
 
 export interface SoundToolActions {
   onTrigger: (mode: PadSlot['triggerMode']) => void;
-  onPly: () => void;
+  onPly: (mode: PadSlot['plyMode']) => void;
   onLoop: () => void;
   onSli: () => void;
   onNotes: () => void;
@@ -21,6 +28,7 @@ export interface SoundToolActions {
   slicePage?: number;
   onSlicePage: () => void;
   onCrop: () => void;
+  onResetEnvelope: () => void;
   /** Left out on SAMPLER, whose toolbar has it. */
   onResample?: () => void;
   onChoke: (group: number | null) => void;
@@ -40,8 +48,9 @@ export interface SoundToolActions {
   note: string;
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="tool-row"><span className="tool-label">{label}</span>{children}</div>
+/** A setting that is on or off: the cell only acts when the choice differs. */
+const SwitchCell = ({ label, ariaLabel, on, disabled, onToggle }: { label: string; ariaLabel: string; on: boolean; disabled: boolean; onToggle: () => void }) => (
+  <ListCell label={label} ariaLabel={ariaLabel} value={on ? 'on' : 'off'} choices={SWITCH} disabled={disabled} onPick={(next) => { if ((next === 'on') !== on) onToggle(); }} />
 );
 
 function PerfKey({ kind }: { kind: MuteKind }) {
@@ -60,28 +69,25 @@ export function SampleTools({ pad, tools }: { pad: PadSlot; tools: SoundToolActi
   const empty = !pad.buffer;
   const slices = pad.sliceMarkers.length >= 2 ? pad.sliceMarkers.length - 1 : 0;
   return (
-    <div className="sound-tools" aria-label={`Sample of pad ${pad.id}`}>
-      <Row label="TRIGGER">
-        {TRIGGERS.map(([mode, label]) => (
-          <button key={mode} type="button" className={`btn ${pad.triggerMode === mode ? 'active' : ''}`} aria-pressed={pad.triggerMode === mode} disabled={empty}
-            onClick={() => tools.onTrigger(mode)}>{label}</button>
-        ))}
-      </Row>
-      <Row label="PLAY">
-        <button type="button" className="btn" disabled={empty} aria-label={`Plays ${PLY_LABELS[pad.plyMode]}: tap for the next way`} onClick={tools.onPly}>{PLY_LABELS[pad.plyMode]}</button>
-        <button type="button" className={`btn ${pad.loopStartFrame === undefined ? '' : 'active'}`} disabled={empty}
-          aria-label={pad.loopStartFrame === undefined ? 'Set a loop start marker' : 'Clear the loop start marker'} onClick={tools.onLoop}>{pad.loopStartFrame === undefined ? 'LOP +' : 'LOP CLR'}</button>
-        <button type="button" className={`btn ${tools.sliOn ? 'active' : ''}`} aria-pressed={tools.sliOn} disabled={empty} aria-label="SLI: the pads play this sample's slices" onClick={tools.onSli}>SLI</button>
+    <div className="cell-rows" aria-label={`Sample of pad ${pad.id}`}>
+      <div className="cell-row">
+        <ListCell label="TRIGGER" ariaLabel="How the pad triggers" value={pad.triggerMode} choices={TRIGGERS} disabled={empty}
+          onPick={(next) => { const pick = TRIGGERS.find((item) => item.value === next); if (pick) tools.onTrigger(pick.value); }} />
+        <ListCell label="PLAY" ariaLabel="Play direction and loop" value={pad.plyMode} choices={PLAYS} disabled={empty}
+          onPick={(next) => { const pick = PLAYS.find((item) => item.value === next); if (pick) tools.onPly(pick.value); }} />
+        <SwitchCell label="LOOP PT" ariaLabel="Loop start marker" on={pad.loopStartFrame !== undefined} disabled={empty} onToggle={tools.onLoop} />
+        <SwitchCell label="SLICES" ariaLabel="SLI: the pads play this sample's slices" on={tools.sliOn} disabled={empty} onToggle={tools.onSli} />
         {tools.slicePage !== undefined && (
-          <button type="button" className="btn active" aria-label={`Slice page ${tools.slicePage + 1}`} onClick={tools.onSlicePage}>PG {tools.slicePage + 1}</button>
+          <ListCell label="PG" ariaLabel="Slice page" value={String(tools.slicePage)} choices={[{ value: '0', code: '1', name: 'Slices 1-64' }, { value: '1', code: '2', name: 'Slices 65-128' }]}
+            onPick={(next) => { if (Number(next) !== tools.slicePage) tools.onSlicePage(); }} />
         )}
-      </Row>
-      <Row label="EDIT">
+        <SwitchCell label="NOTES" ariaLabel="NOTES: phrase notes from C-1 up pick this sample's slices" on={tools.notesOn} disabled={slices < 2} onToggle={tools.onNotes} />
+      </div>
+      <div className="cell-row is-keys">
         <button type="button" className="btn" disabled={empty} aria-label={`Crop ${pad.id}: keep only the audio between S and E`} onClick={tools.onCrop}>CROP</button>
-        <button type="button" className={`btn ${tools.notesOn ? 'active' : ''}`} aria-pressed={tools.notesOn} disabled={slices < 2}
-          aria-label="NOTES: phrase notes from C-1 up pick this sample's slices" onClick={tools.onNotes}>NOTES</button>
         {tools.onResample && <button type="button" className="btn" onClick={tools.onResample}>RESAMPLE</button>}
-      </Row>
+        <button type="button" className="btn" aria-label="Reset the envelope to its default" onClick={tools.onResetEnvelope}>RESET ENV</button>
+      </div>
       <div className="tool-note" role="status">{tools.note}</div>
     </div>
   );
@@ -91,28 +97,26 @@ export function PadTools({ padId, tools }: { padId: string; tools: SoundToolActi
   const choke = projectController.getState().sampler.pads[padId]?.chokeGroup ?? null;
   const owner = projectController.getPadLinkOwner(padId);
   return (
-    <div className="sound-tools" aria-label={`Pad ${padId}`}>
-      <Row label="PLAY">
+    <div className="cell-rows" aria-label={`Pad ${padId}`}>
+      <div className="cell-row is-keys">
+        <ListCell label="CHOKE" ariaLabel="Choke group: pads in one group cut each other" value={choke === null ? 'off' : String(choke)} choices={CHOKES}
+          onPick={(next) => tools.onChoke(next === 'off' ? null : Number(next))} />
         <PerfKey kind="mute" />
         <PerfKey kind="solo" />
-        <button type="button" className={`btn ${choke === null ? '' : 'active'}`} aria-label={`Choke group ${choke ?? 'off'}: pads in one group cut each other. Tap for the next`}
-          onClick={() => tools.onChoke(choke === null ? 1 : choke >= 8 ? null : choke + 1)}>CHOKE {choke ?? 'OFF'}</button>
-      </Row>
-      <Row label="SHARE">
         {tools.copyKey}
         <button type="button" className={`btn ${tools.linking || owner ? 'active' : ''}`} aria-pressed={tools.linking}
           aria-label={owner ? `Unlink ${padId} from ${owner}: its own sound again, starting as a copy` : `Link ${padId}: then tap the pad whose sound it should share`}
           onClick={tools.onLink}>{owner ? 'UNLINK' : 'LINK'}</button>
         <button type="button" className={`btn ${tools.multiCount > 0 ? 'active' : ''}`} aria-pressed={tools.multiCount > 0}
           aria-label={tools.multiCount > 0 ? `Multi on, ${tools.multiCount} pads: tap to finish` : 'Multi: tap more pads, then one knob moves them all'} onClick={tools.onMulti}>MULTI{tools.multiCount > 0 ? ` ${tools.multiCount}` : ''}</button>
-      </Row>
-      <Row label="REMOVE">
+      </div>
+      <div className="cell-row is-keys">
         <button type="button" className="btn" aria-label={`Clear ${padId}'s hits from this phrase, keep its sample`} onClick={tools.onClearHits}>CLR HITS</button>
         <button type="button" data-performance-touch className={`btn ${tools.eraseHeld ? 'active' : ''}`} aria-pressed={tools.eraseHeld} aria-label="Hold and press a pad to erase its hits as they play"
           onPointerDown={() => tools.onErase(true)} onPointerUp={() => tools.onErase(false)} onPointerCancel={() => tools.onErase(false)}>ERASE</button>
         <button type="button" className={`btn red ${tools.deleting === null ? '' : 'active'}`} aria-pressed={tools.deleting !== null}
           aria-label="Delete pads: pick them, then tap here again" onClick={tools.onDelete}>DELETE{tools.deleting ? ` ${tools.deleting}` : ''}</button>
-      </Row>
+      </div>
       <div className="tool-note" role="status">{tools.note || (owner ? `${padId} PLAYS ${owner}'S SOUND` : '')}</div>
     </div>
   );

@@ -3,10 +3,11 @@
  * drag up / down for coarse, sideways for fine, faster drags speed up (dragEngine.ts).
  * Double-tap: back to neutral. A single still tap lets you type a value. The arc shows the value
  * and the knob lights amber while touched; under it, hex (00-FF of its travel) and the real unit.
+ * The 'cell' look (owner 2026-12-25) is the same control as an LCD value cell, like the phrase's.
  */
 import { useEffect, useRef, useState } from 'react';
 import { DOUBLE_TAP_MS, DoubleTap, KnobDrag } from './dragEngine';
-import { toHex } from './hex';
+import { toHex, toSignedHex } from './hex';
 
 export const LOG_KNOB_NOTCHES = 255;
 
@@ -30,8 +31,10 @@ export interface KnobProps {
   onChange: (value: number) => void;
   /** Called once when a drag, double-tap or typed value ends (for saving). */
   onEnd?: (value: number) => void;
-  /** 'cap': the main panel's v5 hardware knob cap (2026-12-20); 'ring' (default): the arc knob. */
-  look?: 'ring' | 'cap';
+  /** 'cap': the main panel's v5 hardware knob cap (2026-12-20); 'cell': an LCD value cell; 'ring' (default): the arc knob. */
+  look?: 'ring' | 'cap' | 'cell';
+  /** 'cell': the big text, where it isn't the hex value (e.g. OFF). */
+  code?: (value: number) => string | null;
   /** Small line under the label on the cap look (e.g. the CTRL's job: RES, BITS). */
   sub?: string;
 }
@@ -74,7 +77,7 @@ function arcPath(fraction: number, r: number, c: number): string {
   return `M ${sx} ${sy} A ${r} ${r} 0 ${large} 1 ${ex} ${ey}`;
 }
 
-export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neutral, scale = 'linear', format, toText, fromText, disabled, onChange, onEnd, look = 'ring', sub }: KnobProps) {
+export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neutral, scale = 'linear', format, toText, fromText, disabled, onChange, onEnd, look = 'ring', sub, code }: KnobProps) {
   // While a finger turns it, the knob shows its own live value (some callers save only on release).
   const [live, setLive] = useState<number | null>(null);
   const value = live ?? savedValue;
@@ -111,15 +114,19 @@ export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neut
   };
 
   const C = 28;
+  const zero = min < 0 ? valueToNotch(0, min, max, step, scale) : null;
+  const cell = look === 'cell' ? (
+    <><i>{label}</i>{typing === null && <><b>{code?.(value) ?? (zero === null ? toHex(Math.round(fraction * 255)) : toSignedHex(notch - zero))}</b><u>{format(value)}</u></>}</>
+  ) : null;
   return (
-    <div className={look === 'cap' ? `knob-unit ${active ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''}` : `knob flex flex-col items-center gap-0.5 select-none ${disabled ? 'opacity-40' : ''}`}>
+    <div className={look === 'cell' ? `slide-cell ${active ? 'is-live' : ''} ${disabled ? 'is-off' : ''}` : look === 'cap' ? `knob-unit ${active ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''}` : `knob flex flex-col items-center gap-0.5 select-none ${disabled ? 'opacity-40' : ''}`}>
       {look === 'ring' && <span className="text-[9px] font-bold tracking-wider text-zinc-400">{label}</span>}
       <div
         role="slider" tabIndex={disabled ? -1 : 0} aria-label={ariaLabel} aria-valuemin={min} aria-valuemax={max}
         aria-valuenow={value} aria-valuetext={format(value)} aria-disabled={disabled}
         title="Drag up/down: coarse. Sideways: fine. Faster = bigger moves. Double-tap: neutral. Tap: type."
         style={look === 'cap' ? { touchAction: 'none', transform: `rotate(${ARC_START - 270 + ARC_SWEEP * fraction}deg)` } : { touchAction: 'none' }}
-        className={look === 'cap' ? 'knob-cap' : 'knob-face cursor-ns-resize'}
+        className={look === 'cell' ? 'slide-face' : look === 'cap' ? 'knob-cap' : 'knob-face cursor-ns-resize'}
         onPointerDown={(event) => {
           if (disabled) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -160,7 +167,7 @@ export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neut
           finish(next);
         }}
       >
-        {look === 'cap' ? <div className="knob-line" /> : <svg width={C * 2} height={C * 2} viewBox={`0 0 ${C * 2} ${C * 2}`} aria-hidden="true">
+        {cell ?? (look === 'cap' ? <div className="knob-line" /> : <svg width={C * 2} height={C * 2} viewBox={`0 0 ${C * 2} ${C * 2}`} aria-hidden="true">
           <circle cx={C} cy={C} r={C - 8} className={active ? 'fill-zinc-800' : 'fill-zinc-900'} stroke="#3f3f46" strokeWidth="1.5" />
           <path d={arcPath(1, C - 3, C)} fill="none" stroke="#27272a" strokeWidth="4" strokeLinecap="round" />
           <path d={arcPath(fraction, C - 3, C)} fill="none" stroke={active ? '#fbbf24' : '#f59e0b'} strokeWidth="4" strokeLinecap="round"
@@ -169,7 +176,7 @@ export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neut
             const rad = ((ARC_START + ARC_SWEEP * fraction) * Math.PI) / 180;
             return <line x1={C} y1={C} x2={C + (C - 11) * Math.cos(rad)} y2={C + (C - 11) * Math.sin(rad)} stroke={active ? '#fde68a' : '#e4e4e7'} strokeWidth="2.5" strokeLinecap="round" />;
           })()}
-        </svg>}
+        </svg>)}
       </div>
       {typing !== null ? (
         <input autoFocus aria-label={`Type ${ariaLabel}`} defaultValue={typing} inputMode="decimal"
@@ -179,7 +186,7 @@ export function Knob({ label, ariaLabel, value: savedValue, min, max, step, neut
             if (event.key === 'Enter') commitTyped(event.currentTarget.value);
             if (event.key === 'Escape') setTyping(null);
           }} />
-      ) : look === 'cap' ? (
+      ) : look === 'cell' ? null : look === 'cap' ? (
         <span className="lbl">{label}{sub && <><br /><span className="knob-sub">{sub}</span></>}<br /><span className="knob-read">{toHex(Math.round(fraction * 255))} {format(value)}</span></span>
       ) : (
         <span className="text-[10px] tabular-nums text-zinc-200"><span className="text-amber-300">{toHex(Math.round(fraction * 255))}</span> {format(value)}</span>

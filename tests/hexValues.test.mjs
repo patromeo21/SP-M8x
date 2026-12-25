@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 const load = async (entry) => import(`data:text/javascript;base64,${Buffer.from((await build({
   entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node',
 })).outputFiles[0].text).toString('base64')}`);
-const { toHex, toSignedHex, hexDigits, parseHex, dragValue, clampValue, DRAG_PX_PER_STEP, hexFrom1, sliceTag, rangePosition, positionValue } = await load('src/components/hex.ts');
+const { toHex, toSignedHex, hexDigits, parseHex, clampValue, hexFrom1, sliceTag, rangePosition, positionValue } = await load('src/components/hex.ts');
 
 test('hex display: plain and signed (2026-12-08)', () => {
   assert.equal(toHex(127), '7F');
@@ -31,12 +31,26 @@ test('typed hex: accepted forms, typos change nothing', () => {
   assert.equal(parseHex('1.5'), null);
 });
 
-test('drag nudge: up raises, down lowers, stays in range', () => {
-  assert.equal(dragValue(64, -DRAG_PX_PER_STEP * 3, 0, 15), 15, 'small range clamps at its max');
-  assert.equal(dragValue(4, -DRAG_PX_PER_STEP * 3, 0, 15), 7, 'one step per few pixels');
-  assert.equal(dragValue(4, DRAG_PX_PER_STEP * 10, 0, 15), 0);
-  assert.equal(dragValue(100, -DRAG_PX_PER_STEP * 10, 0, 255), 120, 'wide ranges move two at a time');
-  assert.equal(dragValue(0, -2, -127, 127), 0, 'under one step of travel changes nothing');
+test('drag nudge: up / down big, sideways one at a time, in range', async () => {
+  // The value boxes turn with the knobs' drag (owner 2026-12-25), in place of the up / down only one.
+  const { KnobDrag, PX_PER_NOTCH } = await load('src/components/dragEngine.ts');
+  const drag = (start, min, max, dx, dy) => {
+    const knob = new KnobDrag(start - min, max - min, 0, 0, 0);
+    let value = start;
+    // Slowly, so only the travel counts.
+    for (let k = 1; k <= 60; k++) value = min + knob.move((dx * k) / 60, (dy * k) / 60, k * 60);
+    return value;
+  };
+  const px = PX_PER_NOTCH;
+  assert.equal(drag(64, 0, 15, 0, -px * 3), 15, 'small range clamps at its max');
+  assert.equal(drag(4, 0, 15, 0, -px * 3), 7, 'one step per few pixels');
+  assert.equal(drag(4, 0, 15, 0, px * 10), 0);
+  assert.equal(drag(100, 0, 255, 0, -px * 5), 120, 'wide ranges move four at a time');
+  assert.equal(drag(100, 0, 255, px * 5, 0), 105, 'sideways is one at a time on any range');
+  assert.equal(drag(100, 0, 255, -px * 5, 0), 95);
+  assert.equal(drag(0, -128, 127, 0, -px * 3), 12, 'MTT: half a tick at a time');
+  assert.equal(drag(0, -128, 127, px * 3, 0), 3);
+  assert.equal(drag(0, -127, 127, 0, -2), 0, 'under one step of travel changes nothing');
   assert.equal(clampValue(200, -127, 127), 127);
 });
 

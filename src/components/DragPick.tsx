@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { LcdPicker, type PickMenu } from './LcdPicker';
 import { DRAG_START_PX } from './hex';
-import { dragChoice } from './dragChoice';
+import { ChoiceDrag } from './dragChoice';
 
 /**
  * A list cell drawn as short LCD text (owner 2026-12-22):
  * - tap opens the LCD drop-down (LcdPicker); the cell touched last carries a small ▾;
- * - hold and drag up / down moves through `choices` and saves once on release (one undo step).
+ * - hold and drag moves through `choices` and saves once on release (one undo step): up / down quicker,
+ *   sideways one at a time (owner 2026-12-25).
  * `hold` is for scrolling lists: a quick swipe still scrolls, a short hold first makes it a drag.
  * The native select stays underneath, out of reach of the finger, for the keyboard and screen readers.
  */
@@ -39,7 +40,7 @@ export interface DragPickProps {
   children: ReactNode;
 }
 
-interface Gesture { id: number; y: number; armed: boolean; dragging: boolean; timer: number | null }
+interface Gesture { id: number; x: number; y: number; drag: ChoiceDrag; armed: boolean; dragging: boolean; timer: number | null }
 
 export function DragPick({ format, value, filled, choices, startAt, onPick, onPreview, hold = false, disabled = false, menu, onChoose, marked, onTouch, children }: DragPickProps) {
   const root = useRef<HTMLSpanElement>(null);
@@ -79,27 +80,31 @@ export function DragPick({ format, value, filled, choices, startAt, onPick, onPr
       onPointerDown={(event) => {
         if (disabled || !event.isPrimary) return;
         const armed = !hold || event.pointerType === 'mouse';
-        const g: Gesture = { id: event.pointerId, y: event.clientY, armed, dragging: false, timer: null };
+        const g: Gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, drag: new ChoiceDrag(choices, value, startAt, event.clientX, event.clientY, event.timeStamp), armed, dragging: false, timer: null };
         if (!armed && canDrag) g.timer = window.setTimeout(() => { g.timer = null; g.armed = true; setLive(true); }, HOLD_MS);
         gesture.current = g;
       }}
       onPointerMove={(event) => {
         const g = gesture.current;
         if (!g || g.id !== event.pointerId) return;
-        const dy = event.clientY - g.y;
+        const dx = Math.abs(event.clientX - g.x), dy = Math.abs(event.clientY - g.y);
         if (!g.armed) {
-          if (Math.abs(dy) >= DRAG_START_PX) stop(); // a swipe: leave it to the scroll
-          return;
+          if (dy >= DRAG_START_PX && dy >= dx) { stop(); return; } // a swipe: leave it to the scroll
+          if (dx < DRAG_START_PX) return;
+          // Sideways never scrolls the list, so it needs no hold.
+          if (g.timer !== null) window.clearTimeout(g.timer);
+          g.timer = null;
+          g.armed = true;
         }
+        const next = g.drag.move(event.clientX, event.clientY, event.timeStamp);
         if (!g.dragging) {
-          if (Math.abs(dy) < DRAG_START_PX) return;
+          if (!g.drag.hasMoved()) return;
           if (!canDrag) { stop(); return; }
           g.dragging = true;
           setLive(true);
           onTouch();
           event.currentTarget.setPointerCapture(event.pointerId);
         }
-        const next = dragChoice(choices, value, startAt, dy);
         if (next !== (picked.current ?? value)) {
           picked.current = next;
           setPreview(next);

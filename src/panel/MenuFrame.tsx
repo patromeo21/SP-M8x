@@ -9,6 +9,7 @@ import type { BankId } from '../project/projectController';
 import { BANKS } from '../sampler/usePadBank';
 import { MixStrip } from './MixStrip';
 import { OpenPopups } from './popups';
+import { usePortrait } from './usePortrait';
 import { HoldLatchKey } from '../components/HoldLatchKey';
 import { PlayMark } from '../components/PlayMark';
 import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
@@ -75,7 +76,10 @@ export interface MenuFrameProps {
 export function MenuFrame(props: MenuFrameProps) {
   const mutes = usePerformanceMutes();
   const [padsShown, setPadsShown] = useState(false);
-  const [mixShown, setMixShown] = useState(false);
+  // Upright the mix bar is part of the phrase, so the key and the bar over the title are landscape's.
+  const mixKey = !usePortrait() && Boolean(props.onMenu);
+  const [mixOn, setMixShown] = useState(false);
+  const mixShown = mixKey && mixOn;
   const perfMode = usePadPerfMode();
   // SAMPLER has the SOUND bay and the pads on its own page, so neither pops up over it (4j).
   const ownParts = props.list !== false && props.page === 'sampler';
@@ -89,7 +93,7 @@ export function MenuFrame(props: MenuFrameProps) {
           ? <span className="crumb">{props.title.split(' › ')[0]} › <span>{props.title.split(' › ')[1] ?? ''}</span></span>
           : <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>}
         {props.onMenu && <button type="button" className="btn" onClick={props.onMenu}>MENU</button>}
-        {props.onMenu && <button type="button" className={`btn icy ${mixShown ? 'active' : ''}`} aria-pressed={mixShown} aria-label="Quick mix: track levels and mutes" onClick={() => setMixShown((shown) => !shown)}>MIX</button>}
+        {mixKey && <button type="button" className={`btn icy ${mixShown ? 'active' : ''}`} aria-pressed={mixShown} aria-label="Quick mix: track levels and mutes" onClick={() => setMixShown((shown) => !shown)}>MIX</button>}
         <span className="mstat" aria-label="Tracks playing">
           {Array.from({ length: 8 }, (_, track) => {
             const on = !trackIsOn(mutes, 'mute', track) && !isTrackSoloedOut(mutes, track);
@@ -134,14 +138,14 @@ export function MenuFrame(props: MenuFrameProps) {
         {props.takeKeys}
         <button type="button" className="btn icy" onClick={props.onRecQuant}>REC QUANT {props.recQuantLabel}</button>
         <button type="button" className="btn" onClick={props.onVel}>VEL {props.velLabel}</button>
-        {!ownParts && <button type="button" className={`btn icy ${props.soundOpen ? 'active' : ''}`} aria-pressed={props.soundOpen} aria-label="Pad sound: volume, envelope, filter, modulation" onClick={props.onSound}>SOUND{perfMode ? (perfMode === 'mute' ? ' · MUTE ON' : ' · SOLO ON') : ''}</button>}
+        {!ownParts && <button type="button" className={`btn icy ${props.soundOpen ? 'active' : ''}`} aria-pressed={props.soundOpen} aria-label="Pad sound: volume, envelope, filter, modulation, sample and pad" onClick={props.onSound}>SOUND{perfMode ? (perfMode === 'mute' ? ' · MUTE ON' : ' · SOLO ON') : ''}</button>}
         <span className="sp" />
         <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
         <button type="button" data-performance-touch className={`btn pink ${props.snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
           onPointerDown={props.onSnapDown} onPointerUp={props.onSnapUp}>SNAP</button>
         {!ownParts && <HoldLatchKey label="HOLD · PADS" name="Pads" shown={padsShown} onShow={setPadsShown} />}
       </footer>
-      {props.onMenu && mixShown && <MixStrip />}
+      {mixShown && <MixStrip />}
       {soundUp && <div className={`soundpop ${padsUp ? 'with-pads' : ''}`}>{props.sound}</div>}
       {padsUp && (
         <div className="padpop show">

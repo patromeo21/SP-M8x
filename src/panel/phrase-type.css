@@ -216,3 +216,17 @@
   .fx-panel :is(.phr-field, .phr-title select, .phr-title button) { height: 34px; }
   .fx-panel .phr-full .phr-foot { height: 36px; }
 }
+
+/* ===== CSS step 4k (owner 2026-12-25) ===== */
+/* Upright: the tool line is a bank, and EUCLID takes its own place, so every step stays in view. */
+.fx-panel .phr-full .phr-bank { flex: none; display: flex; height: 100%; }
+.fx-panel .phr-full .phr-bank button { height: 100%; padding: 0 12px; border: 0; background: #15161c; color: var(--ph-step); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
+.fx-panel .phr-full .phr-bank button.on { background: var(--ph-title); color: #050506; }
+.fx-panel .phr-full .phr-bank button:disabled { color: var(--ph-empty); }
+@media (orientation: portrait) {
+  .fx-panel .phr-full .euclid-panel { position: relative; flex: none; }
+  .fx-panel .phr-full .euclid-panel > .euclid-key:last-child { display: none; }
+  .fx-panel .phr-full .euclid-panel > .euclid-key.is-apply { grid-column: span 2; }
+  .fx-panel .phr-full .phr-foot { justify-content: flex-start; height: 40px; }
+  .fx-panel .phr-full .phr-foot-msg { margin-left: auto; }
+}

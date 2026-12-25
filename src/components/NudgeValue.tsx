@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { clampValue, dragValue, DRAG_START_PX, hexDigits, parseHex, toHex, toSignedHex } from './hex';
+import { KnobDrag } from './dragEngine';
+import { clampValue, hexDigits, parseHex, toHex, toSignedHex } from './hex';
 
 /**
  * Hex value box with nudge editing (2026-12-08):
  * - − / + step by 1, hold to repeat (hidden by default, 2026-12-08; kept for future navigation
  *   buttons — the keyboard arrows use the same step);
- * - drag up or down on the number for big moves, like a knob;
+ * - drag up or down on the number for big moves, sideways for one at a time (the knobs' drag, owner
+ *   2026-12-25, M8 style);
  * - double-tap the number to reset to its default;
- * - long-press the number to type a hex value.
+ * - hold the number and let go without moving to type a hex value (so a hold can still turn into a slide).
  */
 export interface NudgeValueProps {
   value: number;
@@ -35,8 +37,6 @@ export interface NudgeValueProps {
   parse?: (text: string) => number | null;
   /** Extra classes for the number (e.g. MTT's early / late colours). */
   valueClassName?: string;
-  /** Drag one value per step even on a wide range (fine nudges such as MTT). */
-  fineDrag?: boolean;
 }
 
 const HOLD_DELAY_MS = 380;
@@ -44,7 +44,7 @@ const HOLD_REPEAT_MS = 70;
 const LONG_PRESS_MS = 500;
 const DOUBLE_TAP_MS = 300;
 
-export function NudgeValue({ value, min, max, defaultValue, label, onChange, onEditEnd, onReset, signed, digits, disabled, displayOffset = 0, showSteps = false, format, parse, valueClassName, fineDrag = false }: NudgeValueProps) {
+export function NudgeValue({ value, min, max, defaultValue, label, onChange, onEditEnd, onReset, signed, digits, disabled, displayOffset = 0, showSteps = false, format, parse, valueClassName }: NudgeValueProps) {
   const isSigned = signed ?? min < 0;
   const shownMin = min + displayOffset;
   const shownMax = max + displayOffset;
@@ -56,7 +56,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
   const [draft, setDraft] = useState('');
   const latest = useRef(value);
   const repeat = useRef<{ delay: number | null; interval: number | null }>({ delay: null, interval: null });
-  const gesture = useRef<{ id: number; y: number; start: number; dragging: boolean; longPress: number | null } | null>(null);
+  const gesture = useRef<{ id: number; drag: KnobDrag; dragging: boolean; held: boolean; longPress: number | null } | null>(null);
   const lastTap = useRef(0);
 
   useEffect(() => {
@@ -112,6 +112,11 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
       return;
     }
     if (cancelled) return;
+    if (current.held) {
+      setDraft(shown);
+      setTyping(true);
+      return;
+    }
     const now = performance.now();
     if (lastTap.current !== 0 && now - lastTap.current < DOUBLE_TAP_MS) {
       lastTap.current = 0;
@@ -150,7 +155,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
       ) : (
         <span role="spinbutton" tabIndex={disabled ? -1 : 0} aria-label={`${label} value`}
           aria-valuemin={min} aria-valuemax={max} aria-valuenow={displayValue} aria-valuetext={shown}
-          className={`px-1 min-w-[2.2em] text-center cursor-ns-resize select-none${valueClassName ? ` ${valueClassName}` : ''}`}
+          className={`px-1 min-w-[2.2em] text-center cursor-move select-none${valueClassName ? ` ${valueClassName}` : ''}`}
           style={{ touchAction: 'none' }}
           onKeyDown={(e) => {
             if (disabled) return;
@@ -163,20 +168,16 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
             e.stopPropagation();
             e.currentTarget.setPointerCapture(e.pointerId);
             const longPress = window.setTimeout(() => {
-              if (gesture.current && !gesture.current.dragging) {
-                gesture.current = null;
-                setDraft(shown);
-                setTyping(true);
-              }
+              if (gesture.current && !gesture.current.dragging) gesture.current.held = true;
             }, LONG_PRESS_MS);
-            gesture.current = { id: e.pointerId, y: e.clientY, start: latest.current, dragging: false, longPress };
+            gesture.current = { id: e.pointerId, drag: new KnobDrag(latest.current - min, max - min, e.clientX, e.clientY, e.timeStamp), dragging: false, held: false, longPress };
           }}
           onPointerMove={(e) => {
             const g = gesture.current;
             if (!g || g.id !== e.pointerId) return;
-            const dy = e.clientY - g.y;
-            if (!g.dragging && Math.abs(dy) >= DRAG_START_PX) { g.dragging = true; clearLongPress(); }
-            if (g.dragging) set(dragValue(g.start, dy, min, max, fineDrag));
+            const next = min + g.drag.move(e.clientX, e.clientY, e.timeStamp);
+            if (!g.dragging && g.drag.hasMoved()) { g.dragging = true; clearLongPress(); }
+            if (g.dragging) set(next);
           }}
           onPointerUp={(e) => {
             const g = gesture.current;

@@ -1,19 +1,19 @@
 /**
- * SOUND bay (step 4e, owner 2026-12-23): the current pad's VOL / ENV / FLT / MOD on the panel's knobs, with
- * the ways on to its TABLE and to SAMPLER. The SOUND key opens and closes it from every view.
- * Step 4j (owner 2026-12-25): two more tabs, SMP and PAD, hold the sample and pad keys SAMPLER had.
+ * SOUND bay (step 4e, owner 2026-12-23): the current pad's sound, with the ways on to its TABLE and to
+ * SAMPLER. The SOUND key opens and closes it from every view. Step 4k (owner 2026-12-25): four tabs of slide
+ * cells, like the phrase's: SOUND (volume, envelope and filter on one screen), MOD, SMP and PAD.
  */
-import { SOUND_PAGES, SOUND_PAGE_NAMES, SoundPages, type SoundPage } from '../sampler/SoundPages';
+import { ModCells, SoundCells } from '../sampler/SoundCells';
 import { PadTools, SampleTools, type SoundToolActions } from '../sampler/SoundTools';
 import type { PadSlot } from '../sampler/usePadBank';
 
-export type SoundTab = SoundPage | 'SMP' | 'PAD';
-const TAB_NAMES: Readonly<Record<SoundTab, string>> = { ...SOUND_PAGE_NAMES, SMP: 'SAMPLE', PAD: 'PAD' };
-const TABS: readonly SoundTab[] = [...SOUND_PAGES, 'SMP', 'PAD'];
+export type SoundTab = 'SOUND' | 'MOD' | 'SMP' | 'PAD';
+const TABS: readonly SoundTab[] = ['SOUND', 'MOD', 'SMP', 'PAD'];
+const TAB_NAMES: Readonly<Record<SoundTab, string>> = { SOUND: 'SOUND', MOD: 'MODULATION', SMP: 'SAMPLE', PAD: 'PAD' };
 
 export function SoundBay({ pad, targets, onPitch, tab, onTab, onTable, onSampler, tools }: {
   pad: PadSlot;
-  /** Every pad the knobs move: this one, or MULTI's. */
+  /** Every pad the cells move: this one, or MULTI's. */
   targets: readonly string[];
   onPitch: (semitones: number) => void;
   tab: SoundTab;
@@ -39,7 +39,8 @@ export function SoundBay({ pad, targets, onPitch, tab, onTab, onTable, onSampler
       <div className="sound-body">
         {tab === 'SMP' ? <SampleTools pad={pad} tools={tools} />
           : tab === 'PAD' ? <PadTools padId={pad.id} tools={tools} />
-            : <SoundPages page={tab} padId={pad.id} targets={targets} look="cap" pitch={pad.pitch} onPitch={onPitch} />}
+            : tab === 'MOD' ? <ModCells padId={pad.id} targets={targets} />
+              : <SoundCells padId={pad.id} targets={targets} pitch={pad.pitch} onPitch={onPitch} />}
       </div>
     </section>
   );

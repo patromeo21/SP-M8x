@@ -88,7 +88,7 @@
 .fx-panel .menu-notice { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); z-index: 46; max-width: 80%; padding: 4px 12px; border-radius: 4px; background: #15161c; color: #ffb86c; font-family: var(--font-lcd); font-size: 12px; pointer-events: none; }
 /* LCD phrase views and MENU keys follow the theme. */
 /* Phrase text (owner 2026-12-22, "B rich"): the Dracula colours 15% darker with deeper colour; dusty purple column titles. */
-.is-panel-view .fx-panel :is(.phr-small, .phr-full, .lcd-picker) {
+.is-panel-view .fx-panel :is(.phr-small, .phr-full, .lcd-picker, .sound-bay, .mix-strip) {
   --ph-title: #8570ae; --ph-text: #cbcbc6; --ph-step: #81859e; --ph-empty: #464860; --ph-late: #d78f3c; --ph-early: #0ccd54; --ph-warn: #ff5555;
   --ph-inst: #a276de; --ph-vol: #c3cb51; --ph-fx1: #0ccd54; --ph-fx2: #50bfd5; --ph-fx3: #e258aa; --ph-cond: #d78f3c; }
 .is-panel-view .fx-panel .phr-screen { background: #050506; border-color: #44475a; }
@@ -149,48 +149,17 @@
 .fx-panel .sound-pad { min-width: 0; flex: 0 1 112px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 700; color: var(--silk); }
 .fx-panel .sound-pad b { color: #bd93f9; font-size: 15px; }
 .fx-panel .sound-body { container-type: size; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
-.fx-panel .sound-bay .sound-knobs { flex: 1; display: flex; flex-wrap: nowrap; justify-content: space-around; align-items: center; gap: 4px; }
-.fx-panel .sound-bay .knob-unit { min-width: 56px; }
-.fx-panel .sound-bay .knob-cap { width: 44px; height: 44px; }
-.fx-panel .sound-bay .knob-cap::before { width: 30px; height: 30px; }
-.fx-panel .sound-bay .knob-unit .lbl { white-space: nowrap; }
-.fx-panel .sound-bay .knob-unit input { font-size: 16px; }
-.fx-panel .mod-knobs { display: flex; align-items: center; gap: 8px; height: 100%; }
-.fx-panel .mod-slots, .fx-panel .mod-picks { flex: none; display: grid; gap: 5px; grid-template-columns: 1fr 1fr; }
-.fx-panel .mod-slots .btn { width: 38px; min-height: 38px; padding: 2px; }
-.fx-panel .mod-picks .btn { width: 56px; min-height: 38px; padding: 2px; flex-direction: column; font-size: 10px; }
-.fx-panel .mod-picks small { display: block; font-size: 7.5px; color: var(--silk-dim); font-weight: 700; }
-.fx-panel .sound-bay .mod-knobs .knob-unit { min-width: 0; }
-.fx-panel .sound-bay .mod-knobs .knob-cap { width: 36px; height: 36px; }
-.fx-panel .sound-bay .mod-knobs .knob-cap::before { width: 24px; height: 24px; }
-/* Room for bigger knobs: MOD in two rows. */
-@container (min-height: 165px) {
-  .fx-panel .sound-bay .knob-cap { width: 54px; height: 54px; }
-  .fx-panel .sound-bay .knob-cap::before { width: 38px; height: 38px; }
-  .fx-panel .sound-bay .mod-knobs .sound-knobs { flex-wrap: wrap; gap: 10px 0; }
-  .fx-panel .sound-bay .mod-knobs .knob-unit { flex: 0 0 33%; }
-  .fx-panel .sound-bay .mod-knobs .knob-cap { width: 44px; height: 44px; }
-  .fx-panel .sound-bay .mod-knobs .knob-cap::before { width: 30px; height: 30px; }
-  .fx-panel .mod-slots, .fx-panel .mod-picks { grid-template-columns: 1fr; }
-}
-/* Portrait's shorter spot: the keys go side by side. */
-@container (max-height: 105px) {
-  .fx-panel .sound-bay .sound-decay { flex-direction: row; gap: 10px; }
-  .fx-panel .mod-slots, .fx-panel .mod-picks { grid-template-columns: none; grid-auto-flow: column; }
-  .fx-panel .mod-slots .btn { width: 34px; }
-  .fx-panel .mod-picks .btn { width: 52px; }
-}
 /* SOUND in the MENU frame and the full phrase view: over the page, clear of the pads. */
-.fx-panel .soundpop { position: absolute; left: 16px; bottom: 82px; width: 560px; max-width: calc(100% - 32px); height: 212px; z-index: 44; box-shadow: 0 -10px 30px rgba(0,0,0,.6); border-radius: 8px; }
+.fx-panel .soundpop { position: absolute; left: 16px; bottom: 82px; width: 560px; max-width: calc(100% - 32px); height: 162px; z-index: 44; box-shadow: 0 -10px 30px rgba(0,0,0,.6); border-radius: 8px; }
 .fx-panel .soundpop > .sound-bay { height: 100%; border: 1.5px solid #bd93f9; border-radius: 8px; }
 @media (orientation: portrait) { .fx-panel .soundpop.with-pads { bottom: 460px; } }
 .fx-panel .menu-notice { top: 30px; }
 /* EUCLID's controls stay clear of the pads and SOUND. */
 .fx-panel .menu:has(.euclid-panel) :is(.padpop, .soundpop) { bottom: 154px; }
 @media (orientation: portrait) {
-  .fx-panel .menu:has(.euclid-panel) .padpop { bottom: 212px; }
-  .fx-panel .menu:has(.euclid-panel) .soundpop { bottom: 212px; }
-  .fx-panel .menu:has(.euclid-panel) .soundpop.with-pads { bottom: 592px; }
+  .fx-panel .menu:has(.euclid-panel) .padpop { bottom: 250px; }
+  .fx-panel .menu:has(.euclid-panel) .soundpop { bottom: 250px; }
+  .fx-panel .menu:has(.euclid-panel) .soundpop.with-pads { bottom: 628px; }
 }
 /* A pad lighting up only redraws itself. */
 .fx-panel .sp-pad { contain: layout style; }
@@ -206,72 +175,22 @@
 .fx-panel .chassis .sound-head .btn { padding-inline: 6px; }
 .fx-panel .chassis .sp-pad .pad-key, .fx-panel .chassis .sp-pad .pad-name { font-size: 10px; }
 .fx-panel .chassis .sp-pad .pad-name { color: #9aa4cf; }
-.fx-panel .track-pick { flex: none; display: grid; justify-items: center; gap: 4px; }
-.fx-panel .track-pick > div { display: grid; grid-template-columns: 34px 44px 34px; align-items: center; }
-.fx-panel .track-pick .btn { min-height: 38px; padding: 0; font-size: 15px; }
-.fx-panel .track-pick b { text-align: center; font-size: 15px; color: #f1fa8c; }
 
 /* ===== CSS step 4i (owner 2026-12-23): MIX over the phrase title lines, PITCH and COPY on the panel ===== */
-.fx-panel .mix-strip { position: absolute; left: 17px; right: 17px; top: 70px; z-index: 43; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; height: 56px; padding: 5px;
-  background: #282a36; border: 1.5px solid #bd93f9; border-radius: 6px; box-shadow: 0 8px 18px rgba(0,0,0,.55); }
-.fx-panel .mix-track { display: grid; grid-template-columns: minmax(0, 1fr) 30px; gap: 3px; min-width: 0; }
-.fx-panel .mix-track .mk { min-height: 0; padding: 0; font-size: 12px; }
-.fx-panel .mix-track .mk.active { background: linear-gradient(180deg, #ffc98a, #ffb86c); color: #15161c; }
-.fx-panel .mix-fader { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; padding: 0 5px; overflow: hidden; border-radius: 4px; background: #050506; color: #f8f8f2; touch-action: none; cursor: ew-resize; }
-.fx-panel .mix-fader > * { position: relative; }
-.fx-panel .mix-fader i { position: absolute; left: 0; top: 0; bottom: 0; background: #343148; border-bottom: 5px solid #50fa7b; }
-.fx-panel .mix-fader b { font-size: 15px; color: #bd93f9; }
-.fx-panel .mix-fader span { font: 700 13px/1 var(--font-lcd); }
-.fx-panel .mix-track.on .mix-fader { box-shadow: 0 0 0 2px #f1fa8c; }
-.fx-panel .mix-track.is-silent .mix-fader { opacity: .45; }
-@media (orientation: portrait) {
-  .fx-panel .mix-strip { height: 111px; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: 1fr 1fr; }
-}
-.fx-panel .sound-bay .sound-knobs { gap: 2px; }
-.fx-panel .sound-bay .knob-unit { min-width: 48px; }
-/* EUCLID shows its hits in the step lane, so MIX moves down over the scrolled steps while it is open. */
-.fx-panel .menu:has(.euclid-panel) .mix-strip { top: auto; bottom: 154px; }
-@media (orientation: portrait) { .fx-panel .menu:has(.euclid-panel) .mix-strip { bottom: 212px; } }
 .fx-panel .chassis .sp-pad.is-copy { box-shadow: 0 0 0 2px #50fa7b, 0 0 12px rgba(80,250,123,.6); }
 .fx-panel .padpop .pop-banks { grid-template-columns: repeat(4, 1fr) 1.4fr; }
 .fx-panel .copy-key { line-height: 1.05; }
 .fx-panel .copy-key.active { background: linear-gradient(180deg, #7dfc9c, #50fa7b); color: #15161c; }
-@container (min-height: 165px) {
-  .fx-panel .sound-bay .sound-body > .sound-knobs .knob-cap { width: 48px; height: 48px; }
-  .fx-panel .sound-bay .sound-body > .sound-knobs .knob-cap::before { width: 34px; height: 34px; }
-}
 
 /* ===== CSS step 4j (owner 2026-12-25): SMP and PAD tabs, SAMPLER on the panel's own parts, MOD values ===== */
 .fx-panel .sound-pad { flex: 1 1 0; min-width: 34px; }
 .fx-panel .sound-tabs { gap: 4px; margin-right: 0; }
 .fx-panel .sound-tabs .btn { min-width: 40px; }
-.fx-panel .sound-tools { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; padding-top: 7px; }
-.fx-panel .tool-row { flex: 1 1 0; min-height: 0; max-height: 52px; display: flex; align-items: stretch; gap: 6px; }
-.fx-panel .tool-label { flex: none; width: 48px; align-self: center; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--silk-dim); }
-.fx-panel .sound-tools .btn { flex: 1 1 0; min-width: 0; min-height: 0; padding: 2px 3px; font-size: 12px; white-space: nowrap; }
-.fx-panel .sound-tools .btn br { display: none; }
-.fx-panel .sound-tools .btn.is-kept { box-shadow: 0 3px 0 #000, inset 0 0 0 2px #6272a4; }
-.is-panel-view .fx-panel .sound-tools .btn.perf-mute.active { background: linear-gradient(180deg, #ff6e6e, #ff5555); color: #15161c; }
-.is-panel-view .fx-panel .sound-tools .btn.perf-solo.active { background: linear-gradient(180deg, #ffffa5, #f1fa8c); color: #15161c; }
 .fx-panel .tool-note { flex: none; height: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 700; letter-spacing: .03em; color: #ffb86c; }
-/* Portrait's short spot: every key in one line. */
-@container (max-height: 105px) {
-  .fx-panel .sound-tools { flex-flow: row wrap; gap: 5px; padding-top: 5px; align-content: flex-start; }
-  .fx-panel .tool-row { display: contents; }
-  .fx-panel .tool-label { display: none; }
-  .fx-panel .sound-tools .btn { height: calc(100cqh - 28px); max-height: 46px; font-size: 11px; }
-  .fx-panel .tool-note { flex: 0 0 100%; height: 13px; }
-}
-/* MOD values: as big and bright as they need to be read, OFF included. */
-.fx-panel .sound-bay .knob-read { font-size: 9px; }
-.fx-panel .sound-bay .mod-knobs .knob-read { display: block; font-size: 13px; line-height: 1.1; }
-.fx-panel .sound-bay .mod-knobs .knob-unit.is-disabled { opacity: 1; }
-.fx-panel .sound-bay .mod-knobs .knob-unit.is-disabled :is(.knob-cap) { opacity: .45; }
-.fx-panel .sound-bay .mod-knobs .knob-unit.is-disabled .knob-read { color: #a3abc9; }
 
 /* SAMPLER page: waveform over the SOUND bay, pads beside them; the full height is used. */
 .fx-panel .mpage:has(> .sampler-page) { display: flex; overflow: hidden; }
-.fx-panel .sampler-page { flex: 1; min-width: 0; min-height: 0; display: grid; gap: 8px; grid-template: minmax(0, 1fr) 232px / minmax(0, 1fr) 318px; }
+.fx-panel .sampler-page { flex: 1; min-width: 0; min-height: 0; display: grid; gap: 8px; grid-template: minmax(0, 1fr) 176px / minmax(0, 1fr) 318px; }
 .fx-panel .sampler-page-wave { grid-area: 1 / 1; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
 .fx-panel .sampler-page-sound { grid-area: 2 / 1; min-height: 0; }
 .fx-panel .sampler-page-pads { grid-area: 1 / 2 / 3 / 3; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -293,3 +212,64 @@
   .fx-panel .sampler-page-sound { grid-area: 2 / 1; }
   .fx-panel .sampler-page-pads { grid-area: 3 / 1; }
 }
+
+/* ===== CSS step 4k (owner 2026-12-25): SOUND as slide cells, mix cells with SOLO, portrait tool bank ===== */
+/* A value or choice: small title, the value in the phrase's type, its real unit. The whole cell slides. */
+.fx-panel .cell-rows { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding-top: 6px; }
+.fx-panel .cell-row { flex: 1 1 0; min-height: 0; max-height: 70px; display: flex; gap: 3px; }
+.fx-panel .slide-cell { position: relative; flex: 1 1 0; min-width: 0; background: #050506; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.fx-panel .slide-face { position: absolute; inset: 0; cursor: move; }
+.fx-panel .slide-cell :is(.slide-face, .drag-pick) { display: grid; grid-template-rows: 1fr auto auto auto 1fr; justify-items: center; align-items: center; gap: 1px 0; }
+.fx-panel .slide-cell i { grid-row: 2; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-title); white-space: nowrap; }
+.fx-panel .slide-cell :is(b, .drag-pick-text) { grid-row: 3; font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-text); white-space: nowrap; }
+.fx-panel .slide-cell u { grid-row: 4; min-height: 12px; text-decoration: none; font: 600 12px/1 'Barlow Condensed', sans-serif; color: var(--ph-fx2); white-space: nowrap; }
+.fx-panel .slide-cell .drag-pick { position: absolute; inset: 0; height: auto; cursor: move; }
+.fx-panel .slide-cell .drag-pick > :is(i, u) { pointer-events: none; }
+.fx-panel .slide-cell .drag-pick-text { color: var(--ph-vol); }
+.fx-panel .slide-cell .drag-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; pointer-events: none; }
+.fx-panel .slide-cell.is-live, .fx-panel .slide-cell:has(.drag-pick[data-live]) { box-shadow: inset 0 0 0 2px var(--ph-cursor, #f1fa8c); }
+.fx-panel .slide-cell:has(:focus-visible) { outline: 1px solid var(--ph-title); }
+.fx-panel .slide-cell.is-off :is(b, u, .drag-pick-text) { color: var(--ph-step); opacity: .75; }
+.fx-panel .slide-cell > input { position: absolute; left: 3px; right: 3px; bottom: 4px; width: calc(100% - 6px); height: calc(100% - 22px); padding: 0; border: 1px solid var(--ph-vol); background: #15161c; color: var(--ph-text); text-align: center; font: 600 16px/1 'Barlow Condensed', sans-serif; }
+.fx-panel .slide-cell:has(> input) .slide-face { grid-template-rows: 4px auto 1fr; }
+/* SMP and PAD have a message line, and no units to show. */
+.fx-panel .cell-rows:has(> .tool-note) .slide-cell u { display: none; }
+/* Keys: what acts once. */
+.fx-panel .cell-row.is-keys { gap: 6px; padding-bottom: 3px; }
+.fx-panel .cell-row.is-keys .btn { flex: 1 1 0; min-width: 0; min-height: 0; padding: 2px 3px; font-size: 12px; white-space: nowrap; }
+.fx-panel .cell-row.is-keys .btn br { display: none; }
+.fx-panel .cell-row .btn.is-kept { box-shadow: 0 3px 0 #000, inset 0 0 0 2px #6272a4; }
+.is-panel-view .fx-panel .cell-row .btn.perf-mute.active { background: linear-gradient(180deg, #ff6e6e, #ff5555); color: #15161c; }
+.is-panel-view .fx-panel .cell-row .btn.perf-solo.active { background: linear-gradient(180deg, #ffffa5, #f1fa8c); color: #15161c; }
+/* Portrait's short spot on the panel: everything in one line. */
+@container (max-height: 85px) {
+  .fx-panel .cell-rows { flex-flow: row wrap; align-content: center; gap: 0 3px; padding-top: 5px; }
+  .fx-panel .cell-row { display: contents; }
+  .fx-panel .slide-cell { height: calc(100cqh - 8px); max-height: 54px; }
+  .fx-panel .cell-row.is-keys .btn { height: calc(100cqh - 26px); max-height: 48px; font-size: 11px; }
+  .fx-panel .cell-rows:has(> .tool-note) .slide-cell { height: calc(100cqh - 22px); }
+  .fx-panel .tool-note { flex: 0 0 100%; height: 13px; }
+}
+
+/* MIX: a level cell a track, M and S beside it (landscape) or under it (upright, where it is always there). */
+.fx-panel .mix-strip { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; padding: 4px; background: #050506; }
+.fx-panel .mix-strip:not(.is-inline) { position: absolute; left: 17px; right: 17px; top: 70px; z-index: 43; height: 56px; border: 1px solid #bd93f9; border-radius: 6px; }
+.fx-panel .mix-track { display: grid; grid-template-columns: minmax(0, 1fr) 28px 28px; gap: 2px; min-width: 0; }
+.fx-panel .mix-fader { position: relative; display: grid; align-content: center; justify-items: center; gap: 3px; min-width: 0; overflow: hidden; background: #15161c; touch-action: none; cursor: move; }
+.fx-panel .mix-fader > * { position: relative; }
+.fx-panel .mix-fader i { position: absolute; left: 0; top: 0; bottom: 0; background: #2b2840; border-bottom: 3px solid var(--ph-early); }
+.fx-panel .mix-fader b { font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-inst); }
+.fx-panel .mix-fader span { font: 600 13px/1 'Barlow Condensed', sans-serif; color: var(--ph-text); }
+.fx-panel .mix-track.rec b { color: var(--ph-late); }
+.fx-panel .mix-track.on .mix-fader { background: var(--ph-inst); }
+.fx-panel .mix-track.on .mix-fader i { background: transparent; }
+.fx-panel .mix-track.on .mix-fader :is(b, span) { color: #050506; }
+.fx-panel .mix-track.is-silent .mix-fader { opacity: .45; }
+.fx-panel .mix-strip .mix-track .mix-key { min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: #1d1e27; color: var(--ph-step); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; touch-action: none; }
+.fx-panel .mix-strip .mix-track .mix-key.is-mute.on { background: #ff5555; color: #050506; }
+.fx-panel .mix-strip .mix-track .mix-key.is-solo.on { background: #f1fa8c; color: #050506; }
+/* EUCLID shows its hits in the step lane, so the bar moves down over the scrolled steps while it is open. */
+.fx-panel .menu:has(.euclid-panel) .mix-strip:not(.is-inline) { top: auto; bottom: 154px; }
+.fx-panel .mix-strip.is-inline { flex: none; height: 78px; border-top: 1px solid #282a36; padding: 3px 8px; gap: 6px; }
+.fx-panel .mix-strip.is-inline .mix-track { grid-template: minmax(0, 1fr) 32px / 1fr 1fr; }
+.fx-panel .mix-strip.is-inline .mix-fader { grid-column: 1 / 3; grid-template-columns: auto auto; justify-content: space-evenly; align-items: center; }
