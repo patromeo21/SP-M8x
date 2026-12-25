@@ -319,8 +319,15 @@ Smoke test at the end: groove feel, MTT nudges, loop wraps, takes, captures.
   - SEQUENCER > PHRASE opens the full view; PHRASE ▸ the small one. REC and PLAY dim until on. Labels 11.5 px.
   - DRAWER and its CTRL 1-3 removed (they reached no audio); TUBE WARMTH is live in MORE until MIXER takes it (step 5). MORE closes on any press outside it, screen changes included.
   - EUCLID (its own commit, easy to revert): ROT 00 starts on step 0 (tracker/euclidPattern; the generator and its locked test are unchanged). Hits already written stay as they are. Open: EUCLID writes STEPS once from step 0 and does not repeat to the end of the phrase; a LOOP switch is proposed.
-- 4i built (not yet owner-checked), branch feat/css-4i-mix-copy-pitch, owner 2026-12-23. Next: 4g (MST).
-  - EUCLID values without leading zeros, as the step lane: STEPS = the last step it runs to (F = 16 steps, 1F = 32), ROT = the step of the first hit, HITS = a count (all 16 reads 10). The EUCLID spec PDF still shows the two-digit values.
+- ✅ 4i owner-checked 2026-12-24, fast-forwarded into fix/ipad-viewport at 82cba16.
+  - EUCLID values without leading zeros: STEPS and HITS are counts (3 over 8 reads 8 / 3, a bar reads 10; owner choice A, 2026-12-24, built with 4g), ROT = the step of the first hit, as the step lane. Display only: all 91,520 settings up to 64 steps give the same patterns as before, and as the original generator (one ROT lower since ROT 0 starts on step 0). The EUCLID spec PDF still shows the two-digit values.
   - MIX key beside MENU in the full phrase view: T1-T8 strip in dB (slide = level, tap = select, double-tap = 0 dB, M = latch / hold mute). It covers the title lines and step lane, no steps; while EUCLID is open it sits above the EUCLID controls so the lane stays visible.
   - COPY (PAD / REC bay, and beside the bank keys in HOLD · PADS): tap COPY, tap empty pads in any bank, tap COPY to finish. Loaded pads are refused. Copies the sample settings, pitch, whole sound with its table, choke group and voices; not the track. SAMPLER's COPY does the same; CHOP does not use it.
   - PITCH knob, -24 to +24 semitones, on SOUND > VOL; heard from the next hit.
+- 4g built (not yet owner-checked), branch feat/css-4g-mst-lcd, 2026-12-24: MST on the main LCD, ported from docs/design/lcd-reference.html.
+  - TRK / MST switch on the LCD's top line (tap or slide, latches; track keys, pads and page changes leave it). MST opens on NIGHT RANGE; tapping the picture flips it with GRAVITY; drag tilts GRAVITY.
+  - DB NOW, PEAK, AVG, GLUE, LIMIT read the true output. What is held back = into the chain less what comes out, with the chain's own delay and level measured once offline; MASTER and TUBE WARMTH do not count as gain reduction. Under -80 dB reads as silence.
+  - Rain = the delay's RETURN, wind = its FEEDBACK, both only while echoes sound (live commands included). MST only. Snow (reverb) and CRT grain (drive) wait for the DSP stage.
+  - Read-only taps, built the first time they are needed (audio/masterMeters.ts; TrackMeters.listenToAll for GRAVITY, resting otherwise). The master chain itself is unchanged; its nodes are now made in one place (createMasterCharacter) so the measuring copy cannot drift from it.
+  - With imports at -12 dBFS a normal mix rarely wants past 0 dB: eight identical kicks with MASTER and TUBE WARMTH full reach about +3 dB.
+  - Next: CSS step 5 (MENU pages, COMMAND HELP, scope line on the MENU headers, theme switch); order still to be confirmed by the owner. EUCLID LOOP still waits for the owner's decision.

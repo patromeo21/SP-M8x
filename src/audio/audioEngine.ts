@@ -4,6 +4,7 @@
  */
 
 import { TrackMeters, type TrackMeter } from './trackMeters';
+import { MasterMeters, type MasterMeter } from './masterMeters';
 import {
   duckEnd, duckValueAt, fillReleaseCurve, freshSidechain, isSidechainSource, isSidechainTarget, normalizeSidechain,
   sidechainAmount, sidechainTiming, type DuckTrigger, type SidechainSettings, type SidechainTiming,
@@ -201,6 +202,8 @@ class AudioEngine {
   /** CSS step 4d: which track each voice slot last played for, and the LCD's read-only track meter. */
   private readonly slotTracks = new Map<VoiceFxSlot, number>();
   private trackMeters: TrackMeters | null = null;
+  private masterMeters: MasterMeters | null = null;
+  private masterGlue: DynamicsCompressorNode | null = null;
   /** Track volumes as playing now (VT commands move them); `mixerTrackVolumes` are the MIXER faders. */
   private trackVolumes = Array.from({ length: 8 }, () => 1);
   private mixerTrackVolumes = Array.from({ length: 8 }, () => 1);
@@ -256,21 +259,9 @@ class AudioEngine {
       // masterInput -> tubeWarmthGain -> glue compressor -> makeup trim -> light peak tape
       //   -> fast peak compressor -> masterGain (volume) -> safety clamp -> out
       // (meters and capture read the true output). Quiet material passes at unity.
-      const glue = this.ctx.createDynamicsCompressor();
-      glue.threshold.value = MASTER_GLUE_THRESHOLD_DB;
-      glue.knee.value = 6;
-      glue.ratio.value = MASTER_GLUE_RATIO;
-      glue.attack.value = 0.003;
-      glue.release.value = 0.15;
-      // Web Audio adds automatic makeup gain to every compressor; this trim takes it back out.
-      const glueTrim = this.ctx.createGain();
-      glueTrim.gain.setValueAtTime(MASTER_GLUE_MAKEUP_TRIM, this.ctx.currentTime);
-      const tape = this.ctx.createWaveShaper();
-      tape.curve = makeTapePeakCurve();
-      tape.oversample = '2x';
-      this.masterInput.connect(this.tubeWarmthGain).connect(glue).connect(glueTrim).connect(tape);
-      const limiter = createMasterLimiterNode(this.ctx);
-      tape.connect(limiter);
+      const { glue, limiter } = createMasterCharacter(this.ctx);
+      this.masterGlue = glue;
+      this.masterInput.connect(this.tubeWarmthGain).connect(glue);
       const safetyShaper = createSafetySaturationNode(this.ctx);
       limiter.connect(this.masterGain).connect(safetyShaper);
       safetyShaper.connect(this.ctx.destination);
@@ -501,6 +492,41 @@ class AudioEngine {
     }
     this.trackMeters.follow(trackIndex);
     return this.trackMeters.meter;
+  }
+
+  /**
+   * CSS step 4g: the whole mix for the LCD's MST view, before and after the master chain, with the delay's
+   * echoes. Built the first time MST is shown; null until audio has started.
+   */
+  public meterMaster(): MasterMeter | null {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.sendDelay || !this.tubeWarmthGain || !this.masterOutput || !this.masterGlue) return null;
+    this.masterMeters ??= new MasterMeters(this.ctx,
+      { into: this.tubeWarmthGain, out: this.masterOutput, echo: this.sendDelay.returnGain, glue: this.masterGlue },
+      (context) => {
+        const { glue, limiter } = createMasterCharacter(context);
+        const safety = createSafetySaturationNode(context);
+        limiter.connect(safety);
+        return { input: glue, output: safety };
+      });
+    return this.masterMeters.meter;
+  }
+
+  /** Every track on its own (GRAVITY), or null to let those taps rest. */
+  public meterAllTracks(on: boolean): readonly (readonly [AnalyserNode, AnalyserNode])[] | null {
+    if (!on) {
+      this.trackMeters?.restAll();
+      return null;
+    }
+    return this.trackMeters && this.ctx?.state === 'running' ? this.trackMeters.listenToAll() : null;
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
+  /** The delay as it is sounding now, commands included. */
+  public getLiveSendDelay(): Readonly<SendDelaySettings> {
+    return this.liveSendDelay;
   }
 
   /** The newest voice sounding now on a track, or of a pad: which pad, which track, and where it is (seconds). */
@@ -1878,6 +1904,25 @@ class AudioEngine {
     console.warn(`[SP-M8x AudioEngine] ${message}`);
     for (const listener of this.overloadListeners) listener(message);
   }
+}
+
+/** The master's character stage, joined up: glue compressor -> makeup trim -> light peak tape -> fast peak compressor. */
+function createMasterCharacter(context: BaseAudioContext): { glue: DynamicsCompressorNode; limiter: DynamicsCompressorNode } {
+  const glue = context.createDynamicsCompressor();
+  glue.threshold.value = MASTER_GLUE_THRESHOLD_DB;
+  glue.knee.value = 6;
+  glue.ratio.value = MASTER_GLUE_RATIO;
+  glue.attack.value = 0.003;
+  glue.release.value = 0.15;
+  // Web Audio adds automatic makeup gain to every compressor; this trim takes it back out.
+  const trim = context.createGain();
+  trim.gain.setValueAtTime(MASTER_GLUE_MAKEUP_TRIM, context.currentTime);
+  const tape = context.createWaveShaper();
+  tape.curve = makeTapePeakCurve();
+  tape.oversample = '2x';
+  const limiter = createMasterLimiterNode(context);
+  glue.connect(trim).connect(tape).connect(limiter);
+  return { glue, limiter };
 }
 
 /**

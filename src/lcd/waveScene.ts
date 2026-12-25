@@ -18,15 +18,15 @@ const HISTORY = 96;
 const HISTORY_MS = 1300;
 
 /** Dracula spectrum: quiet to 0 dB. Past 0 dB the picture is solid white (owner 2026-12-23). */
-const RAMP = [[52, 54, 70], [68, 71, 90], [98, 114, 164], [189, 147, 249], [139, 233, 253], [80, 250, 123], [241, 250, 140], [255, 184, 108], [255, 85, 85]] as const;
+export const RAMP = [[52, 54, 70], [68, 71, 90], [98, 114, 164], [189, 147, 249], [139, 233, 253], [80, 250, 123], [241, 250, 140], [255, 184, 108], [255, 85, 85]] as const;
 const WHITE = [248, 248, 242] as const;
-const WHITE_INDEX = 60;
-const RED_INDEX = 55;
-const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((step) => (step + 0.5) / 16);
+export const WHITE_INDEX = 60;
+export const RED_INDEX = 55;
+export const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((step) => (step + 0.5) / 16);
 
-const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
-const smooth = (t: number) => t * t * (3 - 2 * t);
-const pack = (rgb: readonly number[], dim = 1) => ((255 << 24) | (Math.round(rgb[2] * dim) << 16) | (Math.round(rgb[1] * dim) << 8) | Math.round(rgb[0] * dim)) >>> 0;
+export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+export const smooth = (t: number) => t * t * (3 - 2 * t);
+export const pack = (rgb: readonly number[], dim = 1) => ((255 << 24) | (Math.round(rgb[2] * dim) << 16) | (Math.round(rgb[1] * dim) << 8) | Math.round(rgb[0] * dim)) >>> 0;
 
 const palette = (dim: number): Uint32Array => Uint32Array.from({ length: 64 }, (_, i) => {
   if (i > RED_INDEX) return pack(WHITE, dim);
@@ -34,9 +34,9 @@ const palette = (dim: number): Uint32Array => Uint32Array.from({ length: 64 }, (
   const from = Math.min(RAMP.length - 2, Math.floor(at));
   return pack(RAMP[from].map((value, c) => value + (RAMP[from + 1][c] - value) * (at - from)), dim);
 });
-const LIT = palette(1);
-const OUTSIDE = palette(0.66);
-const INK = pack([0, 0, 0]);
+export const LIT = palette(1);
+export const OUTSIDE = palette(0.66);
+export const INK = pack([0, 0, 0]);
 const CUT = pack([139, 233, 253]);
 
 /** The Dracula colour for a height 0-1 (step lights). */

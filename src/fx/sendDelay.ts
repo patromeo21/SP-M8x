@@ -121,7 +121,8 @@ export class SendDelay {
   private readonly delayR: DelayNode;
   private readonly feedbackL: GainNode;
   private readonly feedbackR: GainNode;
-  private readonly returnGain: GainNode;
+  /** The echoes alone, after the return volume. */
+  public readonly returnGain: GainNode;
 
   constructor(context: BaseAudioContext, destination: AudioNode) {
     this.input = context.createGain();

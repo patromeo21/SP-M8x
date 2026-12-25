@@ -6,7 +6,7 @@ export const DOTS_H = 276;
 export const K = 2;
 
 export const LCD_COLORS = {
-  label: '#6272A4', text: '#F8F8F2', value: '#F1FA8C', purple: '#BD93F9', orange: '#FFB86C', cyan: '#8BE9FD', line: '#44475A', black: '#000',
+  label: '#6272A4', text: '#F8F8F2', value: '#F1FA8C', purple: '#BD93F9', orange: '#FFB86C', cyan: '#8BE9FD', line: '#44475A', red: '#FF5555', black: '#000',
 } as const;
 
 type Ctx = CanvasRenderingContext2D;
