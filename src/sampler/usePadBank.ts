@@ -69,7 +69,8 @@ export interface PadBankApi {
   copyPad: (sourceId: string, destinationId: string) => Promise<void>;
   deletePads: (padIds: string[]) => Promise<void>;
   triggerPad: (padId: string, onTriggered?: (time: number) => number | void, semitoneOffset?: number, pointerTime?: number, sliceIndex?: number, playThrough?: boolean) => (pointerTime?: number) => void;
-  preparePads: (padIds: string[]) => Promise<void>;
+  /** Loads the pads a phrase uses and returns the ones with no sample, which stay silent. */
+  preparePads: (padIds: string[]) => Promise<string[]>;
   refreshFromStorage: () => Promise<void>;
   getPadSettings: (padId: string) => PadSlot | undefined;
   stopAll: () => void;
@@ -77,9 +78,6 @@ export interface PadBankApi {
   storageStatus: string;
   storageError: boolean;
 }
-
-export const formatPadLabel = (padId: string): string =>
-  `${padId[0]}${padId.slice(1).padStart(2, '0')}`;
 
 const emptySlot = (id: string): PadSlot => ({
   id, name: 'EMPTY', buffer: null, sampleKey: null, loading: false, startPct: 0, endPct: 100, pitch: 0,
@@ -627,11 +625,13 @@ export function usePadBank(): PadBankApi {
 
   const preparePads = useCallback(async (padIds: string[]) => {
     if (!storageReady) throw new Error('Pads are still restoring.');
+    const empty: string[] = [];
     for (const id of new Set(padIds)) {
       const slot = slotsRef.current[id];
-      if (!slot?.sampleKey) throw new Error(`Phrase references empty pad ${id}.`);
+      if (!slot?.sampleKey) { empty.push(id); continue; }
       if (!slot.buffer) await ensureBuffer(id, slot.sampleKey);
     }
+    return empty;
   }, [ensureBuffer, storageReady]);
 
   const getPadSettings = useCallback((padId: string) => slotsRef.current[padId], []);

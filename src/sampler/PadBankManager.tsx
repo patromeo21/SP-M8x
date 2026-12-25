@@ -7,14 +7,11 @@ import type { BankId } from '../project/projectController';
 import type { PadPlayMode } from './chromatic';
 import { projectController } from '../project/projectController';
 import { padIdToInstrumentId } from './padIds';
-import { clearPads, isPadSoloedOut, latchOrHold, padIsOn, withPad, type MuteKind } from '../audio/performanceMutes';
-import { dimLitClass, litClass, setPadPerfMode, usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
+import { isPadSoloedOut, latchOrHold, padIsOn, withPad, type MuteKind } from '../audio/performanceMutes';
+import { dimLitClass, litClass, usePadPerfKey, usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import { withTouchPosition } from '../tracker/recordVelocity';
 
 export type { PadPlayMode };
-
-/** Long-press on a lit MUTE / SOLO key clears all its pads. */
-const CLEAR_HOLD_MS = 500;
 
 export interface PadBankManagerProps {
   slots: Record<string, PadSlot>;
@@ -30,6 +27,8 @@ export interface PadBankManagerProps {
   deletePick?: { selected: readonly string[]; onToggle: (padId: string) => void };
   /** Panel COPY key (4i): while set, a pad press pastes on that pad instead of playing it. */
   copyPick?: { source: string; onPaste: (padId: string) => void };
+  /** SOUND's LINK and MULTI (4j): while set, a pad press picks that pad; `lit` pads show as picked. */
+  toolPick?: { lit: readonly string[]; onPick: (padId: string) => void };
   copyPad: PadBankApi['copyPad'];
   storageReady: boolean;
   updatePad: PadBankApi['updatePad'];
@@ -74,7 +73,7 @@ const clampPitchSemitones = (pitch: number): number =>
 
 export const PadBankManager: React.FC<PadBankManagerProps> = ({
   slots, activeBank, selectedPadId, padPlayMode, chromaticRootOffset,
-  setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad, deletePick, copyPick,
+  setPadPlayMode, setChromaticRootOffset, triggerPad, deletePads, copyPad, deletePick, copyPick, toolPick,
   storageReady, updatePad, sliActive, setSliActive, sidechainSourcePad = null, onClearPad, onCropPad,
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
@@ -86,7 +85,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   // (tap = latch, hold = momentary). Performance only, never saved.
   // The mode survives page switches (owner 2026-12-16); long-press a mode key to clear its pads.
   const perfMode = usePadPerfMode();
-  const clearHoldRef = useRef<{ timer: number; cleared: boolean } | null>(null);
+  const perfKeys = { mute: usePadPerfKey('mute'), solo: usePadPerfKey('solo') };
   const mutes = usePerformanceMutes();
   const pressPerf = (kind: MuteKind, padId: string) => latchOrHold(
     () => padIsOn(audioEngine.getPerformanceMutes(), kind, padId),
@@ -347,7 +346,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   /** One pad's touch handlers (play, MUTE / SOLO modes, erase, edit modes), shared by both looks. */
   const padHandlers = (padId: string, padIndex: number) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (deletePick || copyPick) return;
+      if (deletePick || copyPick || toolPick) return;
       if (perfMode) {
         releasePadPointer(event.pointerId);
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -380,6 +379,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     },
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
       if (copyPick) { copyPick.onPaste(padId); return; }
+      if (toolPick) { toolPick.onPick(padId); return; }
       if (deletePick) { deletePick.onToggle(padId); return; }
       if (perfMode) {
         // Keyboard press in a MUTE / SOLO mode: toggle (pointer presses are handled on down).
@@ -392,7 +392,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   });
 
   // A pad that acts on the press itself; the pick / erase / copy modes wait for the click instead.
-  const pressPlays = !deletePick && !copyPick && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld;
+  const pressPlays = !deletePick && !copyPick && !toolPick && !deleteMode && !copySourcePadId && !linkSourcePadId && !multiActive && !effectiveEraseHeld;
   if (look === 'panel') {
     // v5 / MPC order: 13-16 on top, 1-4 at the bottom; rows alternate pink / blue from the top.
     const panelOrder = [13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4];
@@ -410,7 +410,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
               Math.floor(position / 4) % 2 === 0 ? 'theme-pink' : 'theme-blue',
               padId === selectedPadId ? 'is-selected' : '',
               deletePick?.selected.includes(padId) ? 'is-del' : '',
-              copyPick?.source === padId ? 'is-copy' : '',
+              copyPick?.source === padId || toolPick?.lit.includes(padId) ? 'is-copy' : '',
               sliView ? (padSlice === null ? 'is-off' : padSlice === soundingSlice ? 'is-sounding' : '') : hasSample ? '' : 'is-empty',
               padMuted ? 'is-muted' : padSoloed ? 'is-soloed' : isPadSoloedOut(mutes, padId) ? 'is-out' : '',
             ].filter(Boolean).join(' ');
@@ -436,28 +436,11 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
           {(['mute', 'solo'] as const).map((kind) => {
             const count = (kind === 'mute' ? mutes.padMute : mutes.padSolo).length;
             const look = perfMode === kind ? litClass(kind, true) : count > 0 ? dimLitClass(kind) : litClass(kind, false);
-            const endHold = () => {
-              if (clearHoldRef.current) window.clearTimeout(clearHoldRef.current.timer);
-            };
             return (
               <button key={kind} type="button" aria-pressed={perfMode === kind}
                 aria-label={kind === 'mute' ? 'Pad mute mode' : 'Pad solo mode'}
                 title={kind === 'mute' ? 'Pads mute instead of playing. Tap a pad: latch. Hold: only while held. Long-press this key: unmute all pads.' : 'Pads solo instead of playing. Tap a pad: latch. Hold: only while held. Long-press this key: clear all pad solos.'}
-                onPointerDown={() => {
-                  endHold();
-                  const hold = { timer: 0, cleared: false };
-                  hold.timer = window.setTimeout(() => {
-                    hold.cleared = true;
-                    audioEngine.setPerformanceMutes(clearPads(audioEngine.getPerformanceMutes(), kind));
-                  }, CLEAR_HOLD_MS);
-                  clearHoldRef.current = hold;
-                }}
-                onPointerUp={endHold} onPointerCancel={endHold} onPointerLeave={endHold}
-                onClick={() => {
-                  // A long-press already cleared the pads; it doesn't also flip the mode.
-                  if (clearHoldRef.current?.cleared) { clearHoldRef.current = null; return; }
-                  setPadPerfMode(perfMode === kind ? null : kind);
-                }}
+                {...perfKeys[kind]}
                 className={`rounded border px-2 py-0.5 font-bold transition-[background-color,box-shadow] duration-75 ${look}`}>
                 {kind === 'mute' ? 'MUTE' : 'SOLO'}{count > 0 ? ` ${count}` : ''}
               </button>

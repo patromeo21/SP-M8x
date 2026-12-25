@@ -133,7 +133,7 @@ export function SoundPages({ page, padId, targets, look = 'ring', pitch, onPitch
               <span className="text-amber-300 text-[9px]" aria-label="Saved hold">saved HOLD {Math.round(activeAhdsr.holdTime * 1000)}ms</span>
             )}
             <button type="button" aria-label="Reset AHDSR envelope to default" className={keyClass(false)}
-              onClick={() => projectController.resetPadAdsr(padId, 'manual-reset')}>RESET</button>
+              onClick={() => targets.forEach((id) => projectController.resetPadAdsr(id, 'manual-reset'))}>RESET</button>
           </div>
         </div>
       )}
@@ -151,7 +151,7 @@ export function SoundPages({ page, padId, targets, look = 'ring', pitch, onPitch
             onEnd={(value) => targets.forEach((id) => { projectController.setPadResonance(id, value); audioEngine.setPadResonance(id, value); })} />
         </div>
       )}
-      {page === 'MOD' && instrument && (look === 'cap' ? <ModKnobs padId={padId} instrument={instrument} /> : (
+      {page === 'MOD' && instrument && (look === 'cap' ? <ModKnobs targets={targets} instrument={instrument} /> : (
         <ModSlotsDrawer
           padId={padId}
           instrument={instrument}

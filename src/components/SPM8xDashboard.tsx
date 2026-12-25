@@ -42,6 +42,8 @@ import {
 } from '../tracker/padEraseAndClear';
 import type { FxBus } from '../fx/fxEngine';
 import { NeutralRange } from './NeutralRange';
+import { emptyPadsMessage } from '../sampler/emptyPads';
+import { SamplerPage, type SamplerParts } from '../sampler/SamplerPage';
 import { currentHitVelocity, fixedVelocity, isVelocityMode, setFixedVelocity, setVelocityMode, velocityMode, type VelocityMode } from '../tracker/recordVelocity';
 import { isRecQuant, quantizeRecordPosition, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
@@ -480,8 +482,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           const state = projectController.getState();
           const pattern = state.tracker.patterns[state.settings.activePatternIndex];
           if (!pattern) throw new Error('Active phrase is unavailable.');
-          await padBank.preparePads(collectPatternPadIds(pattern));
+          // An empty pad stays silent and is named on the LCD; the rest of the phrase plays (owner 2026-12-25).
+          const empty = await padBank.preparePads(collectPatternPadIds(pattern));
           if (generation !== startGeneration.current) return;
+          if (empty.length > 0) setTransportMessage(emptyPadsMessage(empty));
           await trackerEngine.start(state.settings.bpm, armed && countInEnabled);
         }
         if (generation !== startGeneration.current) return;
@@ -550,10 +554,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     trackerEngine.queuePattern(null);
     setQueuedPatternIndex(index);
     setTransportMessage('PREPARING QUEUED PHRASE');
-    void padBank.preparePads(collectPatternPadIds(pattern)).then(() => {
+    void padBank.preparePads(collectPatternPadIds(pattern)).then((empty) => {
       if (request !== queueGeneration.current) return;
       const queued = trackerEngine.queuePattern(index);
-      setTransportMessage('');
+      setTransportMessage(emptyPadsMessage(empty));
       if (!queued) setQueuedPatternIndex(null);
     }).catch((error: unknown) => {
       if (request !== queueGeneration.current) return;
@@ -742,12 +746,13 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const displayStepNumber = Math.max(0, visibleStep % 16).toString(16).toUpperCase().padStart(2, '0');
 
   /** The existing views, shared by their tabs and the PANEL's MENU frame (CSS step 3a, 2026-12-20). */
-  const viewFor = (view: MenuPage): React.ReactNode => {
+  const viewFor = (view: MenuPage, parts?: SamplerParts): React.ReactNode => {
     if (view === 'table') return (
       <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
         transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
         queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} onAuditionPad={auditionPad} />
     );
+    if (view === 'sampler' && parts) return <SamplerPage padBank={padBank} recorder={recorder} parts={parts} />;
     if (view === 'sampler') return <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />;
     if (view === 'song') return <SongArrangementView isPlaying={playing} currentStep={visibleStep} />;
     if (view === 'groove') return null;

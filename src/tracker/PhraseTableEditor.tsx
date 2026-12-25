@@ -20,6 +20,7 @@ import { EuclidPanel } from './EuclidPanel';
 import { LightSelect } from './LightSelect';
 import { NudgeLane, type LaneHit } from './NudgeLane';
 import { usePhraseCursor } from './usePhraseCursor';
+import { useRowClear } from './useRowClear';
 import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
 import { DragPick, type DragPickProps } from '../components/DragPick';
@@ -43,8 +44,8 @@ const buttonClass = `${toolButton} border-zinc-700 text-zinc-300`;
 const notes = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 const noteName = (midi: number) => `${notes[midi % 12]}${Math.floor(midi / 12) - 1}`;
 const stepNumber = (stepIndex: number) => toHex(stepIndex);
-/** LCD phrase text (owner 2026-12-22): one digit a step, short codes, B5 as B05, FILL as FIL. */
-const lcdPad = (padId: string) => (padId ? `${padId.slice(0, 1)}${padId.slice(1).padStart(2, '0')}` : '---');
+/** LCD phrase text (owner 2026-12-22): one digit a step, short codes, FILL as FIL; pads as on the pads, B5 (2026-12-25, was B05). */
+const lcdPad = (padId: string) => padId || '---';
 const lcdCode = (code: string) => (code === 'OFF' ? '---' : commandInfo(code)?.label ?? code);
 const lcdCond = (cond: string) => (cond === '' ? '---' : cond === 'FILL' ? 'FIL' : cond);
 const DRAG_NOTES = Array.from({ length: 72 }, (_, i) => noteName(i + 24));
@@ -439,7 +440,7 @@ export function PhraseTableEditor({
           songGroove={songGroove}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
-          focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} allSteps={look === 'lcd'}
+          focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} follow={follow} allSteps={look === 'lcd'}
           page={full ? shownPage : undefined}
         />
       ) : tableView === 'sound' ? (
@@ -507,7 +508,7 @@ export function PhraseTableEditor({
 
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, songGroove, activeStep, playing, delayedSteps,
-  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false, page: controlledPage,
+  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false, page: controlledPage, follow = false,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
   /** The song groove's rows (ticks), for the MTT range warning. */
@@ -519,6 +520,8 @@ function PhraseRows({
   allSteps?: boolean;
   /** The full view's page (3c), set from its LCD header; otherwise the rows keep their own. */
   page?: number;
+  /** The full view's FOLLOW: the playing row is kept in sight. */
+  follow?: boolean;
 }) {
   const [ownPage, setPage] = useState(0);
   const page = controlledPage ?? ownPage;
@@ -534,6 +537,8 @@ function PhraseRows({
   // The cell touched last: > and < stand around it (step 4f).
   const [touched, setTouched] = useState<string | null>(null);
   const cursor = usePhraseCursor(lcd, focusedStepIndex, `${page} ${openStack ?? ''}`);
+  // Full view: the playing row (while FOLLOW is on), else the cursor's, stays clear of the SOUND and pads popups.
+  const spare = useRowClear(cursor.grid, controlledPage !== undefined, playing && follow ? activeStep : cursor.row, page);
   const cell = (id: string, select: React.ReactElement<React.SelectHTMLAttributes<HTMLSelectElement>>, pick: Omit<DragPickProps, 'children' | 'hold' | 'marked' | 'onTouch'>) =>
     (lcd ? <DragPick {...pick} hold={allSteps} marked={touched === id} onTouch={() => setTouched(id)}><LightSelect value={String(select.props.value ?? '')}>{select}</LightSelect></DragPick> : select);
   const firstLoadedPad = Object.values(slots).find((slot) => slot.sampleKey)?.id;
@@ -972,6 +977,7 @@ function PhraseRows({
           onClick={() => setPage(index)}>{stepNumber(index * 16)}-{stepNumber(index * 16 + 15)}</button>)}
         {transportBusy && <span className="text-amber-300">Stop to change instrument assignments.</span>}
       </div>
+      {spare > 0 && <div aria-hidden="true" style={{ height: spare }} />}
     </div>
   );
 }

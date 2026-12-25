@@ -18,11 +18,11 @@ const TRIGGERS: Record<LfoTrigger, string> = { free: 'FREE', retrig: 'RETRIG', h
 const DEFAULT_SLOT = createModSlot();
 const next = <T,>(list: readonly T[], value: T): T => list[(list.indexOf(value) + 1) % list.length];
 
-export function ModKnobs({ padId, instrument }: { padId: string; instrument: Instrument }) {
+export function ModKnobs({ targets, instrument }: { targets: readonly string[]; instrument: Instrument }) {
   const [index, setIndex] = useState(0);
   const slot = instrument.modSlots[index];
   if (!slot) return null;
-  const update = (patch: Partial<ModSlot>) => projectController.setPadModSlot(padId, index, patch);
+  const update = (patch: Partial<ModSlot>) => targets.forEach((id) => projectController.setPadModSlot(id, index, patch));
   const off = slot.type === 'off';
   const pick = (label: string, value: string, onPick: () => void, disabled = false) => (
     <button type="button" className="btn mod-pick" disabled={disabled} aria-label={`Mod ${index + 1} ${label.toLowerCase()}: ${value}, tap for the next`} onClick={onPick}>

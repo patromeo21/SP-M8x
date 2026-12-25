@@ -14,15 +14,16 @@ import { audioEngine } from '../audio/audioEngine';
 import { MainLcd } from '../lcd/MainLcd';
 import { PixelReadout } from './PixelReadout';
 import { PanelFxBay } from './PanelFxBay';
-import { SoundBay } from './SoundBay';
+import { SoundBay, type SoundTab } from './SoundBay';
 import { HoldLatchKey } from '../components/HoldLatchKey';
 import { PlayMark } from '../components/PlayMark';
-import type { SoundPage } from '../sampler/SoundPages';
 import { MenuFrame, type MenuPage } from './MenuFrame';
 import { PhraseOverlay } from './PhraseOverlay';
 import { PadBankManager } from '../sampler/PadBankManager';
 import { useSliPads } from '../sampler/useSliPads';
-import { usePerformanceMutes } from '../components/MuteSolo';
+import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
+import type { SamplerParts } from '../sampler/SamplerPage';
+import { cropPad, hasTrim, nextPlyMode, toggleLoopStart } from '../sampler/padPlay';
 import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
 import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
 import type { VelocityMode } from '../tracker/recordVelocity';
@@ -164,7 +165,7 @@ export interface PanelControls {
   armed: boolean;
   onToggleArm: () => void;
   /** The existing views shown inside the MENU frame (step 3a). */
-  renderMenuPage: (page: MenuPage) => ReactNode;
+  renderMenuPage: (page: MenuPage, parts: SamplerParts) => ReactNode;
   /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
   renderPhrase: () => ReactNode;
   /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
@@ -216,7 +217,7 @@ export function MainPanel(props: PanelControls) {
   const [euclidFirst, setEuclidFirst] = useState(false);
   // SOUND (step 4e, owner 2026-12-23): the pad's VOL / ENV / FLT / MOD, opened and closed by its key.
   const [soundOpen, setSoundOpen] = useState(false);
-  const [soundPage, setSoundPage] = useState<SoundPage>('VOL');
+  const [soundPage, setSoundPage] = useState<SoundTab>('VOL');
   const [menuSound, setMenuSound] = useState(false);
   // The EFFECTS bay only gives up its place while the small phrase is open; HOLD · FX brings it back over it.
   const [fxHeld, setFxHeld] = useState(false);
@@ -257,9 +258,16 @@ export function MainPanel(props: PanelControls) {
   const [deletePicked, setDeletePicked] = useState<string[]>([]);
   const [deleteWarn, setDeleteWarn] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  // SOUND's LINK and MULTI (step 4j): one pad job at a time, so starting any of them ends the others.
+  const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  const [multi, setMulti] = useState<string[] | null>(null);
+  const perfMode = usePadPerfMode();
+  /** The longer line on the SOUND bay's SMP and PAD tabs; it leaves with the LED message. */
+  const [soundNote, setSoundNote] = useState('');
+  const say = (led: string, note: string) => { setMessage(led); setSoundNote(note); };
   const endDelete = () => { setDeletePicking(false); setDeletePicked([]); setDeleteWarn(false); };
   const pressDelete = () => {
-    setCopyFrom(null);
+    setCopyFrom(null); setLinkFrom(null); setMulti(null);
     if (!deletePicking) { setDeletePicking(true); setDeletePicked([]); setMessage('PICK PADS'); return; }
     if (deletePicked.length === 0) { endDelete(); return; }
     setDeleteWarn(true);
@@ -270,7 +278,7 @@ export function MainPanel(props: PanelControls) {
   const pressCopy = () => {
     if (copyFrom) { setCopyFrom(null); setMessage('COPY END'); return; }
     if (!padBank.selectedPad.sampleKey) { setMessage('EMPTY PAD'); return; }
-    endDelete();
+    endDelete(); setLinkFrom(null); setMulti(null);
     setCopyFrom(padBank.selectedPad.id);
     setMessage('PICK PADS');
   };
@@ -282,6 +290,34 @@ export function MainPanel(props: PanelControls) {
       .then(() => { projectController.copyPadSound(copyFrom, padId); setMessage(`${copyFrom}>${padId}`); })
       .catch(() => setMessage('COPY FAIL'));
   };
+  // LINK: tap LINK, then the pad whose sound this pad should share. On a linked pad the key unlinks it.
+  const pressLink = () => {
+    const id = padBank.selectedPad.id;
+    if (linkFrom) { setLinkFrom(null); say('LINK END', ''); return; }
+    try {
+      if (projectController.getPadLinkOwner(id)) { projectController.unlinkPad(id); say('UNLINKED', `${id} HAS ITS OWN SOUND AGAIN`); return; }
+    } catch (error) { say('NO LINK', error instanceof Error ? error.message.toUpperCase() : ''); return; }
+    endDelete(); setCopyFrom(null); setMulti(null);
+    setLinkFrom(id);
+    setMessage('PICK PAD');
+  };
+  const linkTo = (padId: string) => {
+    if (!linkFrom) return;
+    setLinkFrom(null);
+    if (padId === linkFrom) { say('LINK END', ''); return; }
+    try {
+      projectController.linkPad(linkFrom, padId);
+      say(`${linkFrom}=${padId}`, `${linkFrom} NOW PLAYS ${projectController.getPadLinkOwner(linkFrom) ?? padId}'S SOUND`);
+    } catch (error) { say('NO LINK', error instanceof Error ? error.message.toUpperCase() : ''); }
+  };
+  // MULTI: tap more pads, then every knob in SOUND moves them all to the same value. It ends when SOUND closes.
+  const pressMulti = () => {
+    if (multi) { setMulti(null); return; }
+    endDelete(); setCopyFrom(null); setLinkFrom(null);
+    setMulti([padBank.selectedPad.id]);
+    setMessage('PICK PADS');
+  };
+  const toggleMulti = (padId: string) => setMulti((list) => (list ? (list.includes(padId) ? list.filter((id) => id !== padId) : [...list, padId]) : list));
   const holdTimer = useRef<number | null>(null);
   const patternIndex = projectController.getState().settings.activePatternIndex;
   const phraseLength = projectController.getState().tracker.patterns[patternIndex]?.length ?? 16;
@@ -332,7 +368,7 @@ export function MainPanel(props: PanelControls) {
   const ledTextSize = ledText.length <= 5 ? 'is-text' : ledText.length <= 8 ? 'is-text mid' : 'is-text long';
   useEffect(() => {
     if (!message) return undefined;
-    const timer = window.setTimeout(() => setMessage(''), MESSAGE_MS);
+    const timer = window.setTimeout(() => { setMessage(''); setSoundNote(''); }, MESSAGE_MS);
     return () => window.clearTimeout(timer);
   }, [message]);
 
@@ -419,9 +455,10 @@ export function MainPanel(props: PanelControls) {
       setPadPlayMode={sli.handleSetPadPlayMode} setChromaticRootOffset={padBank.setChromaticRootOffset}
       triggerPad={sli.handleTriggerPad} deletePads={padBank.deletePads} copyPad={padBank.copyPad}
       storageReady={padBank.storageReady} updatePad={padBank.updatePad}
-      sliActive={sliShown && !copyFrom} setSliActive={sli.handleSetSliActive}
+      sliActive={sliShown && !copyFrom && !linkFrom && !multi} setSliActive={sli.handleSetSliActive}
       sliceNotes={sli.selectedPadSliceNotes} setSliceNotes={sli.setSliceNotes}
       slicePage={sli.slicePage} setSlicePage={sli.setSlicePage} sidechainSourcePad={sidechainPad}
+      toolPick={linkFrom ? { lit: [linkFrom], onPick: linkTo } : multi ? { lit: multi, onPick: toggleMulti } : undefined}
       copyPick={copyFrom ? { source: copyFrom, onPaste: pasteTo } : undefined}
       deletePick={deletePicking ? {
         selected: deletePicked,
@@ -430,9 +467,39 @@ export function MainPanel(props: PanelControls) {
   );
 
   const goToPage = (page: MenuPage) => { setPhraseFull(false); openMenu(page); };
+  const onSampler = menuPage === 'sampler';
+  const targets = multi && multi.length > 0 ? multi : [pad.id];
+  const clearHits = () => {
+    const cleared = projectController.clearPadSteps(patternIndex, pad.id);
+    say(cleared > 0 ? `CLR ${cleared}` : 'NO HITS', cleared > 0 ? `${pad.id}: ${cleared} HIT${cleared > 1 ? 'S' : ''} CLEARED, ENVELOPE RESET` : `${pad.id} HAS NO HITS IN THIS PHRASE`);
+  };
+  const crop = () => {
+    if (!hasTrim(pad)) { say('NO TRIM', 'MOVE S OR E FIRST, ON SAMPLER'); return; }
+    cropPad(padBank, pad.id);
+    say('CROPPED', `${pad.id} NOW HOLDS ONLY S TO E`);
+  };
+  const toolNote = copyFrom ? `COPYING ${copyFrom}: TAP EMPTY PADS, THEN COPY TO FINISH`
+    : linkFrom ? `TAP THE PAD WHOSE SOUND ${linkFrom} SHOULD SHARE`
+      : multi ? 'TAP MORE PADS; EACH KNOB MOVES THEM ALL'
+        : deletePicking ? 'PICK PADS, THEN DELETE AGAIN'
+          : soundNote || (perfMode ? `PADS ${perfMode === 'mute' ? 'MUTE' : 'SOLO'} INSTEAD OF PLAYING; HOLD THE KEY TO CLEAR` : '');
+  const tools = {
+    onTrigger: setTrigger, onPly: () => padBank.updatePad(pad.id, { plyMode: nextPlyMode(pad.plyMode) }),
+    onLoop: () => padBank.updatePad(pad.id, toggleLoopStart(pad)), onSli: toggleSlice, onNotes: () => sli.setSliceNotes(!sli.selectedPadSliceNotes),
+    slicePage: sliShown && sliceCount > 64 ? sli.slicePage : undefined, onSlicePage: () => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0),
+    onCrop: crop, onResample: onSampler ? undefined : () => setResampleOpen(true),
+    onChoke: (group: number | null) => targets.forEach((id) => projectController.setPadChokeGroup(id, group)),
+    onLink: pressLink, onMulti: pressMulti, onClearHits: clearHits, onErase: props.onEraseHold, onDelete: pressDelete, copyKey,
+    sliOn: padSli, notesOn: sli.selectedPadSliceNotes && sliceCount >= 2, linking: linkFrom !== null, multiCount: multi?.length ?? 0,
+    eraseHeld: props.eraseHeld, deleting: deletePicking ? deletePicked.length : null, note: toolNote,
+  };
+  // LINK and MULTI live in SOUND, so they end when it closes.
+  const soundShown = onSampler || (menuPage || phraseFull ? menuSound : soundOpen);
+  useEffect(() => { if (!soundShown) { setLinkFrom(null); setMulti(null); } }, [soundShown]);
+  const picking = copyFrom !== null || linkFrom !== null || multi !== null || deletePicking;
   const soundBay = (
-    <SoundBay padId={pad.id} padName={pad.name} pitch={pad.pitch} onPitch={(pitch) => padBank.updatePad(pad.id, { pitch })} page={soundPage} onPage={setSoundPage}
-      onTable={() => goToPage('table')} onSampler={() => goToPage('sampler')} />
+    <SoundBay pad={pad} targets={targets} onPitch={(pitch) => targets.forEach((id) => padBank.updatePad(id, { pitch }))} tab={soundPage} onTab={setSoundPage}
+      onTable={() => goToPage('table')} onSampler={onSampler ? undefined : () => goToPage('sampler')} tools={tools} />
   );
   const soundAtFx = soundOpen && phraseOpen && !portrait;
   const fxGone = phraseOpen && (portrait || soundOpen);
@@ -573,7 +640,7 @@ export function MainPanel(props: PanelControls) {
                   aria-label={deletePicking ? (deletePicked.length ? `Delete ${deletePicked.join(', ')}: opens the warning` : 'Leave delete: no pads picked') : 'Delete pads: pick the pads next'}
                   onClick={pressDelete}>DELETE{deletePicking && deletePicked.length > 0 ? <><br />{deletePicked.length}</> : null}</button>
                 <button type="button" className={`btn icy ${soundOpen ? 'active' : ''}`} aria-pressed={soundOpen}
-                  aria-label={`Sound of pad ${pad.id}: volume, envelope, filter, modulation`} onClick={() => setSoundOpen((open) => !open)}>SOUND</button>
+                  aria-label={`Sound of pad ${pad.id}: volume, envelope, filter, modulation`} onClick={() => setSoundOpen((open) => !open)}>SOUND{perfMode ? <><br />{perfMode === 'mute' ? 'MUTE ON' : 'SOLO ON'}</> : null}</button>
                 {sliShown && sliceCount > 64 && (
                   <button type="button" className="btn icy active" aria-label={`Slice page ${sli.slicePage + 1}: slices ${sli.slicePage * 64 + 1} to ${sli.slicePage * 64 + 64}`}
                     onClick={() => sli.setSlicePage(sli.slicePage === 0 ? 1 : 0)}>SLI<br />PG {sli.slicePage + 1}</button>
@@ -588,7 +655,21 @@ export function MainPanel(props: PanelControls) {
         <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={goToPage}
           onExit={() => { setMenuPage(null); setPhraseFull(false); }}
           title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false}
-          body={menuPage ? props.renderMenuPage(menuPage) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(euclidFirst)}</div>}
+          needPads={picking || (menuSound && soundPage === 'PAD')}
+          body={menuPage ? props.renderMenuPage(menuPage, {
+            sound: soundBay, sliOn: sliShown, onSlice: (slice) => sli.handleTriggerPad(pad.id, undefined, 0, undefined, slice, false),
+            pads: (
+              <>
+                <div className="bank-strip pop-banks">
+                  {BANKS.map((bank) => (
+                    <button key={bank} type="button" className={`btn icy ${padBank.activeBank === bank ? 'active' : ''}`}
+                      aria-pressed={padBank.activeBank === bank} aria-label={`Bank ${bank}`} onClick={() => padBank.setActiveBank(bank)}>{bank}</button>
+                  ))}
+                </div>
+                {padGrid}
+              </>
+            ),
+          }) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(euclidFirst)}</div>}
           ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : 'BPM'} playing={props.playing} onPlayStop={props.onPlayStop}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
@@ -609,7 +690,7 @@ export function MainPanel(props: PanelControls) {
             <ul className="flex flex-col gap-1">
               {deletePicked.map((id) => <li key={id} className="text-amber-300">{id} · {padBank.slots[id]?.name || 'EMPTY'}</li>)}
             </ul>
-            <p className="text-zinc-400">Their samples and pad settings are removed. UNDO can't bring them back.</p>
+            <p className="text-zinc-400">Their samples, sound settings and hits in every phrase are removed. UNDO can't bring them back.</p>
             <div className="flex justify-end gap-2">
               <button type="button" className="compact-block-button px-3 py-1" disabled={deleteBusy} onClick={endDelete}>CANCEL</button>
               <button type="button" className="compact-block-button px-3 py-1 bg-rose-900 text-rose-100" disabled={deleteBusy}
@@ -617,7 +698,8 @@ export function MainPanel(props: PanelControls) {
                   const targets = [...deletePicked];
                   setDeleteBusy(true);
                   void padBank.deletePads(targets)
-                    .then(() => { endDelete(); setMessage(`DEL ${targets.length}`); })
+                    // A fresh pad (2026-12-07): its sound goes back to default and its hits leave every phrase, as on SAMPLER.
+                    .then(() => { targets.forEach((id) => projectController.resetPadSound(id)); endDelete(); setMessage(`DEL ${targets.length}`); })
                     .catch(() => { setDeleteWarn(false); setMessage('DEL FAIL'); })
                     .finally(() => setDeleteBusy(false));
                 }}>DELETE</button>

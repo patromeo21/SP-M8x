@@ -1211,3 +1211,30 @@ input[type='range'] {
   flex-wrap: wrap;
   row-gap: 3px;
 }
+
+/* Step 4j (owner 2026-12-25): S and E outside the view, the silent part, and the whole-sample strip. */
+.wave-edge-tag {
+  position: absolute;
+  z-index: 4;
+  min-height: 32px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: #f1fa8c;
+  color: #15161c;
+  font: 700 14px/1 var(--font-label, sans-serif);
+  white-space: nowrap;
+}
+.wave-edge-tag.is-start { top: 28%; }
+.wave-edge-tag.is-end { top: 56%; }
+.wave-edge-tag.is-left { left: 3px; }
+.wave-edge-tag.is-right { right: 3px; }
+.wave-outside { position: absolute; top: 0; bottom: 0; background: rgba(5, 5, 6, 0.62); pointer-events: none; z-index: 1; }
+.wave-overview { position: relative; flex: none; height: 26px; overflow: hidden; background: #050506; border: 1px solid #44475a; touch-action: none; }
+.wave-overview i { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.wave-overview-view { min-width: 3px; background: rgba(189, 147, 249, 0.3); border: 1px solid #bd93f9; }
+.wave-overview-edge { width: 2px; background: #f1fa8c; }
+.wave-overview-edge.is-end { transform: translateX(-2px); }
+/* The S and E letters stand inside their line, so neither is cut off at the edge of the waveform. */
+.slice-handle-start span { transform: translateX(8px); }
+.slice-handle-end span { transform: translateX(-8px); }

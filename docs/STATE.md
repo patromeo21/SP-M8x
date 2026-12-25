@@ -324,10 +324,18 @@ Smoke test at the end: groove feel, MTT nudges, loop wraps, takes, captures.
   - MIX key beside MENU in the full phrase view: T1-T8 strip in dB (slide = level, tap = select, double-tap = 0 dB, M = latch / hold mute). It covers the title lines and step lane, no steps; while EUCLID is open it sits above the EUCLID controls so the lane stays visible.
   - COPY (PAD / REC bay, and beside the bank keys in HOLD · PADS): tap COPY, tap empty pads in any bank, tap COPY to finish. Loaded pads are refused. Copies the sample settings, pitch, whole sound with its table, choke group and voices; not the track. SAMPLER's COPY does the same; CHOP does not use it.
   - PITCH knob, -24 to +24 semitones, on SOUND > VOL; heard from the next hit.
-- 4g built (not yet owner-checked), branch feat/css-4g-mst-lcd, 2026-12-24: MST on the main LCD, ported from docs/design/lcd-reference.html.
+- 4g owner-checked (Pass) and in fix/ipad-viewport at 5dd4d78, built 2026-12-24: MST on the main LCD, ported from docs/design/lcd-reference.html.
   - TRK / MST switch on the LCD's top line (tap or slide, latches; track keys, pads and page changes leave it). MST opens on NIGHT RANGE; tapping the picture flips it with GRAVITY; drag tilts GRAVITY.
   - DB NOW, PEAK, AVG, GLUE, LIMIT read the true output. What is held back = into the chain less what comes out, with the chain's own delay and level measured once offline; MASTER and TUBE WARMTH do not count as gain reduction. Under -80 dB reads as silence.
   - Rain = the delay's RETURN, wind = its FEEDBACK, both only while echoes sound (live commands included). MST only. Snow (reverb) and CRT grain (drive) wait for the DSP stage.
   - Read-only taps, built the first time they are needed (audio/masterMeters.ts; TrackMeters.listenToAll for GRAVITY, resting otherwise). The master chain itself is unchanged; its nodes are now made in one place (createMasterCharacter) so the measuring copy cannot drift from it.
   - With imports at -12 dBFS a normal mix rarely wants past 0 dB: eight identical kicks with MASTER and TUBE WARMTH full reach about +3 dB.
   - Next: CSS step 5 (MENU pages, COMMAND HELP, scope line on the MENU headers, theme switch); order still to be confirmed by the owner. EUCLID LOOP still waits for the owner's decision.
+- 4j built (not yet owner-checked), branch feat/css-4j-sound-tools, 2026-12-25, from the owner's nine iPad screenshots. Repairs, not a new stage: the EUCLID gate and CSS step 5 order stand.
+  - SOUND has two more tabs wherever it opens. SMP: trigger, PLY, LOP, SLI (PG past 64), CROP, NOTES, RESAMPLE. PAD: MUTE, SOLO, CHOKE, COPY, LINK, MULTI, CLR HITS, ERASE, DELETE. In the MENU frame the PAD tab brings the pads up by itself. LINK and MULTI end when SOUND closes; the SOUND key says MUTE ON / SOLO ON while that mode lasts. MULTI moves the MOD knobs and envelope RESET too.
+  - Waveform: S or E outside the view is a tag with its time (tap = go there), never a marker on the edge, which looked like the sample's end. A move under 4 px changes nothing. New: whole-sample strip, FIT, dimmed part outside S-E.
+  - DELETE on the panel now gives a fresh pad as SAMPLER's did (2026-12-07 rule): its hits leave every phrase. It used to leave them, and Play then stopped at "Phrase references empty pad".
+  - A phrase with an empty pad plays, and the LCD names the pad ("B2 EMPTY").
+  - SAMPLER in the MENU frame (SamplerPage.tsx) is waveform + the panel's SOUND bay + the panel's pads, full height; the second FILTER knobs and punch-in keys are gone from it (the main panel has them). Its full Dracula look stays in step 5. The old SamplerWorkspace is kept for the old tabs.
+  - Full phrase: with SOUND or the pads open, the playing row (FOLLOW on) or the cursor's row scrolls clear of them (useRowClear.ts); a cell being touched never moves.
+  - Pads read B5 in the phrase too (was B05, owner 2026-12-22; changed on the owner's go 2026-12-25). MOD values 13 px and readable while OFF.

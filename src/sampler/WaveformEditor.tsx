@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toHex } from '../components/hex';
 import { audioEngine } from '../audio/audioEngine';
 import { percentFromFrame, rangeFromPercent, type SampleRange } from './sampleRange';
+import { dragPastSlip, markerSide, tagTime, viewStartFor } from './waveformView';
 import { intermediateMarkerFrameAtPointer, loopStartFrameFromNorm, markerRangeAtPointer } from './waveformGesture';
 import type { PadBankApi, PadSlot, PadSlotPatch } from './usePadBank';
 import type { AudioWaveformCanvasProps } from './AudioWaveformCanvas';
@@ -19,6 +20,8 @@ type MarkerDrag = {
   origin: number;
   pendingX: number;
   frame: number | null;
+  /** The finger has moved past the slip distance; until then nothing changes. */
+  moved: boolean;
 };
 
 type SliceMarkerPatch = PadSlotPatch & Pick<PadSlot, 'sliceMarkers'>;
@@ -31,13 +34,15 @@ interface Props {
   onPreviewRange: PadBankApi['previewRange'];
   sliceCount: number;
   onSnapActionChange: (action: (() => void) | null) => void;
+  /** FIT (4j): set while zoomed in; shows the whole sample again. */
+  onFitActionChange?: (action: (() => void) | null) => void;
   renderWaveform: (props: Omit<AudioWaveformCanvasProps, 'audioBuffer'>) => React.ReactNode;
   /** A cut was added or removed by hand (Stage 4.5a): the EVEN count no longer applies. */
   onSliceEdit?: () => void;
 }
 
 export const WaveformEditor: React.FC<Props> = ({
-  pad, onUpdatePad, onPreviewRange, sliceCount, onSnapActionChange, renderWaveform, onSliceEdit,
+  pad, onUpdatePad, onPreviewRange, sliceCount, onSnapActionChange, onFitActionChange, renderWaveform, onSliceEdit,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const drag = useRef<MarkerDrag | null>(null);
@@ -184,9 +189,22 @@ export const WaveformEditor: React.FC<Props> = ({
 
   useEffect(() => () => onSnapActionChange(null), [onSnapActionChange]);
 
+  const zoomed = zoom > 1.01 && length > 0;
+  useEffect(() => {
+    onFitActionChange?.(zoomed ? () => { setZoom(1); setPosition(0); } : null);
+  }, [onFitActionChange, zoomed]);
+  useEffect(() => () => onFitActionChange?.(null), [onFitActionChange]);
+
   const applyMarkerPosition = (active: MarkerDrag, clientX: number) => {
     const bounds = containerRef.current?.getBoundingClientRect();
     if (!bounds || bounds.width <= 0 || !length) return;
+    // A tap or a slip of a few pixels leaves the marker where it is (step 4j).
+    if (!active.moved) {
+      const from = dragPastSlip(active.x, clientX);
+      if (from === null) return;
+      active.x += clientX - from;
+      active.moved = true;
+    }
     if (active.kind === 'slice') {
       const index = active.markerIndex;
       const next = [...active.originalMarkers];
@@ -233,6 +251,7 @@ export const WaveformEditor: React.FC<Props> = ({
     active.frame = null;
     applyMarkerPosition(active, event.clientX);
     drag.current = null;
+    if (!active.moved) return;
     if (active.kind === 'slice') {
       setSliceMarkerPreview(null);
       const patch: SliceMarkerPatch = { sliceMarkers: active.markers };
@@ -282,7 +301,7 @@ export const WaveformEditor: React.FC<Props> = ({
       drag.current = {
         pointerId: event.pointerId, kind, range, original: range,
         originalMarkers: sliceMarkerBoundaries, markers: sliceMarkerBoundaries,
-        markerIndex, x: event.clientX, origin, pendingX: event.clientX, frame: null,
+        markerIndex, x: event.clientX, origin, pendingX: event.clientX, frame: null, moved: false,
       };
       return;
     }
@@ -292,7 +311,7 @@ export const WaveformEditor: React.FC<Props> = ({
     drag.current = {
       pointerId: event.pointerId, kind, range, original: range,
       originalMarkers: [], markers: [], markerIndex: 0,
-      x: event.clientX, origin, pendingX: event.clientX, frame: null,
+      x: event.clientX, origin, pendingX: event.clientX, frame: null, moved: false,
     };
   };
 
@@ -302,7 +321,20 @@ export const WaveformEditor: React.FC<Props> = ({
     return Math.max(0, Math.min(100, rawPercent));
   };
 
-  const marker = (edge: 'start' | 'end') => (
+  // S or E outside the view (step 4j): a tag on that side, with its time; tap it to go there.
+  const edgeTag = (edge: 'start' | 'end') => {
+    const side = markerSide(range[edge], viewStart, viewEnd);
+    const letter = edge === 'start' ? 'S' : 'E';
+    const time = tagTime(range[edge] / (pad.buffer?.sampleRate ?? 44100));
+    return (
+      <button type="button" className={`wave-edge-tag is-${edge} is-${side}`}
+        aria-label={`${edge === 'start' ? 'Start' : 'End'} is at ${time}, outside the view: tap to go there`}
+        onClick={() => setPosition(length ? viewStartFor(edge, range[edge], viewLength, length) / length : 0)}>
+        {side === 'left' ? `◂ ${letter} ${time}` : `${letter} ${time} ▸`}
+      </button>
+    );
+  };
+  const marker = (edge: 'start' | 'end') => (markerSide(range[edge], viewStart, viewEnd) !== 'in' && drag.current?.kind !== edge ? edgeTag(edge) : (
     <button
       type="button"
       aria-label={`${edge === 'start' ? 'Start' : 'End'} marker`}
@@ -329,7 +361,19 @@ export const WaveformEditor: React.FC<Props> = ({
     >
       <span>{edge === 'start' ? 'S' : 'E'}</span>
     </button>
-  );
+  ));
+
+  // The strip under the waveform (step 4j): the whole sample, with the part on screen marked. Tap or drag to move there.
+  const viewPercent = length ? { left: viewStart * 100 / length, width: viewLength * 100 / length } : { left: 0, width: 100 };
+  const moveView = (event: React.PointerEvent<HTMLDivElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (!length || bounds.width <= 0 || zoom <= 1.01) return;
+    const centre = (event.clientX - bounds.left) / bounds.width * length;
+    setPosition(Math.max(0, Math.min(length - viewLength, Math.round(centre - viewLength / 2))) / length);
+  };
+  const strip = useMemo(() => renderWaveform({
+    viewStartNorm: 0, viewEndNorm: 1, height: 24, style: { height: '100%' }, waveformColor: '#6272a4', className: 'pointer-events-none border-0 rounded-none',
+  }), [renderWaveform]);
 
   // Cuts by hand (Stage 4.5a): CHOP drops one at the playhead while it plays (lazy chop);
   // ADD drops one at the playhead or where the waveform was last touched; DEL removes the selected one.
@@ -375,6 +419,7 @@ export const WaveformEditor: React.FC<Props> = ({
   );
 
   return (
+    <>
     <div ref={containerRef} className="sampler-waveform relative h-24 bg-zinc-950 border border-zinc-700 overflow-hidden shrink-0">
       <div className="waveform-gesture-surface absolute inset-0 touch-none"
         onPointerDown={(event) => {
@@ -464,6 +509,8 @@ export const WaveformEditor: React.FC<Props> = ({
             {pad.buffer.sampleRate} Hz · {pad.buffer.numberOfChannels === 1 ? 'MONO' : pad.buffer.numberOfChannels === 2 ? 'STEREO' : `${pad.buffer.numberOfChannels} CH`} · {pad.buffer.duration.toFixed(2)}s · {zoom.toFixed(1)}×
           </span>
         </div>
+        {range.start > viewStart && <div aria-hidden="true" className="wave-outside" style={{ left: 0, width: `${Math.min(100, (range.start - viewStart) * 100 / viewLength)}%` }} />}
+        {range.end < viewEnd && <div aria-hidden="true" className="wave-outside" style={{ right: 0, width: `${Math.min(100, (viewEnd - range.end) * 100 / viewLength)}%` }} />}
         {marker('start')}
         {sliceMarkerFrames.map((frame, index) => {
           const visible = frame >= viewStart && frame <= viewEnd;
@@ -506,6 +553,17 @@ export const WaveformEditor: React.FC<Props> = ({
       </>}
       {error && <span role="alert" className="wave-error">{error}</span>}
     </div>
+    <div className="wave-overview" role="img" aria-label={`Whole sample, ${zoom.toFixed(1)} times zoom: the marked part is on screen`}
+      onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); moveView(event); }}
+      onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) moveView(event); }}>
+      {strip}
+      {length > 0 && <>
+        <i className="wave-overview-view" style={{ left: `${viewPercent.left}%`, width: `${viewPercent.width}%` }} />
+        <i className="wave-overview-edge" style={{ left: `${range.start * 100 / length}%` }} />
+        <i className="wave-overview-edge is-end" style={{ left: `${range.end * 100 / length}%` }} />
+      </>}
+    </div>
+    </>
   );
 };
 

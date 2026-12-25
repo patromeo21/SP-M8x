@@ -11,6 +11,7 @@ import { WaveformEditor } from './WaveformEditor';
 import { assignBounceToPad, encodeBounceWav } from './bounceAudio';
 import { SKIP_BACK_BARS, skipBackRecorder } from './skipBack';
 import { ResamplePanel } from './ResamplePanel';
+import { nextPlyMode, toggleLoopStart } from './padPlay';
 
 /**
  * Stage 6 step 10 (owner 2026-12-20): RESAMPLE replaces BOUNCE and SKIP. SKIP (skip-back GRAB) is
@@ -34,6 +35,8 @@ export interface SamplerWorkbenchProps {
   onChopToEmptyPads: PadBankApi['chopToBank'];
   renderWaveform: (props: Omit<AudioWaveformCanvasProps, 'audioBuffer'>) => React.ReactNode;
   onResetPadAdsr?: (padId: string) => void;
+  /** The SOUND bay sits under the waveform (4j): its SMP tab has trigger, PLY and LOP, so the toolbar leaves them out. */
+  soundBelow?: boolean;
 }
 
 export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
@@ -51,6 +54,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   onChopToEmptyPads,
   renderWaveform,
   onResetPadAdsr,
+  soundBelow = false,
 }) => {
   const [count, setCount] = useState<number | null>(null);
   const [chopping, setChopping] = useState(false);
@@ -58,6 +62,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   const [chopError, setChopError] = useState(false);
   const [resampleOpen, setResampleOpen] = useState(false);
   const [snapViewAction, setSnapViewAction] = useState<(() => void) | null>(null);
+  const [fitViewAction, setFitViewAction] = useState<(() => void) | null>(null);
 
   const handleLoadSample = useCallback<PadBankApi['loadSample']>(
     (padId, buffer, name, audio, options) => {
@@ -106,6 +111,9 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
   const registerSnapViewAction = useCallback((action: (() => void) | null) => {
     setSnapViewAction(() => action);
   }, []);
+  const registerFitViewAction = useCallback((action: (() => void) | null) => {
+    setFitViewAction(() => action);
+  }, []);
 
   return (
     <div className="sampler-workbench bg-[var(--bg-canvas)] flex flex-col shrink-0 font-mono select-none">
@@ -115,10 +123,12 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         onPreviewRange={onPreviewRange}
         sliceCount={count ?? 0}
         onSnapActionChange={registerSnapViewAction}
+        onFitActionChange={registerFitViewAction}
         renderWaveform={renderWaveform}
         onSliceEdit={() => setCount(null)}
       />
       <div className="sampler-toolbar">
+        {!soundBelow && <>
         <button
           type="button"
           disabled={!pad.buffer}
@@ -136,11 +146,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         <button
           type="button"
           disabled={!pad.buffer}
-          onClick={() => {
-            const modes = ['fwd', 'rev', 'fwd-loop', 'rev-loop'] as const;
-            const next = modes[(modes.indexOf(pad.plyMode) + 1) % modes.length];
-            onUpdatePad(pad.id, { plyMode: next });
-          }}
+          onClick={() => onUpdatePad(pad.id, { plyMode: nextPlyMode(pad.plyMode) })}
           aria-label={`Sample playback mode ${pad.plyMode}`}
           className={`sampler-mode chop-action text-[9px] font-bold disabled:opacity-40 ${
             pad.plyMode.endsWith('-loop') ? 'text-cyan-300' : 'text-zinc-400'
@@ -151,21 +157,13 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
         <button
           type="button"
           disabled={!pad.buffer}
-          onClick={() => {
-            if (pad.loopStartFrame !== undefined) {
-              onUpdatePad(pad.id, { loopStartFrame: undefined });
-              return;
-            }
-            const length = pad.buffer?.length ?? 0;
-            const start = Math.max(0, Math.min(length - 1, Math.round(pad.startPct * length / 100)));
-            const end = Math.max(start + 1, Math.min(length, Math.round(pad.endPct * length / 100)));
-            onUpdatePad(pad.id, { loopStartFrame: Math.floor((start + end) / 2) });
-          }}
+          onClick={() => onUpdatePad(pad.id, toggleLoopStart(pad))}
           aria-label={pad.loopStartFrame === undefined ? 'Set loop start marker' : 'Clear loop start marker'}
           className="sampler-mode chop-action text-[9px] font-bold text-violet-300 disabled:opacity-40"
         >
           {pad.loopStartFrame === undefined ? 'LOP +' : 'LOP CLR'}
         </button>
+        </>}
         <AudioSampleDropzone
           padId={pad.id}
           onSampleLoaded={(padId, buffer, name, audio) => handleLoadSample(padId, buffer, name, audio, { normalize: true })}
@@ -240,6 +238,9 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
               </option>
             ))}
           </select>
+          {fitViewAction && (
+            <button type="button" className="sampler-snap-view" aria-label="Fit: show the whole sample" onClick={fitViewAction}>FIT</button>
+          )}
           {snapViewAction && (
             <button
               type="button"

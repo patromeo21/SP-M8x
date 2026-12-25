@@ -8,9 +8,10 @@ import { useState, type ReactNode } from 'react';
 import type { BankId } from '../project/projectController';
 import { BANKS } from '../sampler/usePadBank';
 import { MixStrip } from './MixStrip';
+import { OpenPopups } from './popups';
 import { HoldLatchKey } from '../components/HoldLatchKey';
 import { PlayMark } from '../components/PlayMark';
-import { usePerformanceMutes } from '../components/MuteSolo';
+import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import { isTrackSoloedOut, trackIsOn } from '../audio/performanceMutes';
 
 export type MenuPage = 'table' | 'groove' | 'sampler' | 'song' | 'mixer';
@@ -49,6 +50,8 @@ export interface MenuFrameProps {
   sound: ReactNode;
   soundOpen: boolean;
   onSound: () => void;
+  /** SOUND's pad keys need the pads (4j): they open by themselves until the job is done. */
+  needPads: boolean;
   activeBank: BankId;
   onBank: (bank: BankId) => void;
   /** The full ⤢ phrase view (3c) uses the same frame: its own path name and no page list. */
@@ -73,6 +76,11 @@ export function MenuFrame(props: MenuFrameProps) {
   const mutes = usePerformanceMutes();
   const [padsShown, setPadsShown] = useState(false);
   const [mixShown, setMixShown] = useState(false);
+  const perfMode = usePadPerfMode();
+  // SAMPLER has the SOUND bay and the pads on its own page, so neither pops up over it (4j).
+  const ownParts = props.list !== false && props.page === 'sampler';
+  const padsUp = !ownParts && (padsShown || props.needPads);
+  const soundUp = !ownParts && props.soundOpen;
   let n = 0;
   return (
     <div className="menu open" role="dialog" aria-label={props.title ?? `Menu: ${NAMES[props.page]}`}>
@@ -111,7 +119,9 @@ export function MenuFrame(props: MenuFrameProps) {
           ))}
         </nav>
         )}
-        {props.list === false ? props.body : <section className="bay mpage" aria-label={NAMES[props.page]}>{props.body}</section>}
+        <OpenPopups.Provider value={`${soundUp ? 'sound ' : ''}${padsUp ? 'pads ' : ''}${mixShown ? 'mix' : ''}`}>
+          {props.list === false ? props.body : <section className="bay mpage" aria-label={NAMES[props.page]}>{props.body}</section>}
+        </OpenPopups.Provider>
       </div>
 
       <footer className="mfoot">
@@ -124,16 +134,16 @@ export function MenuFrame(props: MenuFrameProps) {
         {props.takeKeys}
         <button type="button" className="btn icy" onClick={props.onRecQuant}>REC QUANT {props.recQuantLabel}</button>
         <button type="button" className="btn" onClick={props.onVel}>VEL {props.velLabel}</button>
-        <button type="button" className={`btn icy ${props.soundOpen ? 'active' : ''}`} aria-pressed={props.soundOpen} aria-label="Pad sound: volume, envelope, filter, modulation" onClick={props.onSound}>SOUND</button>
+        {!ownParts && <button type="button" className={`btn icy ${props.soundOpen ? 'active' : ''}`} aria-pressed={props.soundOpen} aria-label="Pad sound: volume, envelope, filter, modulation" onClick={props.onSound}>SOUND{perfMode ? (perfMode === 'mute' ? ' · MUTE ON' : ' · SOLO ON') : ''}</button>}
         <span className="sp" />
         <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
         <button type="button" data-performance-touch className={`btn pink ${props.snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
           onPointerDown={props.onSnapDown} onPointerUp={props.onSnapUp}>SNAP</button>
-        <HoldLatchKey label="HOLD · PADS" name="Pads" shown={padsShown} onShow={setPadsShown} />
+        {!ownParts && <HoldLatchKey label="HOLD · PADS" name="Pads" shown={padsShown} onShow={setPadsShown} />}
       </footer>
       {props.onMenu && mixShown && <MixStrip />}
-      {props.soundOpen && <div className={`soundpop ${padsShown ? 'with-pads' : ''}`}>{props.sound}</div>}
-      {padsShown && (
+      {soundUp && <div className={`soundpop ${padsUp ? 'with-pads' : ''}`}>{props.sound}</div>}
+      {padsUp && (
         <div className="padpop show">
           <div className="bank-strip pop-banks">
             {BANKS.map((bank) => (

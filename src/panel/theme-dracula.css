@@ -240,3 +240,56 @@
   .fx-panel .sound-bay .sound-body > .sound-knobs .knob-cap { width: 48px; height: 48px; }
   .fx-panel .sound-bay .sound-body > .sound-knobs .knob-cap::before { width: 34px; height: 34px; }
 }
+
+/* ===== CSS step 4j (owner 2026-12-25): SMP and PAD tabs, SAMPLER on the panel's own parts, MOD values ===== */
+.fx-panel .sound-pad { flex: 1 1 0; min-width: 34px; }
+.fx-panel .sound-tabs { gap: 4px; margin-right: 0; }
+.fx-panel .sound-tabs .btn { min-width: 40px; }
+.fx-panel .sound-tools { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; padding-top: 7px; }
+.fx-panel .tool-row { flex: 1 1 0; min-height: 0; max-height: 52px; display: flex; align-items: stretch; gap: 6px; }
+.fx-panel .tool-label { flex: none; width: 48px; align-self: center; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--silk-dim); }
+.fx-panel .sound-tools .btn { flex: 1 1 0; min-width: 0; min-height: 0; padding: 2px 3px; font-size: 12px; white-space: nowrap; }
+.fx-panel .sound-tools .btn br { display: none; }
+.fx-panel .sound-tools .btn.is-kept { box-shadow: 0 3px 0 #000, inset 0 0 0 2px #6272a4; }
+.is-panel-view .fx-panel .sound-tools .btn.perf-mute.active { background: linear-gradient(180deg, #ff6e6e, #ff5555); color: #15161c; }
+.is-panel-view .fx-panel .sound-tools .btn.perf-solo.active { background: linear-gradient(180deg, #ffffa5, #f1fa8c); color: #15161c; }
+.fx-panel .tool-note { flex: none; height: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 700; letter-spacing: .03em; color: #ffb86c; }
+/* Portrait's short spot: every key in one line. */
+@container (max-height: 105px) {
+  .fx-panel .sound-tools { flex-flow: row wrap; gap: 5px; padding-top: 5px; align-content: flex-start; }
+  .fx-panel .tool-row { display: contents; }
+  .fx-panel .tool-label { display: none; }
+  .fx-panel .sound-tools .btn { height: calc(100cqh - 28px); max-height: 46px; font-size: 11px; }
+  .fx-panel .tool-note { flex: 0 0 100%; height: 13px; }
+}
+/* MOD values: as big and bright as they need to be read, OFF included. */
+.fx-panel .sound-bay .knob-read { font-size: 9px; }
+.fx-panel .sound-bay .mod-knobs .knob-read { display: block; font-size: 13px; line-height: 1.1; }
+.fx-panel .sound-bay .mod-knobs .knob-unit.is-disabled { opacity: 1; }
+.fx-panel .sound-bay .mod-knobs .knob-unit.is-disabled :is(.knob-cap) { opacity: .45; }
+.fx-panel .sound-bay .mod-knobs .knob-unit.is-disabled .knob-read { color: #a3abc9; }
+
+/* SAMPLER page: waveform over the SOUND bay, pads beside them; the full height is used. */
+.fx-panel .mpage:has(> .sampler-page) { display: flex; overflow: hidden; }
+.fx-panel .sampler-page { flex: 1; min-width: 0; min-height: 0; display: grid; gap: 8px; grid-template: minmax(0, 1fr) 232px / minmax(0, 1fr) 318px; }
+.fx-panel .sampler-page-wave { grid-area: 1 / 1; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
+.fx-panel .sampler-page-sound { grid-area: 2 / 1; min-height: 0; }
+.fx-panel .sampler-page-pads { grid-area: 1 / 2 / 3 / 3; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.fx-panel .sampler-page-sound > .sound-bay { height: 100%; border-color: #6272a4; }
+.fx-panel .sampler-page-pads .pop-banks { grid-template-columns: repeat(4, 1fr); flex: none; }
+.fx-panel .sampler-page-pads :is(.pad-matrix-host, .pad-matrix) { flex: 1; min-height: 0; }
+.fx-panel .sampler-page-pads .pad-matrix-host { display: flex; flex-direction: column; }
+.fx-panel .sampler-page-pads .sp-pad { aspect-ratio: auto; min-height: 0; }
+.fx-panel :is(.sampler-page-sound, .sampler-page-pads) { font-family: var(--font-label); }
+.fx-panel .sampler-page .sampler-workbench { align-self: stretch; flex: 1; min-height: 0; background: transparent; overflow: visible; }
+.fx-panel .sampler-page .sampler-waveform { flex: 1 1 0; height: auto; min-height: 60px; }
+.fx-panel .sampler-page .sampler-toolbar { align-items: center; justify-content: space-between; margin: 2px 0 0; }
+.fx-panel .sampler-page .sampler-toolbar :is(button, .sample-file-label, select) { min-height: 34px; font-size: 11px; white-space: nowrap; letter-spacing: .04em; }
+.fx-panel .sampler-page .slice-strip { flex: none; }
+.fx-panel .sampler-page .slice-strip button { min-width: 30px; min-height: 26px; font-size: 11px; }
+.fx-panel .sampler-page .sampler-waveform > .absolute.bottom-0\.5 button, .fx-panel .sampler-page .wave-precision { font-size: 11px; min-height: 26px; padding-inline: 8px; }
+@media (orientation: portrait) {
+  .fx-panel .sampler-page { grid-template: minmax(0, 1fr) 232px 330px / minmax(0, 1fr); }
+  .fx-panel .sampler-page-sound { grid-area: 2 / 1; }
+  .fx-panel .sampler-page-pads { grid-area: 3 / 1; }
+}

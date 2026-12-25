@@ -1,33 +1,46 @@
 /**
  * SOUND bay (step 4e, owner 2026-12-23): the current pad's VOL / ENV / FLT / MOD on the panel's knobs, with
  * the ways on to its TABLE and to SAMPLER. The SOUND key opens and closes it from every view.
+ * Step 4j (owner 2026-12-25): two more tabs, SMP and PAD, hold the sample and pad keys SAMPLER had.
  */
 import { SOUND_PAGES, SOUND_PAGE_NAMES, SoundPages, type SoundPage } from '../sampler/SoundPages';
+import { PadTools, SampleTools, type SoundToolActions } from '../sampler/SoundTools';
+import type { PadSlot } from '../sampler/usePadBank';
 
-export function SoundBay({ padId, padName, pitch, onPitch, page, onPage, onTable, onSampler }: {
-  padId: string;
-  padName: string;
-  pitch: number;
+export type SoundTab = SoundPage | 'SMP' | 'PAD';
+const TAB_NAMES: Readonly<Record<SoundTab, string>> = { ...SOUND_PAGE_NAMES, SMP: 'SAMPLE', PAD: 'PAD' };
+const TABS: readonly SoundTab[] = [...SOUND_PAGES, 'SMP', 'PAD'];
+
+export function SoundBay({ pad, targets, onPitch, tab, onTab, onTable, onSampler, tools }: {
+  pad: PadSlot;
+  /** Every pad the knobs move: this one, or MULTI's. */
+  targets: readonly string[];
   onPitch: (semitones: number) => void;
-  page: SoundPage;
-  onPage: (page: SoundPage) => void;
+  tab: SoundTab;
+  onTab: (tab: SoundTab) => void;
   onTable: () => void;
-  onSampler: () => void;
+  /** Left out on the SAMPLER page itself. */
+  onSampler?: () => void;
+  tools: SoundToolActions;
 }) {
   return (
-    <section className="bay sound-bay" aria-label={`Pad sound ${padId}: ${SOUND_PAGE_NAMES[page]}`}>
+    <section className="bay sound-bay" aria-label={`Pad sound ${pad.id}: ${TAB_NAMES[tab]}`}>
       <div className="sound-head">
-        <span className="sound-pad"><b>{padId}</b> {padName || 'EMPTY'}</span>
+        <span className="sound-pad"><b>{pad.id}</b> {targets.length > 1 ? `+${targets.length - 1}` : pad.name || 'EMPTY'}</span>
         <div className="sound-tabs" role="group" aria-label="Sound pages">
-          {SOUND_PAGES.map((key) => (
-            <button key={key} type="button" className={`btn icy ${page === key ? 'active' : ''}`} aria-pressed={page === key}
-              aria-label={`${SOUND_PAGE_NAMES[key]} page`} onClick={() => onPage(key)}>{key}</button>
+          {TABS.map((key) => (
+            <button key={key} type="button" className={`btn icy ${tab === key ? 'active' : ''}`} aria-pressed={tab === key}
+              aria-label={`${TAB_NAMES[key]} page`} onClick={() => onTab(key)}>{key}</button>
           ))}
         </div>
-        <button type="button" className="btn" aria-label={`Table of pad ${padId}`} onClick={onTable}>TABLE ▸</button>
-        <button type="button" className="btn" aria-label={`Sampler page of pad ${padId}`} onClick={onSampler}>SAMPLER ▸</button>
+        <button type="button" className="btn" aria-label={`Table of pad ${pad.id}`} onClick={onTable}>TABLE ▸</button>
+        {onSampler && <button type="button" className="btn" aria-label={`Sampler page of pad ${pad.id}`} onClick={onSampler}>SAMPLER ▸</button>}
       </div>
-      <div className="sound-body"><SoundPages page={page} padId={padId} targets={[padId]} look="cap" pitch={pitch} onPitch={onPitch} /></div>
+      <div className="sound-body">
+        {tab === 'SMP' ? <SampleTools pad={pad} tools={tools} />
+          : tab === 'PAD' ? <PadTools padId={pad.id} tools={tools} />
+            : <SoundPages page={tab} padId={pad.id} targets={targets} look="cap" pitch={pad.pitch} onPitch={onPitch} />}
+      </div>
     </section>
   );
 }

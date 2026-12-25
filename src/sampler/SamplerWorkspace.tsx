@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BANKS, type PadBankApi, type PadSlot } from './usePadBank';
 import { chopToBankReplacingSingleSource } from './chopToBank';
-import { encodePcm16Wav } from './encodeWav';
+import { cropPad } from './padPlay';
 import { PadBankManager } from './PadBankManager';
 import { useSliPads } from './useSliPads';
 import { SOUND_PAGES, SOUND_PAGE_NAMES, SoundPages, type SoundPage } from './SoundPages';
@@ -101,48 +101,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
     [resetPadAdsr],
   );
 
-  const handleCropPad = useCallback(
-    (padId: string) => {
-      const slot = padBank.slots[padId];
-      if (!slot) return;
-      const startPct = Math.max(0, Math.min(99.9, Number.isFinite(slot.startPct) ? slot.startPct : 0));
-      const endPct = Math.max(startPct + 0.1, Math.min(100, Number.isFinite(slot.endPct) ? slot.endPct : 100));
-      const buffer: AudioBuffer | null = slot.buffer ?? null;
-
-      if (buffer && buffer.length > 0 && typeof AudioBuffer !== 'undefined') {
-        const startFrame = Math.max(0, Math.min(buffer.length - 1, Math.floor((startPct / 100) * buffer.length)));
-        const endFrame = Math.max(startFrame + 1, Math.min(buffer.length, Math.ceil((endPct / 100) * buffer.length)));
-        const croppedLength = endFrame - startFrame;
-
-        try {
-          const croppedBuffer = new AudioBuffer({
-            numberOfChannels: buffer.numberOfChannels,
-            length: croppedLength,
-            sampleRate: buffer.sampleRate,
-          });
-          for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-            croppedBuffer.copyToChannel(buffer.getChannelData(ch).subarray(startFrame, endFrame), ch);
-          }
-          // Store the cropped audio itself, so the pad is not silent after a reload.
-          const croppedAudio = encodePcm16Wav(croppedBuffer);
-          padBank.loadSample(padId, croppedBuffer, slot.name, croppedAudio, { keepNormalization: true });
-          padBank.updatePad(padId, {
-            startPct: 0,
-            endPct: 100,
-          });
-          return;
-        } catch {
-          // Fallback: keep the full sample and trim by range if a buffer cannot be created
-        }
-      }
-
-      padBank.updatePad(padId, {
-        startPct,
-        endPct,
-      });
-    },
-    [padBank],
-  );
+  const handleCropPad = useCallback((padId: string) => cropPad(padBank, padId), [padBank]);
 
   // T5: which pad is the sidechain source (for its SC tag).
   const sidechain = projectController.getSidechain();

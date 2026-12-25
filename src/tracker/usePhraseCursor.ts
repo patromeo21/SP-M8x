@@ -88,5 +88,5 @@ export function usePhraseCursor(enabled: boolean, focusedRow: number | null, vie
     setBox((now) => (now && Math.abs(now.left - next.left) + Math.abs(now.right - next.right) + Math.abs(now.top - next.top) + Math.abs(now.height - next.height) < 0.5 ? now : next));
   }, [enabled, place, size, edits, view]);
 
-  return { grid, onPointerDownCapture, box };
+  return { grid, onPointerDownCapture, box, row: place ? Number(place.row.split('.')[0]) : null };
 }
