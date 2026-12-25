@@ -349,7 +349,7 @@ export function PhraseTableEditor({
             <button type="button" className={buttonClass} aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>＋</button>
             <label className="control-block">LEN <select aria-label="Phrase length" className={fieldClass} value={pattern.length} disabled={transportBusy}
               onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
-              {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{toHex(length)}</option>)}
+              {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
             </select></label>
             <button type="button" className={rerollFlash ? `${toolButton} border-amber-400 bg-amber-900/60 text-amber-200` : buttonClass}
               aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`}
@@ -1038,7 +1038,7 @@ function FullHead({
         <span className="phr-field phr-sound"><b>T{trackIndex + 1}</b> <em>{sound}</em></span>
         <label className="phr-field">LEN <select aria-label="Phrase length" value={pattern.length} disabled={transportBusy}
           onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
-          {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{toHex(length)}</option>)}
+          {[16, 32, 48, 64].map((length) => <option key={length} value={length}>{length}</option>)}
         </select></label>
         <span className="phr-field phr-pages">PAGE
           {Array.from({ length: 4 }, (_, index) => (

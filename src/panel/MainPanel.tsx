@@ -23,7 +23,6 @@ import { PadBankManager } from '../sampler/PadBankManager';
 import { useSliPads } from '../sampler/useSliPads';
 import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import type { SamplerParts } from '../sampler/SamplerPage';
-import { toHex } from '../components/hex';
 import type { PadSlot } from '../sampler/usePadBank';
 import { cropPad, hasTrim, toggleLoopStart } from '../sampler/padPlay';
 import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
@@ -360,7 +359,7 @@ export function MainPanel(props: PanelControls) {
     return () => observer.disconnect();
   }, []);
 
-  const ledValue = mode === 'length' ? toHex(phraseLength) : mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
+  const ledValue = mode === 'length' ? String(phraseLength) : mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
   const ledSub = mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : 'BPM / VALUE';
   // Words on the LED (2e fix, owner 2026-12-20): a short message, or ERASE while ERASE is held, shows
   // in the big readout itself (SP-404 style), not in the small label under it.
@@ -567,7 +566,7 @@ export function MainPanel(props: PanelControls) {
             <div className="top-right">
               <div className="brand-row"><span className="brand-main">SP-M8x</span>{!portrait && moreKey}</div>
               <div className="bay">
-                <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {toHex(phraseLength)}</span></div>
+                <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
                 <div className="g3">
                   <button type="button" className="btn icy" aria-label="Full phrase view" onClick={() => openFull(false)}>PHRASE</button>
                   <button type="button" data-performance-touch className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
