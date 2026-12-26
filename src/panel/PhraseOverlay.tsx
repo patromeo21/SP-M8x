@@ -7,18 +7,19 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { projectController } from '../project/projectController';
+import type { PhraseTool } from '../tracker/PhraseTableEditor';
 
 const hex = (n: number) => Math.max(0, n).toString(16).toUpperCase().padStart(2, '0');
 
 interface Box { left: number; top: number; right: number; height: number }
 interface Side { left: number; top: number; width: number; height: number }
 
-export function PhraseOverlay({ body, portrait, euclid, onEuclid, onClose, onExpand }: {
+export function PhraseOverlay({ body, portrait, tool, onTool, onClose, onExpand }: {
   body: ReactNode;
   portrait: boolean;
-  /** EUCLID's values are up, and its key. */
-  euclid: boolean;
-  onEuclid: () => void;
+  /** EUCLID's or POCKET's values are up, and their keys. */
+  tool: PhraseTool | null;
+  onTool: (tool: PhraseTool) => void;
   onClose: () => void;
   onExpand: () => void;
 }) {
@@ -117,7 +118,9 @@ export function PhraseOverlay({ body, portrait, euclid, onEuclid, onClose, onExp
           <button type="button" className="btn red" onClick={onClose}>CLOSE ▴</button>
           <button type="button" className={`btn icy ${follow ? 'active' : ''}`} aria-pressed={follow} onClick={() => setFollow(!follow)}>FOLLOW</button>
           <button type="button" className="btn icy" aria-label="Full phrase view" onClick={onExpand}>⤢</button>
-          <button type="button" className={`btn icy ${euclid ? 'active' : ''}`} aria-pressed={euclid} onClick={onEuclid}>EUCLID</button>
+          {(['euclid', 'pocket'] as const).map((item) => (
+            <button key={item} type="button" className={`btn icy ${tool === item ? 'active' : ''}`} aria-pressed={tool === item} onClick={() => onTool(item)}>{item.toUpperCase()}</button>
+          ))}
           <div ref={slider} className="slider" role="scrollbar" aria-label="Phrase rows" aria-orientation="vertical" aria-valuetext={thumb.label}
             onPointerDown={(event) => { drag.current = true; setFollow(false); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ } moveTo(event); }}
             onPointerMove={(event) => { if (drag.current) moveTo(event); }}

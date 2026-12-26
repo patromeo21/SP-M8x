@@ -19,7 +19,7 @@ const { NudgeLane, createElement, renderToStaticMarkup } = await import(`data:te
 /** The lane as drawn: its steps, and per hit the block's place, all in steps from the left edge. */
 function lane({ span, ...props }) {
   const html = renderToStaticMarkup(createElement(NudgeLane, {
-    start: 0, length: 32, loop: 32, hits: [], rowTicks: () => 6, cursorStep: -1, playing: false, zoom: 'bar', at: 0, unitMs: 3.4722,
+    start: 0, length: 32, loop: 32, hits: [], rowTicks: () => 6, feelAt: () => 0, reachAt: () => 48, cursorStep: -1, playing: false, zoom: 'bar', at: 0, unitMs: 3.4722,
     onZoom() {}, onMove() {}, onPick() {}, onNudge() {}, ...props,
   }));
   const steps = (percent) => Math.round((parseFloat(percent) / 100) * span * 1000) / 1000;
@@ -30,7 +30,7 @@ function lane({ span, ...props }) {
     labels: [...html.matchAll(/<em[^>]*>([^<]*)</g)].map(([, text]) => text),
   };
 }
-const hit = (step, offset = 0, events = [0]) => ({ step, offset, events });
+const hit = (step, offset = 0, events = [0], feel = 0) => ({ step, offset, events, feel });
 
 test('BAR shows 16 steps and the edge of the ones around them; BEAT four, STEP one', () => {
   const bar = lane({ span: 18 });
@@ -54,6 +54,15 @@ test('a hit is drawn where it plays: early in the row before, late in its own, w
   assert.equal(at(swing, -16), 0.25);
   assert.deepEqual(lane({ span: 2, zoom: 'step', at: 5, hits: [hit(5, -12)] }).labels, ['-42 MS']);
   assert.deepEqual(lane({ span: 18, hits: [hit(5, -12)] }).labels, [], 'BAR has no room for them');
+});
+
+test('POCKET: the block stands where the feel and the nudge put it, its step stays outlined, and MTT keeps its own value', () => {
+  const felt = (offset, feel) => lane({ span: 2, zoom: 'step', at: 5, hits: [hit(5, offset, [0], feel)] });
+  assert.deepEqual(felt(0, 12).blocks, [[5, 0, 0.75]]);
+  assert.deepEqual(felt(0, 12).labels, ['+42 MS']);
+  assert.match(felt(0, 12).html, /nl-hit late[^>]*><i class="nl-home" style="left:25%"/);
+  assert.deepEqual(felt(-12, 24).blocks, [[5, -12, 0.75]]);
+  assert.match(felt(-12, 12).html, /class="nl-hit  +"/, 'nudged back onto its step: white');
 });
 
 test('hits that reach in from the next step are there, and step 0 comes round again at the end', () => {

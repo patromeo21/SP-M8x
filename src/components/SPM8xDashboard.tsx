@@ -952,14 +952,14 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             audioHint={engineStatus.state === 'running' ? '' : engineStatus.state === 'closed' ? 'AUDIO CLOSED — RELOAD' : 'TAP THE LED FOR AUDIO'}
             displayStatus={<>{engineStatus.state === 'running' && <span>{engineStatus.voices} V</span>}<StorageStatus savedLocally={savedLocally} /></>}
             masterVolume={<MasterVolume />}
-            renderPhrase={(openEuclid) => (
-              <PhraseTableEditor look="lcd" openEuclid={openEuclid} onReadyPads={readyPads} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
+            renderPhrase={(openTool) => (
+              <PhraseTableEditor look="lcd" openTool={openTool} recording={armed && (playing || starting)} onReadyPads={readyPads} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
                 queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             )}
-            renderPhraseFull={(openEuclid) => (
-              <PhraseTableEditor look="lcd-full" openEuclid={openEuclid} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
+            renderPhraseFull={(openTool) => (
+              <PhraseTableEditor look="lcd-full" openTool={openTool} recording={armed && (playing || starting)} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
                 queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} onReadyPads={readyPads} />

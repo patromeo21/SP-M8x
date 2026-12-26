@@ -251,6 +251,19 @@
 @media (orientation: portrait) {
   .fx-panel .phr-full .euclid-panel { position: relative; bottom: auto; flex: none; }
 }
+/* POCKET (owner 2026-12-26): the track and its three values; upright and in the small phrase, two by two. */
+.fx-panel .pocket-panel { grid-template-columns: 194px repeat(3, minmax(0, 1fr)); }
+.fx-panel .euclid-value.has-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; align-content: center; }
+.fx-panel .euclid-value.has-note > em { grid-area: 2 / 1; overflow: hidden; white-space: nowrap; font: 600 14px/1 'Barlow Condensed', sans-serif; color: var(--ph-text); }
+.fx-panel .euclid-value.has-note > span { grid-area: 1 / 1; }
+.fx-panel .euclid-value.has-note > b { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+@media (orientation: portrait) {
+  .fx-panel .pocket-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fx-panel .pocket-panel > *, .fx-panel .pocket-panel > .euclid-slide:not(.euclid-pad) { grid-column: auto; order: 0; }
+}
+.fx-panel .phr-small .phr-tools { flex: none; display: flex; align-items: center; gap: 6px; height: 100%; }
+.fx-panel .phr-small .phr-tools button { height: 100%; padding: 0 9px; border: 0; border-radius: 0; background: #1d1e27; color: var(--ph-text); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
+.fx-panel .phr-small .phr-tools button.on { background: var(--ph-inst); color: #050506; }
 /* EUCLID in the small phrase (owner 2026-12-26): two lines of values under the rows; upright they take the rows' place. */
 .fx-panel .phr-small .euclid-panel { position: relative; flex: none; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .fx-panel .phr-small .euclid-panel > * { grid-column: span 2; order: 1; }
@@ -259,3 +272,5 @@
 .fx-panel .phr-small .phr-foot { flex: none; }
 .fx-panel .is-portrait .phr-small.has-euclid .phrase-grid-scroll { display: none; }
 .fx-panel .is-portrait .phr-small.has-euclid { justify-content: space-between; }
+.fx-panel .phr-small .pocket-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fx-panel .phr-small .pocket-panel > *, .fx-panel .phr-small .pocket-panel > .euclid-slide:not(.euclid-pad) { grid-column: auto; order: 0; }

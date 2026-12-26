@@ -3,7 +3,8 @@
  * really plays. BAR shows 16 steps and the edge of the ones around them, BEAT four, STEP one. Every step is as wide
  * as the next whatever its groove row (06, 0C...), so a hit half a step late sits half way across; the marks are the
  * row's ticks, and in STEP every 1/8 tick as well. White = on the step, green = early, orange = late (the MTT
- * column's colours), each with a line back to the outline of its step. While EUCLID is open its hits show in yellow.
+ * column's colours), each with a line back to the outline of its step. The outline is the step and the block is what
+ * plays: the track's POCKET and the hit's own nudge together; a drag changes only the nudge. While EUCLID is open its hits show in yellow.
  *
  * Tap a step to go closer; zoomed in, drag a hit to nudge it, and double-tap it in STEP for 00. Zoomed in, the view
  * holds still while the phrase plays, so a hit can be nudged by ear.
@@ -23,6 +24,8 @@ export interface LaneHit {
   events: readonly number[];
   /** Their nudge in MTT units as it plays on their row, early below 0. */
   offset: number;
+  /** Where the track's POCKET puts the step itself, in the same units; 0 without one. */
+  feel: number;
 }
 
 /** What a zoom shows: its first position, in steps, and how many steps wide it is. */
@@ -83,15 +86,18 @@ interface Press {
   offset: number | null;
 }
 
-export function NudgeLane({ start, length, loop, hits, rowTicks, cursorStep, playing, preview, zoom, at, unitMs, onZoom, onMove, onPick, onNudge }: {
+export function NudgeLane({ start, length, loop, hits, rowTicks, feelAt, reachAt, cursorStep, playing, preview, zoom, at, unitMs, onZoom, onMove, onPick, onNudge }: {
   /** BAR: the first of the 16 steps in view. */
   start: number;
   length: number;
   /** Steps the track plays before it repeats: `length`, or fewer on a looping track (LOOP). */
   loop: number;
   hits: readonly LaneHit[];
-  /** Ticks of the phrase step `step` on the song groove. */
+  /** Ticks of the phrase step `step` on the phrase's groove. */
   rowTicks: (step: number) => number;
+  /** Where the track's POCKET puts a step, and how long the step then lasts, in MTT units. */
+  feelAt: (step: number) => number;
+  reachAt: (step: number) => number;
   /** The step heard now while `playing`, else the one picked in the rows. */
   cursorStep: number;
   playing: boolean;
@@ -123,7 +129,7 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, cursorStep, pla
   const unitsBefore = (step: number) => rowUnits(step === 0 ? loop - 1 : step - 1);
   /** An early hit moves into the row before, so that row's length decides how far across it lands. */
   const shareOf = (step: number, offset: number) => offset / Math.max(1, offset < 0 ? unitsBefore(step) : rowUnits(step));
-  const offsetOf = (step: number, share: number) => clampMttToRow(share * (share < 0 ? unitsBefore(step) : rowUnits(step)), rowUnits(step));
+  const offsetOf = (step: number, share: number) => clampMttToRow(share * (share < 0 ? unitsBefore(step) : rowUnits(step)) - feelAt(step), reachAt(step));
   const isSide = (column: number) => zoom === 'bar' && (column === first || column === first + columns.length - 1);
   // A longer phrase needs both digits once the page's own 00, 10... is out of sight.
   const label = (step: number) => (step % 16 === 0 || (zoom !== 'bar' && length > 16) ? toHex(step) : toHex(step % 16, 1));
@@ -131,8 +137,9 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, cursorStep, pla
   const blocks = [...columns, first + columns.length].flatMap((column) => hits.filter((hit) => hit.step === stepAt(column)).map((hit) => {
     const live = dragged?.step === hit.step && dragged.events[0] === hit.events[0];
     const offset = live ? dragged.offset : hit.offset;
-    const share = shareOf(hit.step, offset);
-    return { column, hit, offset, share, place: column + share, live };
+    const heard = hit.feel + offset;
+    const share = shareOf(hit.step, heard);
+    return { column, hit, offset, heard, share, place: column + share, live };
   })).filter(({ column, place }) => Math.max(column, place) >= from - 0.2 && Math.min(column, place) < from + span);
 
   const onDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -194,22 +201,22 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, cursorStep, pla
         })}
         <div className="nl-track">
           <Grid zoom={zoom} from={from} span={span} rows={columns.map((column) => rowTicks(stepAt(column))).join(',')} />
-          {blocks.map(({ column, hit, offset, share, place, live }) => {
-            const ms = `${offset < 0 ? '-' : '+'}${Math.round(Math.abs(offset) * unitMs)} MS`;
+          {blocks.map(({ column, hit, offset, heard, share, place, live }) => {
+            const ms = `${heard < 0 ? '-' : '+'}${Math.round(Math.abs(heard) * unitMs)} MS`;
             return (
               <span key={`${column}-${hit.events[0]}`} data-step={hit.step} data-offset={offset}
-                className={`nl-hit ${offset === 0 ? '' : offset < 0 ? 'early' : 'late'} ${isSide(column) || hit.step >= loop ? 'is-side' : ''} ${live ? 'is-live' : ''}`}>
-                {offset !== 0 && <i className="nl-home" style={{ left: percent(column - from) }} />}
-                {offset !== 0 && <i className="nl-tail" style={{ left: percent(Math.min(column, place) - from), width: percent(Math.abs(share)) }} />}
+                className={`nl-hit ${heard === 0 ? '' : heard < 0 ? 'early' : 'late'} ${isSide(column) || hit.step >= loop ? 'is-side' : ''} ${live ? 'is-live' : ''}`}>
+                {heard !== 0 && <i className="nl-home" style={{ left: percent(column - from) }} />}
+                {heard !== 0 && <i className="nl-tail" style={{ left: percent(Math.min(column, place) - from), width: percent(Math.abs(share)) }} />}
                 <b style={{ left: percent(place - from) }} />
-                {zoom !== 'bar' && (offset !== 0 || live) && (
+                {zoom !== 'bar' && (heard !== 0 || live) && (
                   <em className={(place - from) / span > LABEL_TURNS ? 'is-left' : ''} style={{ left: percent(place - from) }}>{live ? `${mttHex(offset)} ${ms}` : ms}</em>
                 )}
               </span>
             );
           })}
           {preview && columns.map((column) => (preview[stepAt(column)]
-            ? <i key={`p${column}`} className={`nl-preview ${isSide(column) ? 'is-side' : ''}`} style={{ left: percent(column - from) }} /> : null))}
+            ? <i key={`p${column}`} className={`nl-preview ${isSide(column) ? 'is-side' : ''}`} style={{ left: percent(column + shareOf(stepAt(column), feelAt(stepAt(column))) - from) }} /> : null))}
         </div>
         {loop < length && loop > from && loop < from + span && <i className="nl-loop-end" aria-hidden="true" style={{ left: percent(loop - from) }} />}
       </div>

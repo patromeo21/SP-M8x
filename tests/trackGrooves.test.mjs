@@ -52,9 +52,9 @@ const clear = () => {
 async function play(engine, seconds, during) {
   const log = [];
   const original = trackerBridge.scheduleStep.bind(trackerBridge);
-  trackerBridge.scheduleStep = (step, time, duration, rmx, pattern, boundary, tracks, pass, rows, passes, ownClock) => {
+  trackerBridge.scheduleStep = (step, time, duration, rmx, pattern, boundary, tracks, pass, rows, passes, ...rest) => {
     for (const track of tracks) log.push([track, rows ? rows[track] : step, +time.toFixed(6)]);
-    return original(step, time, duration, rmx, pattern, boundary, tracks, pass, rows, passes, ownClock);
+    return original(step, time, duration, rmx, pattern, boundary, tracks, pass, rows, passes, ...rest);
   };
   try {
     context.currentTime = 10;
@@ -71,7 +71,7 @@ async function play(engine, seconds, during) {
 }
 const of = (log, track) => log.filter(([t]) => t === track).map(([, row, time]) => [row, time]);
 
-test('GRV: one track runs its own groove from its next step and drifts through the phrase (M8-exact)', async () => {
+test('GRV: one track runs its own groove from its own row and drifts through the phrase (M8-exact)', async () => {
   clear();
   projectController.updateStep(index, 0, { note: '---', instrumentId: null, fx: 'GRV', fxValue: 1 }, HATS);
   const engine = new TrackerEngine(120);
@@ -81,15 +81,16 @@ test('GRV: one track runs its own groove from its next step and drifts through t
   unsubscribe();
   const hats = of(log, HATS);
   const kick = of(log, 1);
-  assert.deepEqual(hats[0], [0, START], 'step 00 on the song clock (where the GRV sits)');
+  assert.deepEqual(hats[0], [0, START], 'step 00, where the GRV sits');
   assert.deepEqual(hats.slice(1, 6).map(([row]) => row), [1, 2, 3, 4, 5]);
   const five = 5 * 60 / 120 / 24;
-  assert.ok(Math.abs(hats[1][1] - (START + STEP)) < 1e-5, 'its own clock starts on its next step');
+  // Owner 2026-12-25: a groove starts on the row that holds it (was: from the next step).
+  assert.ok(Math.abs(hats[1][1] - hats[0][1] - five) < 1e-5, 'the GRV row is already the groove: 05 ticks');
   assert.ok(Math.abs(hats[2][1] - hats[1][1] - five) < 1e-5, '05 ticks');
-  assert.ok(Math.abs(hats[6][1] - hats[1][1] - 4 * STEP) < 1e-5, 'five hat steps fill one straight beat');
+  assert.ok(Math.abs(hats[5][1] - hats[0][1] - 4 * STEP) < 1e-5, 'five hat steps fill one straight beat');
   const wrap = hats.findIndex(([row], at) => at > 0 && row === 0);
   const kickWrap = kick.findIndex(([row], at) => at > 0 && row === 0);
-  assert.ok(Math.abs(kick[kickWrap][1] - hats[wrap][1] - 3 * STEP) < 1e-5, 'the hats come round to row 00 three straight steps before the kick: polymeter');
+  assert.ok(Math.abs(kick[kickWrap][1] - hats[wrap][1] - 19 * STEP / 6) < 1e-5, 'the hats come round to row 00 nineteen ticks before the kick: polymeter');
   assert.ok(Math.abs(kick[1][1] - kick[0][1] - STEP) < 1e-5, 'the other tracks keep the song groove');
   assert.equal(engine.isTrackOnOwnGroove(HATS), true);
   assert.ok(rows.includes(5), 'the hats cursor follows the hats rows');

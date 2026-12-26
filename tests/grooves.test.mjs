@@ -117,7 +117,7 @@ test('the song groove times every step; 00 rows are skipped; the click stays on 
   assert.deepEqual(engine.getGroove(), { id: 0, rows: [6, 6] }, 'a stopped transport shows the song groove');
 });
 
-test('GGR switches every track from the next step; STOP goes back to the song groove', async () => {
+test('GGR switches every track on its own row; STOP goes back to the song groove', async () => {
   const index = projectController.getState().settings.activePatternIndex;
   projectController.setGrooveRows(4, [9, 3]);
   projectController.updateStep(index, 1, { note: '---', instrumentId: null, fx: 'GGR', fxValue: 4 }, 0);
@@ -128,9 +128,10 @@ test('GGR switches every track from the next step; STOP goes back to the song gr
   unsubscribe();
   const at = (step) => times.find(([s]) => s === step)[1];
   const straight = 6 * 60 / 120 / 24;
-  assert.ok(Math.abs(at(2) - at(1) - straight) < 1e-9, 'the GGR step itself keeps the old groove');
-  assert.ok(Math.abs(at(3) - at(2) - 9 * 60 / 120 / 24) < 1e-9, 'from the next step: 09');
-  assert.ok(Math.abs(at(4) - at(3) - 3 * 60 / 120 / 24) < 1e-9, 'then 03');
+  // Owner 2026-12-25: a groove starts on the row that holds it (was: from the next step).
+  assert.ok(Math.abs(at(1) - at(0) - straight) < 1e-9, 'the step before keeps the old groove');
+  assert.ok(Math.abs(at(2) - at(1) - 3 * 60 / 120 / 24) < 1e-9, 'the GGR row itself is already the new groove (an odd step: its 03)');
+  assert.ok(Math.abs(at(3) - at(2) - 9 * 60 / 120 / 24) < 1e-9, 'then 09, still on the beat');
   assert.ok(seen.includes(4), 'listeners hear the switch (the GROOVE button shows it)');
   projectController.updateStep(index, 1, { note: '---', instrumentId: null, fx: '', fxValue: 0 }, 0);
   const again = await run(new TrackerEngine(120), 0.5);

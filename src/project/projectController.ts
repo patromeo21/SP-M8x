@@ -13,6 +13,7 @@ import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/groove
 import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt, trackSteps } from '../tracker/timingGrid';
+import { cleanPocket, type Pocket } from '../tracker/pocket';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -73,8 +74,8 @@ export type PunchInSlotFxCode = 'BC' | 'OFF';
  * XX ticks, KIL cuts it, DEL starts it late, RET XY re-hits every Y ticks with volume ramp X.
  * NOFF is stored apart from 'OFF', which has always meant an empty cell.
  */
-export type NoteCommandCode = 'NOFF' | 'KIL' | 'DEL' | 'RET';
-export const NOTE_COMMAND_CODES: ReadonlySet<string> = new Set<string>(['NOFF', 'KIL', 'DEL', 'RET']);
+export type NoteCommandCode = 'NOFF' | 'KIL' | 'DEL' | 'RET' | 'PSL';
+export const NOTE_COMMAND_CODES: ReadonlySet<string> = new Set<string>(['NOFF', 'KIL', 'DEL', 'RET', 'PSL']);
 /** Sound commands (Stage 4.4e-4), allowed in any FX cell; they add to the sound's own value. */
 export type SoundCommandCode = 'VOL' | 'PIT' | 'FIN' | 'PAN' | 'LPF' | 'HPF' | 'RES';
 export const SOUND_COMMAND_RANGES: Readonly<Record<SoundCommandCode, readonly [number, number]>> = {
@@ -230,6 +231,8 @@ export interface Pattern {
   tracks: PhraseTrack[];
   /** Random seed for CHA / NTH / RND (Stage 4.4e-6c); absent = the phrase's default seed. */
   seed?: number;
+  /** This phrase's own groove (owner 2026-12-26). Missing = the song groove. */
+  groove?: number;
 }
 
 export interface PhraseTrack {
@@ -237,6 +240,8 @@ export interface PhraseTrack {
   steps: TrackerStepItem[];
   /** LOOP (owner 2026-12-26): the track repeats its first `loop` steps whatever LEN is. Missing = the whole phrase. */
   loop?: number;
+  /** POCKET (owner 2026-12-26): the track's feel in this phrase. Missing = none. */
+  pocket?: Pocket;
 }
 
 export interface ProjectSettings {
@@ -805,6 +810,10 @@ function migrateProject(state: ProjectState): boolean {
       if (pattern.seed !== undefined && (!Number.isInteger(pattern.seed) || pattern.seed < 0 || pattern.seed > 0xffffffff)) {
         throw new Error('Invalid phrase seed.');
       }
+      if (pattern.groove !== undefined && (!Number.isInteger(pattern.groove) || pattern.groove < 0 || pattern.groove >= GROOVE_COUNT)) {
+        delete pattern.groove;
+        changed = true;
+      }
       const storedLength = pattern.tracks[0]?.steps?.length;
       if (!isPhraseLength(storedLength) || storedLength < pattern.length) {
         throw new Error('Invalid phrase track length.');
@@ -816,6 +825,11 @@ function migrateProject(state: ProjectState): boolean {
         if (track.loop !== undefined && (!Number.isInteger(track.loop) || track.loop < 1 || track.loop > 63)) {
           delete track.loop;
           changed = true;
+        }
+        if (track.pocket !== undefined) {
+          const pocket = cleanPocket(track.pocket);
+          if (pocket) track.pocket = pocket;
+          else delete track.pocket;
         }
         track.steps.forEach((step, stepIdx) => {
           if ('sampleId' in (step ?? {})) throw new Error('Legacy sample ID in phrase track.');
@@ -1212,6 +1226,36 @@ class ProjectController {
     if (this.getDefaultGroove() === id) return;
     this.state.settings.defaultGroove = id;
     this.notify();
+  }
+
+  /** The groove a phrase plays: its own, or the song's. */
+  public getPhraseGroove(patternIndex: number): number {
+    return this.state.tracker.patterns[patternIndex]?.groove ?? this.getDefaultGroove();
+  }
+
+  /** A phrase's own groove, or null to follow the song groove again. */
+  public setPhraseGroove(patternIndex: number, id: number | null): void {
+    this.assertWritable();
+    const pattern = this.state.tracker.patterns[patternIndex];
+    if (!pattern) throw new Error('Phrase is unavailable.');
+    if (id !== null && (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT)) throw new RangeError('Grooves run 00-1F.');
+    if (id === null) delete pattern.groove;
+    else pattern.groove = id;
+    this.notify();
+  }
+
+  /**
+   * POCKET: a track's feel in one phrase; null puts it back to none. `done` false while a slide is still moving:
+   * it is heard at once, and the whole slide is saved as one undo step when it ends.
+   */
+  public setTrackPocket(patternIndex: number, trackIndex: number, pocket: Pocket | null, done = true): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    const next = cleanPocket(pocket);
+    if (next) track.pocket = next;
+    else delete track.pocket;
+    if (done) this.notify();
+    else this.notifyListeners();
   }
 
   public getDjFilterCut(): number {

@@ -137,8 +137,9 @@
 .fx-panel .is-portrait.phrase-on .tr-keys { min-height: 44px; }
 /* Upright the small phrase's keys stand two wide, so EUCLID fits and the slider gets longer. */
 .fx-panel .is-portrait .phr-body { grid-template-columns: minmax(0, 1fr) 98px; }
-.fx-panel .is-portrait .phr-col { display: grid; grid-template: repeat(3, 1fr) / 1fr 1fr; grid-auto-flow: column; }
-.fx-panel .is-portrait .phr-col .slider { grid-column: 2; grid-row: 2 / 4; }
+.fx-panel .is-portrait .phr-col { display: grid; grid-template: repeat(4, 1fr) / 1fr 1fr; }
+.fx-panel .is-portrait .phr-col .btn { min-height: 0; }
+.fx-panel .is-portrait .phr-col .slider { grid-column: 2; grid-row: 1 / 4; }
 .fx-panel .is-portrait .tr-bay .pads-lock .lock-track { height: 44px; }
 .fx-panel .is-portrait .tr-bay .pads-lock .btn { min-height: 44px; padding: 3px 12px; }
 /* SOUND over the SEQUENCER and PAD / REC bays; the LCD, effects and pads stay live. */

@@ -1,11 +1,13 @@
 /**
- * GROOVE page (Stage 6 step 3b-1, M8 grooves): the song groove every track plays until a GGR, and
+ * GROOVE page (Stage 6 step 3b-1, M8 grooves): the song groove every track plays until a GGR, a groove for the
+ * phrase on screen (owner 2026-12-26; -- follows the song), and
  * an editor for grooves 01-1F. A row is how many M8 ticks its step lasts (06 = straight), 00 skips
  * the step, and the rows repeat; past the last row the page shows '--'. No presets: grooves are typed by hand.
  * HALF (owner 2026-12-25) doubles the clock and these rows together, so a straight step is 0C.
  */
 import { useEffect, useState } from 'react';
 import { NudgeValue } from '../components/NudgeValue';
+import { parseHex } from '../components/hex';
 import { projectController } from '../project/projectController';
 import { GROOVE_COUNT, MAX_GROOVE_ROWS, grooveCycleTicks, swingPercent } from './grooves';
 import { feelBpm, halfTimeBlocked, straightTicks } from './halfTime';
@@ -17,6 +19,12 @@ const stepsOf = (ticks: number, straight: number) => (ticks / straight).toFixed(
 /** A BPM without a needless .0 (85, 85.7). */
 const bpmText = (bpm: number) => String(Math.round(bpm * 100) / 100);
 
+/** The phrase on screen and its own groove, null while it follows the song's. */
+const phraseGroove = () => {
+  const { settings, tracker } = projectController.getState();
+  return { index: settings.activePatternIndex, groove: tracker.patterns[settings.activePatternIndex]?.groove ?? null };
+};
+
 export function GroovePanel({ onClose, onHalf }: {
   onClose: () => void;
   /** HALF changed: an older transport message about it no longer holds. */
@@ -24,13 +32,15 @@ export function GroovePanel({ onClose, onHalf }: {
 }) {
   const [grooves, setGrooves] = useState(() => projectController.getGrooves());
   const [songGroove, setSongGroove] = useState(() => projectController.getDefaultGroove());
-  const [editing, setEditing] = useState(() => projectController.getDefaultGroove());
+  const [phrase, setPhrase] = useState(phraseGroove);
+  const [editing, setEditing] = useState(() => projectController.getPhraseGroove(phraseGroove().index));
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [tempo, setTempo] = useState(() => projectController.getState().settings);
   useEffect(() => projectController.subscribe(() => {
     setGrooves(projectController.getGrooves());
     setSongGroove(projectController.getDefaultGroove());
+    setPhrase(phraseGroove());
     setTempo({ ...projectController.getState().settings });
   }), []);
   const half = tempo.halfTime === true;
@@ -53,10 +63,21 @@ export function GroovePanel({ onClose, onHalf }: {
   const saveSongGroove = (id: number) => {
     try {
       projectController.setDefaultGroove(id);
-      trackerEngine.useGroove(id);
+      // A phrase with a groove of its own keeps playing that.
+      if (phrase.groove === null) trackerEngine.useGroove(id);
       setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not set the song groove.');
+    }
+  };
+  /** The value before 00 is --: back to the song groove. */
+  const savePhraseGroove = (id: number) => {
+    try {
+      projectController.setPhraseGroove(phrase.index, id < 0 ? null : id);
+      trackerEngine.useGroove(projectController.getPhraseGroove(phrase.index));
+      setError('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not set the phrase groove.');
     }
   };
 
@@ -97,6 +118,12 @@ export function GroovePanel({ onClose, onHalf }: {
             <NudgeValue label="Song groove" value={songGroove} min={0} max={GROOVE_COUNT - 1} digits={2} defaultValue={0}
               onChange={() => undefined} onEditEnd={saveSongGroove} />
           </label>
+          <label className="flex items-center gap-2" title="A groove for this phrase only. -- follows the song groove.">
+            <span>PHRASE {String(phrase.index + 1).padStart(2, '0')}</span>
+            <NudgeValue label="Phrase groove" value={phrase.groove ?? -1} min={-1} max={GROOVE_COUNT - 1} digits={2} defaultValue={-1}
+              format={(value) => (value < 0 ? '--' : hex(value))} parse={(text) => (/^-+$/.test(text.trim()) ? -1 : parseHex(text))}
+              onChange={() => undefined} onEditEnd={savePhraseGroove} />
+          </label>
           <label className="flex items-center gap-2" title="The groove shown below.">
             <span>EDIT</span>
             <NudgeValue label="Groove to edit" value={editing} min={0} max={GROOVE_COUNT - 1} digits={2} defaultValue={1}
@@ -130,7 +157,7 @@ export function GroovePanel({ onClose, onHalf }: {
         </div>
         <div className="text-zinc-500">{half
           ? '0C = a straight step · 0D 0B = 54% swing · 0E 0A = 58% · 0F 09 = 63% · 10 10 10 00 = triplets · 00 skips the step.'
-          : '06 = a straight step · 07 05 = 58% swing · 08 08 08 00 = triplets · 00 skips the step.'} GGR XX switches every track from the next step.</div>
+          : '06 = a straight step · 07 05 = 58% swing · 08 08 08 00 = triplets · 00 skips the step.'} GGR XX switches every track from its own row on.</div>
         {note && <span role="status" className="text-cyan-300">{note}</span>}
         {error && <span role="alert" className="text-rose-400">{error}</span>}
       </div>

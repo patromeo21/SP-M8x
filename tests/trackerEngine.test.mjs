@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
-import { GRID_URL, GROOVES_URL, HALF_TIME_URL } from './helpers/timingGridModule.mjs';
+import { GRID_URL, GROOVES_URL, HALF_TIME_URL, POCKET_URL } from './helpers/timingGridModule.mjs';
 import { withGrid } from './helpers/timingGridModule.mjs';
 
 const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
@@ -75,6 +75,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
       .replace("'./trackerBridge'", `'${moduleUrl('export const trackerBridge = globalThis.trackerTestBridge;')}'`)
       .replace("'./grooves'", `'${GROOVES_URL}'`)
       .replace("'./halfTime'", `'${HALF_TIME_URL}'`)
+      .replace("'./pocket'", `'${POCKET_URL}'`)
       .replace("'./timingGrid'", `'${GRID_URL}'`)
       .replace("'./trigEvaluator'", `'${moduleUrl(trigSource)}'`)
       .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.trackerTestAudio;')}'`)

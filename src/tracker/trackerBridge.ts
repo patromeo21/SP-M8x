@@ -15,6 +15,8 @@ import {
   projectController,
   type TableStep,
   type TrackerStepItem,
+  type Pattern,
+  type PhraseTrack,
 } from '../project/projectController';
 import { FREE_TABLE_BASE, freeTableNumber, resolveModulators, type InstrumentTable } from '../project/instruments';
 import {
@@ -221,7 +223,7 @@ function resolveTblTable(ref: number | null | undefined): { table: InstrumentTab
 
 function buildTableModulation(
   tableId: number | null | undefined,
-  stepDuration: number,
+  tickSeconds: number,
   tableTic = 1,
   windowSeconds = 0,
   random?: () => number,
@@ -234,7 +236,7 @@ function buildTableModulation(
   // A free table runs from the note at the sound's TIC, like the sound's own table (Stage 4.4d-2).
   return buildInstrumentTableModulation(
     { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
-    stepDuration / TICKS_PER_STEP,
+    tickSeconds,
     windowSeconds,
     random,
   );
@@ -361,6 +363,8 @@ export class TrackerBridge {
     stepIndex = 0,
     /** Seeded rolls for table RND (Stage 4.4e-6c); live and test calls may leave it out. */
     random?: () => number,
+    /** The step length tables count their ticks from: a POCKET moves a step without changing a table's speed. */
+    tableStep = stepDuration,
   ): void {
     const note = event?.note ?? step.note;
     const rawInstrumentId = toInstrumentNumberOrNull(event?.instrumentId ?? event?.padId ?? step.instrumentId);
@@ -535,10 +539,11 @@ export class TrackerBridge {
     const tbxId = step.tableId;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
-    const trackTable = buildTableModulation(tbxId, safeDuration, instrument.tableTic, window, random);
+    const tableTick = Math.max(0.001, tableStep) / TICKS_PER_STEP;
+    const trackTable = buildTableModulation(tbxId, tableTick, instrument.tableTic, window, random);
     const instrumentTable = buildInstrumentTableModulation(
       ownTable,
-      safeDuration / TICKS_PER_STEP,
+      tableTick,
       window,
       random,
     );
@@ -618,14 +623,13 @@ export class TrackerBridge {
       // Show the table playheads in the table window (Stage 4.4d-3b); display only.
       // PLAYING VIA (Stage 4.6d) names the pad and step driving each table.
       // The tick the tables above were built with, so the playheads show the row you hear.
-      const tick = safeDuration / TICKS_PER_STEP;
       const via = `${padId} · STEP ${toHex(stepIndex)}`;
-      if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window, `${via} · TBL`);
-      else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, when, tick, window, via);
+      if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tableTick, window, `${via} · TBL`);
+      else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, when, tableTick, window, via);
       const freeTable = tbxId === null || tbxId === undefined
         ? undefined
         : projectController.getTables().find((item) => item.id === tbxId);
-      if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tick, window, `${via} · TBX`);
+      if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tableTick, window, `${via} · TBX`);
     }
 
     if (voiceId && sustained) {
@@ -695,25 +699,6 @@ export class TrackerBridge {
     return clampMttToRow(raw, rowUnits) * unit;
   }
 
-  /** GGR played on the last scheduled step (first track wins), for the transport to switch grooves. */
-  private pendingGroove: number | undefined;
-
-  /** Hands the transport the GGR of the step just scheduled, once (step 3b-1). */
-  takeGroove(): number | undefined {
-    const groove = this.pendingGroove;
-    this.pendingGroove = undefined;
-    return groove;
-  }
-
-  /** GRV played on a track's latest step (step 3b-2), until the transport takes it. */
-  private trackGrooves = new Map<number, number>();
-
-  takeTrackGroove(trackId: number): number | undefined {
-    const groove = this.trackGrooves.get(trackId);
-    this.trackGrooves.delete(trackId);
-    return groove;
-  }
-
   /** RMX played on the latest step(s), left to right, until the transport takes them (step 3b-2). */
   private remixes: { track: number; x: number; y: number }[] = [];
 
@@ -769,8 +754,6 @@ export class TrackerBridge {
     this.laneMemories.clear();
     this.hops.clear();
     this.heldTbx.clear();
-    this.pendingGroove = undefined;
-    this.trackGrooves.clear();
     this.remixes = [];
   }
 
@@ -805,12 +788,64 @@ export class TrackerBridge {
     boundary: boolean,
     stepIndex: number,
     random: () => number,
+    tableStep = duration,
   ): void {
     if (Array.isArray(events) && events.length > 0) {
-      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random);
+      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random, tableStep);
     } else {
-      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random);
+      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random, tableStep);
     }
+  }
+
+  /**
+   * A row as it plays this time round: CHA / NTH decide its hit and lanes, RND and RNL fill theirs. The rolls
+   * are seeded, so reading a row twice gives the same answer; `memory` is what RND re-plays.
+   */
+  private playedRow(pattern: Pattern, track: PhraseTrack, row: number, pass: number, memory: LaneMemory) {
+    const stored = track.steps[row % track.steps.length];
+    if (!stored) return null;
+    // Variation (Stage 4.4e-6c; M8 forms since the M8 alignment): seeded per track, rolled per loop and step.
+    const seed = trackSeed(track.steps, pattern.seed ?? defaultPatternSeed(projectController.getState().tracker.patterns.indexOf(pattern)), track.id);
+    const random = seededRandom(seed, pass, track.id, row);
+    // CHA / NTH: X lets the hit and the lanes to the left through, Y the lanes to the right.
+    const { hit, lanes } = gatedLanes(phraseGates(stored, pass, (salt) => seededUnit(seed, pass, track.id, row, salt)));
+    let step: TrackerStepItem = withoutLanes(stored, lanes);
+    let events: unknown[] | undefined = Array.isArray(step.events)
+      ? step.events.map((ev) => applyRandomLeft(withoutLanes(ev as BridgeStepEvent, lanes), random))
+      : step.events;
+    if (!hit) {
+      // The hit sits this loop out; lanes to the right still act on the ringing note.
+      step = { ...step, note: '---', instrumentId: null, events: undefined };
+      events = undefined;
+    }
+    // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
+    step = applyRandomLeft(applyRandomReplay(step, memory, random), random);
+    return { stored, random, hit, lanes, step, events };
+  }
+
+  /**
+   * The GGR and GRV on rows about to play, so a groove starts on its own row (owner 2026-12-25): the row that holds
+   * it is already the new groove's. GGR: FX1 and the first track win. GRV is read after RND / RNL.
+   */
+  readGrooves(patternIndex: number, tracks: ReadonlySet<number>, rows: readonly number[], passes: readonly number[]): { song?: number; tracks: Map<number, number> } {
+    const found: { song?: number; tracks: Map<number, number> } = { tracks: new Map() };
+    const pattern = projectController.getState().tracker.patterns[patternIndex];
+    const groove = (raw: unknown) => (typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(GROOVE_COUNT - 1, Math.round(raw))) : 0);
+    for (const track of pattern?.tracks ?? []) {
+      if (!tracks.has(track.id) || track.steps.length === 0) continue;
+      const row = rows[track.id] % track.steps.length;
+      const cells = track.steps[row];
+      if (!cells || !([cells.fx, cells.fx2, cells.fx3] as unknown[]).some((code) => code === 'GRV' || code === 'GGR' || code === 'RND' || code === 'RNL')) continue;
+      const played = this.playedRow(pattern, track, row, passes[track.id], [...this.laneMemoryFor(track.id)] as LaneMemory);
+      if (!played) continue;
+      const { stored, lanes, step } = played;
+      const lane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('GGR');
+      if (found.song === undefined && lane >= 0 && lanes[lane]) found.song = groove([stored.fxValue, stored.fx2Value, stored.fx3Value][lane]);
+      const codes: unknown[] = [step.fx, step.fx2, step.fx3];
+      const own = codes.indexOf('GRV');
+      if (own >= 0) found.tracks.set(track.id, groove([step.fxValue, step.fx2Value, step.fx3Value][own]));
+    }
+    return found;
   }
 
   scheduleStep(
@@ -828,6 +863,8 @@ export class TrackerBridge {
     trackPasses?: readonly number[],
     /** A track on its own groove clock (GRV): DJFX LOOPER repeats on the song clock keep going. */
     ownClock = false,
+    /** Each track's own start and length for this step, and the length its tables run on (POCKET); unset = the step's. Mixer and delay moves stay on the step. */
+    feel?: { readonly times: readonly number[]; readonly lengths: readonly number[]; readonly tableSteps: readonly number[] },
   ): void {
     const state = projectController.getState();
     const pattern =
@@ -851,18 +888,11 @@ export class TrackerBridge {
         rmxScope !== undefined && track.id >= rmxScope.firstTrack && track.id <= rmxScope.lastTrack;
       const effectiveStepIdx = inRmxRange ? rmxScope.trackSteps?.[track.id] ?? rmxScope.stepIndex : trackRows?.[track.id] ?? stepIndex;
       const trackPass = trackPasses?.[track.id] ?? pass;
-      const steps = track.steps;
-      if (!steps || steps.length === 0) continue;
-      const stored = steps[effectiveStepIdx % steps.length];
-      if (!stored) continue;
-
-      // Variation (Stage 4.4e-6c; M8 forms since the M8 alignment): seeded per track, rolled per loop and step.
-      const seed = trackSeed(steps, pattern.seed ?? defaultPatternSeed(state.tracker.patterns.indexOf(pattern)), track.id);
-      const random = seededRandom(seed, trackPass, track.id, effectiveStepIdx);
-      // CHA / NTH: X lets the hit and the lanes to the left through, Y the lanes to the right.
-      const gates = phraseGates(stored, trackPass, (salt) => seededUnit(seed, trackPass, track.id, effectiveStepIdx, salt));
-      const { hit, lanes } = gatedLanes(gates);
-      let step: TrackerStepItem = withoutLanes(stored, lanes);
+      if (!track.steps || track.steps.length === 0) continue;
+      const played = this.playedRow(pattern, track, effectiveStepIdx, trackPass, this.laneMemoryFor(track.id));
+      if (!played) continue;
+      const { stored, hit, lanes, random } = played;
+      let { step, events } = played;
       // Phrase HOP (M8 alignment): tell the transport where this track goes next, if its lane played.
       if (!inRmxRange) {
         const hopLane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('HOP');
@@ -870,20 +900,6 @@ export class TrackerBridge {
           const raw = [stored.fxValue, stored.fx2Value, stored.fx3Value][hopLane];
           this.hops.set(track.id, typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0);
         }
-        // GGR (step 3b-1): every track to groove XX from the next step; FX1 and the first track win.
-        const grooveLane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('GGR');
-        if (grooveLane >= 0 && lanes[grooveLane] && this.pendingGroove === undefined) {
-          const raw = [stored.fxValue, stored.fx2Value, stored.fx3Value][grooveLane];
-          this.pendingGroove = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(GROOVE_COUNT - 1, Math.round(raw))) : 0;
-        }
-      }
-      let events: unknown[] | undefined = Array.isArray(step.events)
-        ? step.events.map((ev) => applyRandomLeft(withoutLanes(ev as BridgeStepEvent, lanes), random))
-        : step.events;
-      if (!hit) {
-        // The hit sits this loop out; lanes to the right still act on the ringing note.
-        step = { ...step, note: '---', instrumentId: null, events: undefined };
-        events = undefined;
       }
       // TBX (M8 alignment): an aux table is held on the track from its step until TBX 00 (table id 0)
       // or another TBX; every hit on the track runs it. PLAY starts with none.
@@ -892,14 +908,10 @@ export class TrackerBridge {
         else this.heldTbx.set(track.id, stored.tableId);
       }
       if (typeof step.tableId !== 'number' || step.tableId === 0) step = { ...step, tableId: this.heldTbx.get(track.id) ?? null };
-      // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
-      step = applyRandomLeft(applyRandomReplay(step, this.laneMemoryFor(track.id), random), random);
-      // GRV and RMX (step 3b-2) read the cells after RND / RNL, so a random restart row works.
+      // RMX (step 3b-2) reads the cells after RND / RNL, so a random restart row works.
       if (!inRmxRange) {
         const cells: readonly [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
         const byte = (raw: unknown) => (typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0);
-        const grv = cells.find(([code]) => code === 'GRV');
-        if (grv) this.trackGrooves.set(track.id, Math.min(GROOVE_COUNT - 1, byte(grv[1])));
         const rmxCell = cells.find(([code]) => code === 'RMX');
         if (rmxCell) {
           const value = byte(rmxCell[1]);
@@ -948,7 +960,7 @@ export class TrackerBridge {
         }
         continue;
       }
-      this.fireStep(step, events, stepTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
+      this.fireStep(step, events, feel?.times[track.id] ?? stepTime, track.id, feel?.lengths[track.id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.tableSteps[track.id]);
     }
     // A replayed step's delay and mixer moves already happened.
     if (this.replayFrom !== null && stepTime < this.replayFrom) return;

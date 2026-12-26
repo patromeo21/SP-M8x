@@ -31,8 +31,17 @@ const echoTimes = ts.transpileModule(
 ).outputText;
 export const ECHO_TIMES_URL = `data:text/javascript;base64,${Buffer.from(echoTimes).toString('base64')}`;
 
+// POCKET (2026-12-26): a track's own feel (it imports the grid).
+const pocket = ts.transpileModule(
+  readFileSync(new URL('../../src/tracker/pocket.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText.replace("'./timingGrid'", `'${GRID_URL}'`);
+export const POCKET_URL = `data:text/javascript;base64,${Buffer.from(pocket).toString('base64')}`;
+
 export function withGrid(compiled) {
   return compiled
+    .replace("'../tracker/pocket'", `'${POCKET_URL}'`)
+    .replace("'./pocket'", `'${POCKET_URL}'`)
     .replace("'../fx/echoTimes'", `'${ECHO_TIMES_URL}'`)
     .replace("'./echoTimes'", `'${ECHO_TIMES_URL}'`)
     .replace("'../tracker/timingGrid'", `'${GRID_URL}'`)

@@ -19,6 +19,7 @@ import { HoldLatchKey } from '../components/HoldLatchKey';
 import { PlayMark } from '../components/PlayMark';
 import { MenuFrame, type MenuPage } from './MenuFrame';
 import { PhraseOverlay } from './PhraseOverlay';
+import type { PhraseTool } from '../tracker/PhraseTableEditor';
 import { PadBankManager } from '../sampler/PadBankManager';
 import { useSliPads } from '../sampler/useSliPads';
 import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
@@ -171,9 +172,9 @@ export interface PanelControls {
   /** The existing views shown inside the MENU frame (step 3a). */
   renderMenuPage: (page: MenuPage, parts: SamplerParts) => ReactNode;
   /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
-  renderPhrase: (openEuclid: boolean) => ReactNode;
+  renderPhrase: (openTool: PhraseTool | null) => ReactNode;
   /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
-  renderPhraseFull: (openEuclid: boolean) => ReactNode;
+  renderPhraseFull: (openTool: PhraseTool | null) => ReactNode;
   /** Step 4a: the old header strip's controls. */
   audioState: string;
   audioBlocked: boolean;
@@ -216,24 +217,24 @@ export function MainPanel(props: PanelControls) {
   // PHRASE (step 3b): the small phrase overlay over the LED, bays and strip.
   const [phraseOpen, setPhraseOpen] = useState(false);
   const [phraseFull, setPhraseFull] = useState(false);
-  const [euclidFirst, setEuclidFirst] = useState(false);
+  const [firstTool, setFirstTool] = useState<PhraseTool | null>(null);
   // SOUND (step 4e, owner 2026-12-23): the pad's VOL / ENV / FLT / MOD, opened and closed by its key.
   const [soundOpen, setSoundOpen] = useState(false);
   const [soundPage, setSoundPage] = useState<SoundTab>('SOUND');
   const [menuSound, setMenuSound] = useState(false);
   // EFFECTS stay behind HOLD · FX (owner 2026-12-26): hold to show them, slide to keep them up.
-  // EUCLID opens from the small phrase's own keys.
+  // EUCLID and POCKET open from the small phrase's own keys.
   const [fxHeld, setFxHeld] = useState(false);
-  const [smallEuclid, setSmallEuclid] = useState(false);
+  const [smallTool, setSmallTool] = useState<PhraseTool | null>(null);
   const togglePhrase = () => {
-    setSmallEuclid(false);
+    setSmallTool(null);
     const open = !phraseOpen;
     setPhraseOpen(open);
     setFxHeld(false);
     // Landscape: the phrase leaves the EFFECTS spot free, so the pad's sound opens there beside it.
     if (!portrait) setSoundOpen(open);
   };
-  const openFull = (euclid: boolean) => { setPhraseOpen(false); setFxHeld(false); setSoundOpen(false); setEuclidFirst(euclid); setPhraseFull(true); };
+  const openFull = (tool: PhraseTool | null) => { setPhraseOpen(false); setFxHeld(false); setSoundOpen(false); setFirstTool(tool); setPhraseFull(true); };
   const lastMenuPage = useRef<MenuPage>('table');
   const openMenu = (page: MenuPage) => {
     // GROOVE keeps its own window for now (its MENU page comes with step 5).
@@ -527,8 +528,8 @@ export function MainPanel(props: PanelControls) {
         <div className={`chassis ${portrait ? 'is-portrait' : ''} ${phraseOpen ? 'phrase-on' : ''} ${fxHeld ? 'fx-held' : ''}`}
           style={{ transform: `scale(${scale})`, ['--fit' as string]: scale, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
-            <PhraseOverlay body={props.renderPhrase(smallEuclid)} portrait={portrait} euclid={smallEuclid} onEuclid={() => setSmallEuclid((open) => !open)}
-              onClose={togglePhrase} onExpand={() => openFull(smallEuclid)} />
+            <PhraseOverlay body={props.renderPhrase(smallTool)} portrait={portrait} tool={smallTool} onTool={(tool) => setSmallTool((open) => (open === tool ? null : tool))}
+              onClose={togglePhrase} onExpand={() => openFull(smallTool)} />
           )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
@@ -576,7 +577,7 @@ export function MainPanel(props: PanelControls) {
               <div className="bay">
                 <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
                 <div className="g3">
-                  <button type="button" className="btn icy" aria-label="Full phrase view" onClick={() => openFull(false)}>PHRASE</button>
+                  <button type="button" className="btn icy" aria-label="Full phrase view" onClick={() => openFull(null)}>PHRASE</button>
                   <button type="button" data-performance-touch className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
                     onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
@@ -678,7 +679,7 @@ export function MainPanel(props: PanelControls) {
                 {padGrid}
               </>
             ),
-          }) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(euclidFirst)}</div>}
+          }) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(firstTool)}</div>}
           ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : halfFeel ?? 'BPM'} playing={props.playing} onPlayStop={props.onPlayStop}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
