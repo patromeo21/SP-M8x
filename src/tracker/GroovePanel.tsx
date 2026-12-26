@@ -1,30 +1,43 @@
 /**
  * GROOVE page (Stage 6 step 3b-1, M8 grooves): the song groove every track plays until a GGR, and
  * an editor for grooves 01-1F. A row is how many M8 ticks its step lasts (06 = straight), 00 skips
- * the step, and the rows repeat; past the last row the page shows '--'. Groove 00 is always
- * straight. No presets: grooves are typed by hand.
+ * the step, and the rows repeat; past the last row the page shows '--'. No presets: grooves are typed by hand.
+ * HALF (owner 2026-12-25) doubles the clock and these rows together, so a straight step is 0C.
  */
 import { useEffect, useState } from 'react';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
 import { GROOVE_COUNT, MAX_GROOVE_ROWS, grooveCycleTicks, swingPercent } from './grooves';
-import { M8_TICKS_PER_STEP } from './timingGrid';
+import { feelBpm, halfTimeBlocked, straightTicks } from './halfTime';
 import { trackerEngine } from './trackerEngine';
 
 const hex = (value: number) => value.toString(16).toUpperCase().padStart(2, '0');
-const steps = (ticks: number) => (ticks / M8_TICKS_PER_STEP).toFixed(2).replace(/\.?0+$/, '');
+const stepsOf = (ticks: number, straight: number) => (ticks / straight).toFixed(2).replace(/\.?0+$/, '');
 
-export function GroovePanel({ onClose }: { onClose: () => void }) {
+/** A BPM without a needless .0 (85, 85.7). */
+const bpmText = (bpm: number) => String(Math.round(bpm * 100) / 100);
+
+export function GroovePanel({ onClose, onHalf }: {
+  onClose: () => void;
+  /** HALF changed: an older transport message about it no longer holds. */
+  onHalf?: () => void;
+}) {
   const [grooves, setGrooves] = useState(() => projectController.getGrooves());
   const [songGroove, setSongGroove] = useState(() => projectController.getDefaultGroove());
   const [editing, setEditing] = useState(() => projectController.getDefaultGroove());
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [tempo, setTempo] = useState(() => projectController.getState().settings);
   useEffect(() => projectController.subscribe(() => {
     setGrooves(projectController.getGrooves());
     setSongGroove(projectController.getDefaultGroove());
+    setTempo({ ...projectController.getState().settings });
   }), []);
+  const half = tempo.halfTime === true;
+  const straight = straightTicks(tempo);
+  const steps = (ticks: number) => stepsOf(ticks, straight);
 
-  const rows = grooves[editing] ?? [M8_TICKS_PER_STEP, M8_TICKS_PER_STEP];
+  const rows = grooves[editing] ?? [straight, straight];
   const cycle = grooveCycleTicks(rows);
   const swing = swingPercent(rows);
 
@@ -47,6 +60,26 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const toggleHalf = () => {
+    setError('');
+    setNote('');
+    // The tempo, the grooves and the hits change together, which only a stopped transport can take.
+    if (trackerEngine.isPlaying() || trackerEngine.isPaused()) { setError('PRESS STOP FIRST, THEN HALF.'); return; }
+    const blocked = halfTimeBlocked(projectController.getState().settings);
+    if (blocked) { setError(`${blocked}.`); return; }
+    try {
+      const rounded = projectController.setHalfTime(!half);
+      const { settings } = projectController.getState();
+      trackerEngine.setBpm(settings.bpm);
+      trackerEngine.refreshGroove();
+      onHalf?.();
+      const done = half ? `HALF OFF: ${bpmText(settings.bpm)} BPM, SAME BEAT.` : `HALF ON: CLOCK ${bpmText(settings.bpm)}, FEELS LIKE ${bpmText(feelBpm(settings))}. SAME BEAT, TWICE THE TICKS.`;
+      setNote(rounded > 0 ? `${done} ${rounded} VALUE${rounded === 1 ? '' : 'S'} ROUNDED: UNDO BRINGS ${rounded === 1 ? 'IT' : 'THEM'} BACK.` : done);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not change HALF.');
+    }
+  };
+
   return (
     <div role="dialog" aria-modal="true" aria-label="Groove settings"
       className="groove-panel fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60" onClick={onClose}>
@@ -57,6 +90,8 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
           <button type="button" className="compact-block-button px-3 py-1" onClick={onClose}>CLOSE</button>
         </div>
         <div className="flex flex-wrap items-center gap-4">
+          <button type="button" className={`min-h-11 min-w-16 border px-3 font-bold ${half ? 'border-cyan-300 bg-cyan-300 text-zinc-950' : 'border-zinc-600 bg-zinc-900 text-zinc-200'}`} aria-pressed={half} onClick={toggleHalf}
+            title="The clock runs at double BPM and the beat keeps its feel: 12 ticks a step instead of 6.">HALF</button>
           <label className="flex items-center gap-2" title="What every track plays until a GGR command. STOP comes back here.">
             <span>SONG GROOVE</span>
             <NudgeValue label="Song groove" value={songGroove} min={0} max={GROOVE_COUNT - 1} digits={2} defaultValue={0}
@@ -71,7 +106,7 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
             <span>ROWS</span>
             <NudgeValue label="Groove rows" value={rows.length} min={1} max={MAX_GROOVE_ROWS} digits={2} defaultValue={2}
               onChange={() => undefined}
-              onEditEnd={(length) => saveRows(Array.from({ length }, (_, index) => rows[index] ?? M8_TICKS_PER_STEP))} />
+              onEditEnd={(length) => saveRows(Array.from({ length }, (_, index) => rows[index] ?? straight))} />
           </label>
         </div>
         <div className="grid grid-cols-8 gap-2" aria-label={`Groove ${hex(editing)} rows`}>
@@ -81,7 +116,7 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
               {index < rows.length ? (
                 <>
                   <NudgeValue label={`Groove ${hex(editing)} row ${hex(index)}`} value={rows[index]} min={0} max={255} digits={2}
-                    defaultValue={M8_TICKS_PER_STEP} onChange={() => undefined}
+                    defaultValue={straight} onChange={() => undefined}
                     onEditEnd={(value) => saveRows(rows.map((row, at) => (at === index ? value : row)))} />
                   <span className="text-zinc-500">{rows[index] === 0 ? 'skip' : `${steps(rows[index])} st`}</span>
                 </>
@@ -90,10 +125,13 @@ export function GroovePanel({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="text-zinc-400">
-          One pass: {hex(cycle)} ticks = {steps(cycle)} steps{cycle % 24 === 0 ? ` (${cycle / 24} beat${cycle === 24 ? '' : 's'})` : ''}
+          One pass: {hex(cycle)} ticks = {steps(cycle)} steps{cycle % (straight * 4) === 0 ? ` (${cycle / (straight * 4)} beat${cycle === straight * 4 ? '' : 's'})` : ''}
           {swing !== null ? ` · swing ${swing}%` : ''}
         </div>
-        <div className="text-zinc-500">06 = a straight step · 07 05 = 58% swing · 08 08 08 00 = triplets · 00 skips the step · GGR XX switches every track from the next step.</div>
+        <div className="text-zinc-500">{half
+          ? '0C = a straight step · 0D 0B = 54% swing · 0E 0A = 58% · 0F 09 = 63% · 10 10 10 00 = triplets · 00 skips the step.'
+          : '06 = a straight step · 07 05 = 58% swing · 08 08 08 00 = triplets · 00 skips the step.'} GGR XX switches every track from the next step.</div>
+        {note && <span role="status" className="text-cyan-300">{note}</span>}
         {error && <span role="alert" className="text-rose-400">{error}</span>}
       </div>
     </div>

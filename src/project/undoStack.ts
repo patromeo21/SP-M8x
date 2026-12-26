@@ -1,8 +1,8 @@
-import type { Pattern, ProjectState, TrackerTable } from './projectController';
+import type { Pattern, ProjectSettings, ProjectState, TrackerTable } from './projectController';
 
 /** Undoable slice of the project; samples, pads, and runtime audio state are excluded. */
 export interface UndoableProjectData {
-  settings: { bpm: number; activePatternIndex: number };
+  settings: { bpm: number; activePatternIndex: number } & Pick<ProjectSettings, 'halfTime' | 'grooves' | 'defaultGroove'>;
   tracker: { patterns: Pattern[]; tables?: TrackerTable[] };
   /** Which instrument each pad plays, so LINK / UNLINK can be undone (Stage 4.6a). */
   sampler?: { padInstruments: Record<string, number> };
@@ -10,7 +10,10 @@ export interface UndoableProjectData {
 
 function serialize(state: ProjectState): string {
   const data: UndoableProjectData = {
-    settings: { bpm: state.settings.bpm, activePatternIndex: state.settings.activePatternIndex },
+    settings: {
+      bpm: state.settings.bpm, activePatternIndex: state.settings.activePatternIndex,
+      halfTime: state.settings.halfTime, grooves: state.settings.grooves, defaultGroove: state.settings.defaultGroove,
+    },
     tracker: { patterns: state.tracker.patterns, tables: state.tracker.tables },
     sampler: { padInstruments: state.sampler.padInstruments },
   };

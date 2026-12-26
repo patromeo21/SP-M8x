@@ -5,6 +5,7 @@
  */
 import { audioEngine } from '../audio/audioEngine';
 import { projectController, type ProjectState } from '../project/projectController';
+import { feelBpm } from '../tracker/halfTime';
 import { DEFAULT_SEND_DELAY } from './sendDelay';
 import { trackerEngine } from '../tracker/trackerEngine';
 
@@ -18,10 +19,10 @@ export function startSendDelaySync(): () => void {
       audioEngine.setDjFilterCut(cut);
     }
     const settings = state.settings.sendDelay ?? DEFAULT_SEND_DELAY;
-    const key = `${settings.timeL}:${settings.timeR}:${settings.feedback}:${settings.ret}@${state.settings.bpm}`;
+    const key = `${settings.timeL}:${settings.timeR}:${settings.feedback}:${settings.ret}@${feelBpm(state.settings)}`;
     if (key !== lastKey) {
       lastKey = key;
-      audioEngine.setSendDelay(settings, state.settings.bpm);
+      audioEngine.setSendDelay(settings, feelBpm(state.settings));
     }
     for (const padId of Object.keys(state.sampler.pads)) {
       audioEngine.setPadDelaySend(padId, projectController.getPadInstrument(padId).delaySend ?? 0);

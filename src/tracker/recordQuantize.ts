@@ -92,6 +92,7 @@ export function quantizeRecordPosition(
  */
 export const RAW_REPLACE_WINDOW = 6;
 
-export function replaceWindowFor(grid: RecQuant): number {
-  return grid === 'off' ? RAW_REPLACE_WINDOW : 0;
+/** With HALF on an MTT unit is half as long, so the window counts twice as many. */
+export function replaceWindowFor(grid: RecQuant, halfTime = false): number {
+  return grid === 'off' ? RAW_REPLACE_WINDOW * (halfTime ? 2 : 1) : 0;
 }

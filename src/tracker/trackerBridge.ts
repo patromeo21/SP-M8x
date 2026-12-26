@@ -34,6 +34,7 @@ import {
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
+import { feelBpm } from './halfTime';
 import { clampMttToRow, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
@@ -275,10 +276,12 @@ export class TrackerBridge {
    * sound table). BC, mod and sampler commands need a note and do nothing here.
    */
   /** Glide ticks for a bend or legato note: the step's PSL, else PSL in row 1 of the pad's sound table. */
-  private glideTicks(cells: readonly (readonly [unknown, unknown])[], padId: string): number {
+  private glideSeconds(cells: readonly (readonly [unknown, unknown])[], padId: string, tickSeconds: number): number {
     const stepPsl = cells.find(([code]) => code === 'PSL');
-    if (stepPsl) return typeof stepPsl[1] === 'number' && Number.isFinite(stepPsl[1]) ? Math.max(0, stepPsl[1]) : 0;
-    return tablePslTicks(projectController.getPadInstrument(padId).table) ?? 0;
+    if (stepPsl) return (typeof stepPsl[1] === 'number' && Number.isFinite(stepPsl[1]) ? Math.max(0, stepPsl[1]) : 0) * tickSeconds;
+    // A sound table's PSL counts the table's ticks, which HALF leaves at the felt tempo.
+    const tableTick = projectController.getState().settings.halfTime ? tickSeconds * 2 : tickSeconds;
+    return (tablePslTicks(projectController.getPadInstrument(padId).table) ?? 0) * tableTick;
   }
 
   private actOnRinging(step: TrackerStepItem, time: number, trackIndex: number, stepDuration: number): void {
@@ -310,7 +313,7 @@ export class TrackerBridge {
     const sound = soundOffsets(cells);
     if (sound) change.sound = sound;
     if (isNote) {
-      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note), glide: this.glideTicks(cells, last.padId) * tickSeconds };
+      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note), glide: this.glideSeconds(cells, last.padId, tickSeconds) };
     }
     const bend = toVoiceFxCommand(cells.find(([code]) => code === 'BND')?.[0], cellValue('BND'));
     if (bend?.value !== undefined) change.bendBy = { semitones: bend.value, glide: Math.max(tickSeconds, stepDuration / 2) };
@@ -500,7 +503,7 @@ export class TrackerBridge {
       audioEngine.changeVoiceAt(lastOnTrack.voiceId, when, {
         pitchTo: {
           semitones: (settings?.pitch ?? 0) + instrument.fineTune / 100 + semitoneOffset + (phrasePitch ?? 0) + (phraseCents ?? 0) / 100,
-          glide: this.glideTicks(cells, padId) * tickSeconds,
+          glide: this.glideSeconds(cells, padId, tickSeconds),
         },
         ...(Object.keys(phraseRest).length > 0 ? { sound: phraseRest } : {}),
       });
@@ -566,7 +569,7 @@ export class TrackerBridge {
       highpassHz: Math.max(20, Math.min(8000, instrument.highpassHz * 2 ** (phraseSound?.highpassOctaves ?? 0))),
       resonance: Math.max(0, Math.min(1, instrument.resonance + (phraseSound?.resonance ?? 0))),
       // EA/LA name the sound's nth envelope / LFO slot (M8 alignment).
-      modulators: resolveModulators(instrument, projectController.getState().settings.bpm, undefined, modCommandsToSlots(phraseMod,
+      modulators: resolveModulators(instrument, feelBpm(projectController.getState().settings), undefined, modCommandsToSlots(phraseMod,
         instrument.modSlots.map((slot, index) => (slot.type === 'off' ? {} : { slot: index, kind: slot.type === 'lfo' ? 'lfo' : 'env' })))),
       chokeGroup: padData?.chokeGroup ?? null,
     };
@@ -612,7 +615,8 @@ export class TrackerBridge {
       }
       // Show the table playheads in the table window (Stage 4.4d-3b); display only.
       // PLAYING VIA (Stage 4.6d) names the pad and step driving each table.
-      const tick = tickSeconds;
+      // The tick the tables above were built with, so the playheads show the row you hear.
+      const tick = safeDuration / TICKS_PER_STEP;
       const via = `${padId} · STEP ${toHex(stepIndex)}`;
       if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tick, window, `${via} · TBL`);
       else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, when, tick, window, via);

@@ -10,6 +10,7 @@ import React from 'react';
 import { stepsUnit } from '../components/units';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
+import { feelBpm } from '../tracker/halfTime';
 import {
   DEFAULT_TABLE_LENGTH,
   MAX_MOD_TICKS,
@@ -81,7 +82,7 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
 
   const table = instrument.table;
   const tableLength = table ? instrumentTableLength(table) : DEFAULT_TABLE_LENGTH;
-  const bpm = projectController.getState().settings.bpm;
+  const bpm = feelBpm(projectController.getState().settings);
   const rowMilliseconds = Math.round((60 / bpm / 4 / TICKS_PER_STEP) * instrument.tableTic * 1000);
   const tableSettings = (
     <div className="grid grid-cols-5 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>

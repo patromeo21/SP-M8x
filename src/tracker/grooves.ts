@@ -36,10 +36,10 @@ function ticksBefore(rows: readonly number[], step: number): number {
   return ticks;
 }
 
-/** For steps 0-15: true where the groove starts the step later than a straight grid would. */
-export function grooveDelayedSteps(rows: readonly number[]): boolean[] {
+/** For steps 0-15: true where the groove starts the step later than a straight grid (`straight` ticks a step) would. */
+export function grooveDelayedSteps(rows: readonly number[], straight = M8_TICKS_PER_STEP): boolean[] {
   const safe = isValidGroove(rows) ? rows : STRAIGHT_GROOVE;
-  return Array.from({ length: 16 }, (_, step) => ticksBefore(safe, step) > step * M8_TICKS_PER_STEP);
+  return Array.from({ length: 16 }, (_, step) => ticksBefore(safe, step) > step * straight);
 }
 
 /** Swing as the M8 shows it for a two-row groove: the first row's share of the pair (07 05 = 58%). */

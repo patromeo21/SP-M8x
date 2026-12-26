@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { NudgeValue } from '../components/NudgeValue';
+import { projectController } from '../project/projectController';
 import { commandInfo, commandNeedsNote, commandRange, commandsFor, type CommandColumn } from './commandRegistry';
 
 export * from './commandRegistry';
@@ -66,10 +67,12 @@ export function CommandHelpLine() {
     return () => { helpListeners.delete(listener); };
   }, []);
   const info = commandInfo(code);
+  // HALF puts 12 ticks in a phrase step; tables keep 6.
+  const help = projectController.getState().settings.halfTime ? info?.help.replace('6 ticks = 1 step', '12 ticks = 1 step in a phrase') : info?.help;
   return (
     <span role="status" aria-label="Command help" className="text-[11px] text-zinc-400 truncate">
       {message ?? (info
-        ? `${info.label ?? info.code} ${info.name}: ${info.help}${commandNeedsNote(info.code) ? ' Needs a note on its step.' : ''}`
+        ? `${info.label ?? info.code} ${info.name}: ${help}${commandNeedsNote(info.code) ? ' Needs a note on its step.' : ''}`
         : 'Tap an FX cell to see what its command does.')}
     </span>
   );

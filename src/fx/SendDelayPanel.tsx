@@ -7,6 +7,7 @@ import { percentUnit } from '../components/units';
 import { audioEngine } from '../audio/audioEngine';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
+import { feelBpm } from '../tracker/halfTime';
 import { DEFAULT_SEND_DELAY, sendDelayBeats, type SendDelaySettings } from './sendDelay';
 
 const FIELDS: readonly { key: keyof SendDelaySettings; label: string; help: string }[] = [
@@ -23,7 +24,7 @@ export function SendDelayPanel() {
   useEffect(() => projectController.subscribe(() => setSettings(projectController.getSendDelay())), []);
 
   const preview = (key: keyof SendDelaySettings, value: number) => {
-    audioEngine.setSendDelay({ ...projectController.getSendDelay(), [key]: value }, projectController.getState().settings.bpm);
+    audioEngine.setSendDelay({ ...projectController.getSendDelay(), [key]: value }, feelBpm(projectController.getState().settings));
   };
   const commit = (key: keyof SendDelaySettings, value: number) => {
     try {

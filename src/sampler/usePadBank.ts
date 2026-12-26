@@ -8,6 +8,7 @@ import { audioEngine } from '../audio/audioEngine';
 import { computeNormalizeGain, migrateNormalizeGain, NORMALIZE_TARGET_DB } from '../audio/normalize';
 import { projectController, type BankId } from '../project/projectController';
 import { resolveModulators, tickSeconds } from '../project/instruments';
+import { feelBpm } from '../tracker/halfTime';
 import { buildInstrumentTableModulation, noteWindowSeconds, tablePslTicks } from '../tracker/tableModulation';
 import { padTableKey, soundTableKey, recordTableRun } from '../tracker/tablePlayhead';
 import { deletePads, legacyPlaybackMode, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
@@ -491,7 +492,7 @@ export function usePadBank(): PadBankApi {
     const hold = triggerMode === 'legato' ? legatoHolds.current.get(padId) : undefined;
     if (hold && audioEngine.hasVoice(hold.voiceId)) {
       const instrument = projectController.getPadInstrument(padId);
-      const bpm = projectController.getState().settings.bpm;
+      const bpm = feelBpm(projectController.getState().settings);
       const glide = (tablePslTicks(instrument.table) ?? 0) * tickSeconds(bpm);
       const pitchOf = (offset: number) => slot.pitch + instrument.fineTune / 100 + offset;
       const now = () => audioEngine.getContext()?.currentTime ?? 0;
@@ -533,7 +534,7 @@ export function usePadBank(): PadBankApi {
       const { start, end } = range;
       const padProjectMeta = projectController.getState().sampler.pads[padId];
       const instrument = projectController.getPadInstrument(padId);
-      const bpm = projectController.getState().settings.bpm;
+      const bpm = feelBpm(projectController.getState().settings);
       // The instrument's own table starts with the note (Stage 4.4b).
       const tableChanges = buildInstrumentTableModulation(
         instrument,
@@ -602,7 +603,7 @@ export function usePadBank(): PadBankApi {
           // Other keys still held: keep the note and return to the newest held key.
           if (wasTop) {
             const instrument = projectController.getPadInstrument(padId);
-            const glide = (tablePslTicks(instrument.table) ?? 0) * tickSeconds(projectController.getState().settings.bpm);
+            const glide = (tablePslTicks(instrument.table) ?? 0) * tickSeconds(feelBpm(projectController.getState().settings));
             audioEngine.changeVoiceAt(gateVoice, audioEngine.getContext()?.currentTime ?? 0, {
               pitchTo: { semitones: slot.pitch + instrument.fineTune / 100 + held.keys[held.keys.length - 1], glide },
             });

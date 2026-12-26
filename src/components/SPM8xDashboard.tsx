@@ -14,6 +14,7 @@ import { MasterOutput, MasterVolume, StorageStatus } from '../audio/MasterOutput
 import { trackerEngine, type RecordedPosition } from '../tracker/trackerEngine';
 import { GroovePanel } from '../tracker/GroovePanel';
 import { grooveDelayedSteps } from '../tracker/grooves';
+import { CLOCK_BPM, feelBpm, straightTicks } from '../tracker/halfTime';
 import { trackerBridge } from '../tracker/trackerBridge';
 import { projectController, type Pattern } from '../project/projectController';
 import { PhraseTableEditor, type EditorProps } from '../tracker/PhraseTableEditor';
@@ -55,8 +56,8 @@ export interface SPM8xDashboardProps {
   activeStep?: number;
 }
 
-const MIN_BPM = 40;
-const MAX_BPM = 300;
+const MIN_BPM = CLOCK_BPM.min;
+const MAX_BPM = CLOCK_BPM.max;
 const clampBpm = (value: number): number => Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(value * 10) / 10));
 
 function collectPatternPadIds(pattern: Pattern): string[] {
@@ -122,12 +123,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
-  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows));
+  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows, straightTicks(projectController.getState().settings)));
   const [grooveOpen, setGrooveOpen] = useState(false);
   const [grooveId, setGrooveId] = useState(() => trackerEngine.getGroove().id);
   useEffect(() => trackerEngine.subscribeGroove((id, rows) => {
     setGrooveId(id);
-    setDelayedSteps(grooveDelayedSteps(rows));
+    setDelayedSteps(grooveDelayedSteps(rows, straightTicks(projectController.getState().settings)));
   }), []);
   // A stopped transport shows the song groove of whatever project is loaded.
   useEffect(() => projectController.subscribe(() => { if (!trackerEngine.isPlaying()) trackerEngine.refreshGroove(); }), []);
@@ -289,8 +290,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       setTransportMessage('Audio is blocked: tap to start audio, then CALIBRATE.');
       return;
     }
-    const bpm = projectController.getState().settings.bpm;
-    const beat = 60 / bpm;
+    const beat = 60 / feelBpm(projectController.getState().settings);
     const first = context.currentTime + 0.3;
     const beats = Array.from({ length: CALIBRATION_BEATS }, (_, i) => first + i * beat);
     beats.forEach((time, i) => audioEngine.scheduleMetronomeClick(time, 0.9, i % 4 === 0));
@@ -337,8 +337,23 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     padBank.stopGatedVoices();
   }, [buildTriggeredInstSteps, padBank, pausedPadTarget, playhead, playing]);
 
-  const handleUndo = useCallback(() => { projectController.undo(); }, []);
-  const handleRedo = useCallback(() => { projectController.redo(); }, []);
+  // UNDO, REDO and REVERT can bring back another tempo or groove, so the transport follows. HALF moves both
+  // at once, which only a stopped transport can take.
+  const stepHistory = useCallback((step: () => boolean): boolean => {
+    const wasHalf = projectController.getState().settings.halfTime;
+    if (!step()) return false;
+    const { bpm, halfTime } = projectController.getState().settings;
+    if (halfTime !== wasHalf && (trackerEngine.isPlaying() || trackerEngine.isPaused())) {
+      stopTransport();
+      setTransportMessage(halfTime ? 'HALF IS ON AGAIN: PRESS PLAY' : 'HALF IS OFF AGAIN: PRESS PLAY');
+    }
+    trackerEngine.setBpm(bpm);
+    trackerEngine.refreshGroove();
+    return true;
+  }, [stopTransport]);
+  const handleRevert = useCallback(() => stepHistory(() => projectController.revertToSnapshot()), [stepHistory]);
+  const handleUndo = useCallback(() => { stepHistory(() => projectController.undo()); }, [stepHistory]);
+  const handleRedo = useCallback(() => { stepHistory(() => projectController.redo()); }, [stepHistory]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -536,7 +551,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     }
     const averageInterval = intervalTotal / intervalCount;
     if (averageInterval < 200 || averageInterval > 1500) return;
-    handleBpmChange(Math.round((60000 / averageInterval) * 10) / 10);
+    // You tap the beat you feel: with HALF on the clock is twice that.
+    const clock = projectController.getState().settings.halfTime ? 2 : 1;
+    handleBpmChange(Math.round((60000 / averageInterval) * clock * 10) / 10);
   }, [handleBpmChange]);
 
   const handleMetronomeChange = useCallback((enabled: boolean, volume = metronomeVolume) => {
@@ -631,7 +648,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       // the same step; if that is full too, nothing is recorded (STEP FULL).
       const homeTrack = projectController.recordTrackForPad(padId);
       // Same pad: replaces near its own MTT (same grid point, or ±06 raw), stacks further apart.
-      const replaceWithin = replaceWindowFor(recQuantRef.current);
+      const replaceWithin = replaceWindowFor(recQuantRef.current, projectController.getState().settings.halfTime);
       const roomOn = (track: number) =>
         projectController.hasStackRoom(position.patternIndex, position.step, track, instrumentId, position.subTickOffset, replaceWithin);
       let recordTrack = homeTrack;
@@ -868,7 +885,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             className={`transport-control ${projectController.hasSnapshot() ? 'border-cyan-300 text-cyan-200 shadow-[0_0_10px_2px_rgba(34,211,238,0.5)]' : ''}`}>SNAPSHOT</button>
           <button type="button" className="transport-control" aria-label="Revert to the snapshot" disabled={!projectController.hasSnapshot()}
             title="Back to the SNAPSHOT (UNDO brings your edits back)."
-            onClick={() => { if (projectController.revertToSnapshot()) setTransportMessage('REVERT: back to the SNAPSHOT. UNDO brings your edits back.'); }}>REVERT</button>
+            onClick={() => { if (handleRevert()) setTransportMessage('REVERT: back to the SNAPSHOT. UNDO brings your edits back.'); }}>REVERT</button>
           <button type="button" className="transport-control" onClick={() => handleClearSelectedPad(padBank.selectedPadId)} aria-label={`Clear pad ${padBank.selectedPadId} and reset ADSR`}>CLR PAD</button>
           <button type="button" className="transport-control" aria-pressed={silent === 'play'}
             title={silent === 'play' ? 'Heard on Silent; other apps pause' : 'Other apps keep playing; Silent mutes SP-M8x'}
@@ -884,7 +901,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} ${panelView ? 'is-panel-main' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'panel' ? (
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
-          <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onTapTempo={handleTapTempo}
+          <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onRevert={handleRevert} onTapTempo={handleTapTempo}
             playing={playing || starting} onPlayStop={() => (playing || starting ? stopTransport() : startTransport())}
             onOpenGroove={() => setGrooveOpen(true)}
             canUndo={projectController.canUndo()} onUndo={handleUndo}
@@ -1041,7 +1058,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           <span className="sr-only" aria-live="polite">Project revision {projectRevision}</span>
         </div>
       </footer>
-      {grooveOpen && <GroovePanel onClose={() => setGrooveOpen(false)} />}
+      {grooveOpen && <GroovePanel onClose={() => setGrooveOpen(false)} onHalf={() => setTransportMessage('')} />}
     </div>
   );
 };

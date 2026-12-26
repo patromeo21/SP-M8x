@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AudioSampleDropzone } from '../components/AudioSampleDropzone';
 import type { RecordingStatus } from '../audio/inputRecorder';
 import { projectController, type BankId } from '../project/projectController';
+import { feelBpm } from '../tracker/halfTime';
 import { audioEngine } from '../audio/audioEngine';
 import { trackerEngine } from '../tracker/trackerEngine';
 import type { PadBankApi, PadSlot } from './usePadBank';
@@ -81,7 +82,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
     const tick = () => {
       const context = audioEngine.getContext();
       if (context && context.state === 'running') {
-        void skipBackRecorder.ensure(context, projectController.getState().settings.bpm).catch(() => {});
+        void skipBackRecorder.ensure(context, feelBpm(projectController.getState().settings)).catch(() => {});
       }
     };
     tick();
@@ -96,7 +97,7 @@ export const SamplerWorkbench: React.FC<SamplerWorkbenchProps> = ({
     }
     setSkipBusy(true);
     try {
-      const bpm = projectController.getState().settings.bpm;
+      const bpm = feelBpm(projectController.getState().settings);
       const nextBar = trackerEngine.isPlaying() ? trackerEngine.nextBar(context.currentTime).time : null;
       const buffer = await skipBackRecorder.grab(context, bpm, nextBar);
       assignBounceToPad(pad.id, buffer, encodeBounceWav(buffer), handleLoadSample, getPadSettings, `SKIP ${pad.id}`);

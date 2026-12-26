@@ -24,6 +24,7 @@ import { useSliPads } from '../sampler/useSliPads';
 import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import type { SamplerParts } from '../sampler/SamplerPage';
 import type { PadSlot } from '../sampler/usePadBank';
+import { feelBpm } from '../tracker/halfTime';
 import { cropPad, hasTrim, toggleLoopStart } from '../sampler/padPlay';
 import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
 import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
@@ -145,6 +146,8 @@ function useJog(onSteps: (steps: number, fine: boolean, accel: number) => void, 
 export interface PanelControls {
   bpm: number;
   onBpmChange: (bpm: number) => void;
+  /** Back to the snapshot, with the transport's tempo and groove. False when there is none. */
+  onRevert: () => boolean;
   onTapTempo: () => void;
   playing: boolean;
   onPlayStop: () => void;
@@ -360,7 +363,10 @@ export function MainPanel(props: PanelControls) {
   }, []);
 
   const ledValue = mode === 'length' ? String(phraseLength) : mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
-  const ledSub = mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : 'BPM / VALUE';
+  // HALF on (owner 2026-12-25): the LED shows the clock, and under it the tempo the beat is felt at.
+  const { settings } = projectController.getState();
+  const halfFeel = settings.halfTime ? `½ = ${ledBpm(feelBpm(settings))} BPM` : null;
+  const ledSub = mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : halfFeel ?? 'BPM / VALUE';
   // Words on the LED (2e fix, owner 2026-12-20): a short message, or ERASE while ERASE is held, shows
   // in the big readout itself (SP-404 style), not in the small label under it.
   const audioOff = props.audioState !== 'running';
@@ -399,7 +405,7 @@ export function MainPanel(props: PanelControls) {
     const hold = { timer: 0, reverted: false };
     hold.timer = window.setTimeout(() => {
       hold.reverted = true;
-      setMessage(projectController.revertToSnapshot() ? 'REVERT' : 'NO SNAP');
+      setMessage(props.onRevert() ? 'REVERT' : 'NO SNAP');
     }, SNAP_HOLD_MS);
     snapHold.current = hold;
   };
@@ -671,7 +677,7 @@ export function MainPanel(props: PanelControls) {
               </>
             ),
           }) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(euclidFirst)}</div>}
-          ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : 'BPM'} playing={props.playing} onPlayStop={props.onPlayStop}
+          ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : halfFeel ?? 'BPM'} playing={props.playing} onPlayStop={props.onPlayStop}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
           velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}

@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { NudgeValue } from '../components/NudgeValue';
 import { projectController } from '../project/projectController';
+import { feelBpm } from '../tracker/halfTime';
 import { DEFAULT_SIDECHAIN, SIDECHAIN_MAX_ATTACK_SECONDS, SIDECHAIN_TICKS_PER_STEP, type SidechainSettings, type SidechainSourceKind } from './sidechain';
 
 const PAD_IDS = ['A', 'B', 'C', 'D'].flatMap((bank) => Array.from({ length: 16 }, (_, i) => `${bank}${i + 1}`));
@@ -46,7 +47,7 @@ export function SidechainPanel({ onClose }: { onClose: () => void }) {
     }
   };
   const preview = (changes: Partial<SidechainSettings>) => {
-    audioEngine.setSidechain({ ...projectController.getSidechain(), ...changes }, projectController.getState().settings.bpm);
+    audioEngine.setSidechain({ ...projectController.getSidechain(), ...changes }, feelBpm(projectController.getState().settings));
   };
   const sourceTrack = settings.sourceKind === 'track'
     ? settings.sourceTrack

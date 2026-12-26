@@ -10,6 +10,7 @@ import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
 import { condPercentToCha } from './condToCha';
 import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
+import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt } from '../tracker/timingGrid';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
@@ -258,6 +259,8 @@ export interface ProjectSettings {
   grooves?: number[][];
   /** The song groove: what every track plays until a GGR (00-1F). Missing = 00. */
   defaultGroove?: number;
+  /** HALF (owner 2026-12-25): the clock runs at double BPM and the beat is felt at half of it (halfTime.ts). Missing = off. */
+  halfTime?: true;
   /** Sidechain bus 1 (Stage 5 T5); missing or malformed loads the defaults (off). */
   sidechain?: SidechainSettings;
 }
@@ -564,6 +567,10 @@ function migrateProject(state: ProjectState): boolean {
     const grooves = normalizeGrooves(state.settings.grooves);
     if (JSON.stringify(grooves) !== JSON.stringify(state.settings.grooves)) changed = true;
     state.settings.grooves = grooves;
+  }
+  if (state.settings.halfTime !== undefined && state.settings.halfTime !== true) {
+    delete state.settings.halfTime;
+    changed = true;
   }
   const defaultGroove = state.settings.defaultGroove;
   if (defaultGroove !== undefined && (!Number.isInteger(defaultGroove) || defaultGroove < 0 || defaultGroove >= GROOVE_COUNT)) {
@@ -1119,7 +1126,7 @@ class ProjectController {
     return this.state.settings.defaultGroove ?? 0;
   }
 
-  /** Sets one groove's rows (step 3b-1; groove 00 editable since 2026-12-18, M8). A groove needs a step that takes time. */
+  /** Sets one groove's rows (step 3b-1; groove 00 editable since 2026-12-18, M8). A groove needs a step that takes time. An undo step since HALF (2026-12-25), which undoes grooves with the rest. */
   public setGrooveRows(id: number, rows: number[]): void {
     this.assertWritable();
     if (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT) throw new RangeError('Grooves run 00-1F.');
@@ -1127,7 +1134,7 @@ class ProjectController {
     const grooves = this.getGrooves();
     grooves[id] = [...rows];
     this.state.settings.grooves = grooves;
-    this.notify(false);
+    this.notify();
   }
 
   /** The song groove every track plays until a GGR. */
@@ -1136,7 +1143,7 @@ class ProjectController {
     if (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT) throw new RangeError('Grooves run 00-1F.');
     if (this.getDefaultGroove() === id) return;
     this.state.settings.defaultGroove = id;
-    this.notify(false);
+    this.notify();
   }
 
   public getDjFilterCut(): number {
@@ -1552,6 +1559,10 @@ class ProjectController {
         ...this.state.settings,
         bpm: snapshot.settings.bpm,
         activePatternIndex: Math.max(0, Math.min(snapshot.settings.activePatternIndex, patterns.length - 1)),
+        // HALF changes the tempo, the grooves and the hits together, so they undo together too.
+        halfTime: snapshot.settings.halfTime,
+        grooves: snapshot.settings.grooves,
+        defaultGroove: snapshot.settings.defaultGroove,
       },
       tracker: { patterns, tables: snapshot.tracker.tables },
       // LINK / UNLINK (Stage 4.6a) undo with the pad-to-instrument map; sound settings are not undone.
@@ -1559,6 +1570,7 @@ class ProjectController {
         ? { ...this.state.sampler, padInstruments: { ...snapshot.sampler.padInstruments } }
         : this.state.sampler,
     };
+    for (const key of ['halfTime', 'grooves', 'defaultGroove'] as const) if (candidate.settings[key] === undefined) delete candidate.settings[key];
     migrateProject(candidate);
     this.state = candidate;
   }
@@ -1571,6 +1583,7 @@ class ProjectController {
       activePatternIndex: settings.activePatternIndex,
       grooves: settings.grooves ?? null,
       defaultGroove: settings.defaultGroove ?? null,
+      halfTime: settings.halfTime === true,
       patterns: tracker.patterns,
       tables: tracker.tables,
     });
@@ -1596,7 +1609,7 @@ class ProjectController {
     if (this.readOnly || this.snapshot === null) return false;
     this.commitTake();
     const saved = JSON.parse(this.snapshot) as {
-      bpm: number; activePatternIndex: number; grooves: number[][] | null; defaultGroove: number | null;
+      bpm: number; activePatternIndex: number; grooves: number[][] | null; defaultGroove: number | null; halfTime?: boolean;
       patterns: ProjectState['tracker']['patterns']; tables: ProjectState['tracker']['tables'];
     };
     const settings: ProjectSettings = {
@@ -1608,6 +1621,8 @@ class ProjectController {
     else settings.grooves = saved.grooves;
     if (saved.defaultGroove === null) delete settings.defaultGroove;
     else settings.defaultGroove = saved.defaultGroove;
+    if (saved.halfTime) settings.halfTime = true;
+    else delete settings.halfTime;
     const candidate: ProjectState = { ...this.state, settings, tracker: { ...this.state.tracker, patterns: saved.patterns, tables: saved.tables } };
     migrateProject(candidate);
     this.state = candidate;
@@ -1686,6 +1701,18 @@ class ProjectController {
     if (clampedBpm === this.state.settings.bpm) return;
     this.state.settings.bpm = clampedBpm;
     this.notify();
+  }
+
+  /**
+   * HALF on or off (owner 2026-12-25), as one undo step: BPM, grooves, MTT and the tick commands change
+   * together, so the beat sounds the same. Returns how many values had no exact match.
+   */
+  public setHalfTime(on: boolean): number {
+    this.assertWritable();
+    this.commitTake();
+    const lossy = applyHalfTime(this.state.settings, this.state.tracker.patterns, on);
+    this.notify();
+    return lossy;
   }
 
   public setMasterVolume(volume: number): void {

@@ -4,6 +4,7 @@ import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode
 import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
 import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
+import { feelBpm } from './halfTime';
 import { clampMtt, heardTime, MTT_PER_STEP, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
 
 const LOOKAHEAD_SECONDS = 0.1;
@@ -527,11 +528,11 @@ export class TrackerEngine {
 
   public nextBar(afterTime: number): { time: number; bpm: number } {
     if (!this.playing) throw new Error('Press PLAY, then RECORD.');
-    // The next bar line (every 16 steps) on the playing groove.
-    if (afterTime <= this.transportStart) return { time: this.transportStart, bpm: this.bpm };
+    // The next bar line (every 16 steps) on the playing groove, with the tempo a bar of steps is felt at.
+    if (afterTime <= this.transportStart) return { time: this.transportStart, bpm: this.beatBpm };
     const position = this.positionAtTime(afterTime);
     const step = position ? position.absoluteStep + (position.stepFraction > 0 ? 1 : 0) : 0;
-    return { time: this.stepTime(Math.ceil(step / BAR_STEPS) * BAR_STEPS), bpm: this.bpm };
+    return { time: this.stepTime(Math.ceil(step / BAR_STEPS) * BAR_STEPS), bpm: this.beatBpm };
   }
 
   public setFillActive(active: boolean): void {
@@ -564,7 +565,7 @@ export class TrackerEngine {
       this.transportStart = this.startTime;
       this.countInNextClick = Math.max(
         0,
-        Math.min(4, Math.ceil(((context.currentTime - this.countInStartTime) * this.bpm) / 60)),
+        Math.min(4, Math.ceil(((context.currentTime - this.countInStartTime) * this.beatBpm) / 60)),
       );
     }
   }
@@ -685,9 +686,14 @@ export class TrackerEngine {
     this.rmx = null;
   }
 
+  /** The tempo the beat is felt at: half the clock while HALF is on. */
+  private get beatBpm(): number {
+    return feelBpm({ bpm: this.bpm, halfTime: projectController.getState().settings.halfTime });
+  }
+
   /** A count-in is one bar of four straight beats, whatever the groove. */
   private get countInDuration(): number {
-    return (4 * 60) / this.bpm;
+    return (4 * 60) / this.beatBpm;
   }
 
   /** Engine positions from step 0 to the start of `step` (rows repeat). */
@@ -748,7 +754,7 @@ export class TrackerEngine {
   private scheduleCountIn(now: number, horizon: number): void {
     if (!this.countInActive) return;
     while (this.countInNextClick < 4) {
-      const clickTime = this.countInStartTime + (this.countInNextClick * 60) / this.bpm;
+      const clickTime = this.countInStartTime + (this.countInNextClick * 60) / this.beatBpm;
       if (clickTime >= horizon) break;
       if (clickTime >= now) {
         audioEngine.scheduleMetronomeClick(clickTime, this.metronomeVolume, this.countInNextClick === 0);
