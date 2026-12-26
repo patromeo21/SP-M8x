@@ -171,7 +171,7 @@ export interface PanelControls {
   /** The existing views shown inside the MENU frame (step 3a). */
   renderMenuPage: (page: MenuPage, parts: SamplerParts) => ReactNode;
   /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
-  renderPhrase: () => ReactNode;
+  renderPhrase: (openEuclid: boolean) => ReactNode;
   /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
   renderPhraseFull: (openEuclid: boolean) => ReactNode;
   /** Step 4a: the old header strip's controls. */
@@ -221,9 +221,12 @@ export function MainPanel(props: PanelControls) {
   const [soundOpen, setSoundOpen] = useState(false);
   const [soundPage, setSoundPage] = useState<SoundTab>('SOUND');
   const [menuSound, setMenuSound] = useState(false);
-  // The EFFECTS bay only gives up its place while the small phrase is open; HOLD · FX brings it back over it.
+  // EFFECTS stay behind HOLD · FX (owner 2026-12-26): hold to show them, slide to keep them up.
+  // EUCLID opens from the small phrase's own keys.
   const [fxHeld, setFxHeld] = useState(false);
+  const [smallEuclid, setSmallEuclid] = useState(false);
   const togglePhrase = () => {
+    setSmallEuclid(false);
     const open = !phraseOpen;
     setPhraseOpen(open);
     setFxHeld(false);
@@ -507,8 +510,8 @@ export function MainPanel(props: PanelControls) {
       onTable={() => goToPage('table')} onSampler={onSampler ? undefined : () => goToPage('sampler')} tools={tools} />
   );
   const soundAtFx = soundOpen && phraseOpen && !portrait;
-  const fxGone = phraseOpen && (portrait || soundOpen);
-  const fxKey = fxGone ? <HoldLatchKey label="HOLD · FX" name="Effects" shown={fxHeld} onShow={setFxHeld} /> : null;
+  // Opening or closing the phrase puts EFFECTS away, so the key starts over too.
+  const fxKey = <HoldLatchKey key={`${phraseOpen} ${phraseFull}`} label="HOLD · FX" name="Effects" shown={fxHeld} onShow={setFxHeld} />;
 
   const moreKey = (
     <button type="button" className={`btn more-key ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
@@ -521,10 +524,11 @@ export function MainPanel(props: PanelControls) {
   return (
     <div ref={host} className="fx-panel" aria-label="Main panel">
       <div className="fit" style={{ width: (portrait ? PORTRAIT_W : PANEL_W) * scale, height: (portrait ? PORTRAIT_H : PANEL_H) * scale }}>
-        <div className={`chassis ${portrait ? 'is-portrait' : ''} ${phraseOpen ? 'phrase-on' : ''} ${fxGone && fxHeld ? 'fx-held' : ''}`}
+        <div className={`chassis ${portrait ? 'is-portrait' : ''} ${phraseOpen ? 'phrase-on' : ''} ${fxHeld ? 'fx-held' : ''}`}
           style={{ transform: `scale(${scale})`, ['--fit' as string]: scale, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
-            <PhraseOverlay body={props.renderPhrase()} portrait={portrait} onClose={togglePhrase} onExpand={() => openFull(false)} />
+            <PhraseOverlay body={props.renderPhrase(smallEuclid)} portrait={portrait} euclid={smallEuclid} onEuclid={() => setSmallEuclid((open) => !open)}
+              onClose={togglePhrase} onExpand={() => openFull(smallEuclid)} />
           )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
@@ -590,7 +594,7 @@ export function MainPanel(props: PanelControls) {
                 <div className="g3" style={{ marginBottom: 5 }}>
                   <button type="button" className="btn icy" onClick={nextQuant}>REC QUANT<br />{quantLabel(props.recQuant)}</button>
                   <button type="button" className={`btn ${props.velMode === 'zone' ? 'active' : ''}`} onClick={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}>VEL<br />{props.velMode === 'zone' ? 'ZONE' : 'FIXED'}</button>
-                  <button type="button" className="btn" aria-label={`Euclid hits for pad ${pad.id}`} onClick={() => openFull(true)}>EUCLID<br />{pad.id}</button>
+                  {slots(1, 'euclid')}
                 </div>
                 <div className="g5">
                   <button type="button" className={`btn pink ${pad.triggerMode === 'one-shot' ? 'active' : ''}`} onClick={() => setTrigger('one-shot')}>1-SHOT</button>

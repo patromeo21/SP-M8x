@@ -195,12 +195,12 @@
 .fx-panel .nl-preview { position: absolute; top: 0; width: 10px; height: 10px; background: var(--ph-cursor); }
 .fx-panel .nl-preview.is-side { opacity: .4; }
 /* Bottom line: a bank (EDIT, EUCLID) with the tab's keys beside it and the message at the right. */
-.fx-panel .phr-full .phr-foot { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 8px; border-top: 1px solid #44475a; color: var(--ph-title); font: 400 10px/1 'SPM8x Big Solid', monospace; }
+.fx-panel :is(.phr-full, .phr-small) .phr-foot { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 8px; border-top: 1px solid #44475a; color: var(--ph-title); font: 400 10px/1 'SPM8x Big Solid', monospace; }
 .fx-panel .phr-full .phr-tools { display: flex; align-items: center; gap: 6px; height: 100%; }
 .fx-panel .phr-full .phr-tools button { height: 100%; padding: 0 9px; border: 0; background: #1d1e27; color: var(--ph-text); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
 .fx-panel .phr-full .phr-tools button b { font-weight: 400; color: var(--ph-inst); }
 .fx-panel .phr-full .phr-tools button.on { background: var(--ph-inst); color: #050506; }
-.fx-panel .phr-full .phr-foot-msg { margin-left: auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; font: 600 15px/1.2 'Barlow Condensed', sans-serif; color: var(--ph-step); }
+.fx-panel :is(.phr-full, .phr-small) .phr-foot-msg { margin-left: auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; font: 600 15px/1.2 'Barlow Condensed', sans-serif; color: var(--ph-step); }
 .fx-panel .euclid-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: 194px 1fr 1fr 1fr 162px 84px; gap: 8px; padding: 8px; background: #050506; border-top: 2px solid var(--ph-title); }
 .fx-panel .euclid-panel button { min-height: 48px; padding: 0; border: 0; border-radius: 3px; background: #1d1e27; color: var(--ph-cursor); font: 400 20px/1 'SPM8x Big Solid', monospace; }
 .fx-panel .euclid-panel button:disabled { color: var(--ph-empty); }
@@ -230,7 +230,7 @@
   .fx-panel .nl-track { height: 26px; }
   .fx-panel .is-zoomed .nl-track { height: 57px; }
   .fx-panel :is(.phr-field, .phr-title select, .phr-title button) { height: 34px; }
-  .fx-panel .phr-full .phr-foot { height: 40px; }
+  .fx-panel :is(.phr-full, .phr-small) .phr-foot { height: 40px; }
 }
 
 /* ===== CSS step 4k (owner 2026-12-25; both orientations 2026-12-26) ===== */
@@ -244,10 +244,18 @@
 .fx-panel .phr-full .phr-pick { flex: 0 1 auto; min-width: 0; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
 .fx-panel .phr-full .phr-pick > * { flex: none; }
 /* An empty pad hit while EUCLID is open: shown before anything else, playing or not. */
-.fx-panel .phr-full .phr-foot .phr-foot-msg.is-alert { flex: none; align-self: stretch; display: flex; align-items: center; margin-right: -8px; padding: 0 14px; background: var(--ph-warn); color: #050506; font-size: 17px; text-shadow: none; }
+.fx-panel :is(.phr-full, .phr-small) .phr-foot .phr-foot-msg.is-alert { flex: none; align-self: stretch; display: flex; align-items: center; margin-right: -8px; padding: 0 14px; background: var(--ph-warn); color: #050506; font-size: 17px; text-shadow: none; }
 /* LOOP: the track's own length, and the way out of it. The steps past it are silent. */
-.fx-panel .phr-full .phr-foot .phr-loop { flex: none; height: 100%; padding: 0 12px; border: 0; background: var(--ph-late); color: #050506; font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
+.fx-panel :is(.phr-full, .phr-small) .phr-foot .phr-loop { flex: none; height: 100%; padding: 0 12px; border: 0; background: var(--ph-late); color: #050506; font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
 .phrase-row.is-past-loop { opacity: .4; }
 @media (orientation: portrait) {
   .fx-panel .phr-full .euclid-panel { position: relative; bottom: auto; flex: none; }
 }
+/* EUCLID in the small phrase (owner 2026-12-26): two lines of values under the rows; upright they take the rows' place. */
+.fx-panel .phr-small .euclid-panel { position: relative; flex: none; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.fx-panel .phr-small .euclid-panel > * { grid-column: span 2; order: 1; }
+.fx-panel .phr-small .euclid-panel > .euclid-slide:not(.euclid-pad) { order: 2; }
+.fx-panel .phr-small .euclid-targets { grid-template-columns: 1fr 1fr; }
+.fx-panel .phr-small .phr-foot { flex: none; }
+.fx-panel .is-portrait .phr-small.has-euclid .phrase-grid-scroll { display: none; }
+.fx-panel .is-portrait .phr-small.has-euclid { justify-content: space-between; }

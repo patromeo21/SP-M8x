@@ -229,3 +229,19 @@ test('a hit recorded on a looping track lands on the row that was playing, on th
     }
   }
 });
+
+test('X on a stack and CLR HITS take the removed hit\'s FX along; the hit that stays keeps its own', () => {
+  blank(16);
+  const both = () => ({ note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, events: [event(HAT, { velocity: 60, fx: 'BND', fxValue: 5 }), event(KICK, { velocity: 101, fx: 'RET', fxValue: 3 })] });
+  pc.updateStep(0, 0, both(), 0);
+  pc.updateStep(0, 1, both(), 0);
+  pc.removeStepEvent(0, 0, 0, 0);
+  const kick = { note: 'C-4', instrumentId: KICK, velocity: 101, subTickOffset: 0, fx: 'RET', fxValue: 3 };
+  assert.deepEqual(cells(track().steps[0]), kick);
+  pc.removeStepEvent(0, 1, 0, 1);
+  assert.deepEqual([track().steps[1].instrumentId, track().steps[1].fx, track().steps[1].events], [HAT, 'BND', undefined]);
+  pc.updateStep(0, 2, { note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, fx2: 'HOP', fx2Value: 0 }, 0);
+  pc.clearPadSteps(0, 'B6', 0);
+  assert.deepEqual(cells(track().steps[1]), EMPTY);
+  assert.deepEqual(cells(track().steps[2]), { ...EMPTY, fx2: 'HOP', fx2Value: 0 });
+});

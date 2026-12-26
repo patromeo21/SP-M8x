@@ -362,9 +362,13 @@ function withoutPad(step: TrackerStepItem, instrumentId: number): TrackerStepIte
   const left = stack.filter((event) => event.padId !== instrumentId);
   if (left.length === stack.length) return step;
   if (left.length === 0) return rowWithoutHit(step);
-  const first = left[0];
   // The row's FX are its first hit's, so they stay with it or go with it.
-  if (first === stack[0]) return { ...step, events: left };
+  return left[0] === stack[0] ? { ...step, events: left } : rowForNext(step, left);
+}
+
+/** A stack whose first hit is gone: the next one names the row and brings its own FX. */
+function rowForNext(step: TrackerStepItem, left: StepEvent[]): TrackerStepItem {
+  const first = left[0];
   const row: TrackerStepItem = { ...rowWithoutHit(step, true), ...rowOfHit(first), events: left };
   for (const { code, value } of FX_LANES) if (!row[code] && first[code]) Object.assign(row, { [code]: first[code], [value]: first[value] });
   return row;
@@ -2180,28 +2184,8 @@ class ProjectController {
       const cleared = clearPadScope(records, padId);
       totalCleared += cleared.clearedCount;
       cleared.items.forEach((rec, idx) => {
-        const current = track.steps[idx];
-        const filteredEvents = current.events?.filter((ev) => ev.padId !== targetInstrumentId);
-        const hasRemaining = Boolean(filteredEvents && filteredEvents.length > 0);
-        // With the stack's first pad gone the next one names the row (it kept the old pad's name and VOL).
-        const first = filteredEvents?.[0];
-        if (rec.padId === null && current.instrumentId === targetInstrumentId && !hasRemaining) {
-          track.steps[idx] = {
-            ...current,
-            note: '---',
-            instrumentId: null,
-            subTickOffset: 0,
-            velocity: undefined,
-            sliceIndex: undefined,
-            events: undefined,
-          };
-        } else if (filteredEvents?.length !== current.events?.length) {
-          track.steps[idx] = {
-            ...current,
-            ...(first && first !== current.events?.[0] ? rowOfHit(first) : {}),
-            events: hasRemaining ? filteredEvents : undefined,
-          };
-        }
+        // Clean hits (owner 2026-12-26): CLR ONLY, CLR HITS and deleting a pad take the hit's own FX along, as EUCLID does.
+        if (rec.padId === null || rec.events?.length !== track.steps[idx].events?.length) track.steps[idx] = withoutPad(track.steps[idx], targetInstrumentId);
       });
     }
 
@@ -2503,13 +2487,13 @@ class ProjectController {
     if (!step.events?.[eventIndex]) throw new Error('No such pad in this stack.');
     const events = step.events.filter((_, index) => index !== eventIndex);
     const first = events[0];
-    track.steps[stepIndex] = {
-      ...this.syncRecordedSliceCommand(step, step.events[0], first),
-      ...(first ? { note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity, subTickOffset: first.subTickOffset } : {}),
-      sliceIndex: first?.sliceIndex ?? (first && first === step.events[0] ? step.sliceIndex : undefined),
-      events: events.length > 1 || (first && (first.sliceIndex !== undefined ||
-        first.fx === 'SLI' || first.fx2 === 'SLI' || first.fx3 === 'SLI')) ? events : undefined,
-    };
+    if (!first) track.steps[stepIndex] = rowWithoutHit(step);
+    else {
+      const row = eventIndex === 0 ? rowForNext(step, events) : { ...step, events };
+      // One plain hit left is an ordinary step again; a recorded slice stays with its hit.
+      const keeps = events.length > 1 || first.sliceIndex !== undefined || FX_LANES.some(({ code }) => first[code] === 'SLI');
+      track.steps[stepIndex] = keeps ? row : { ...row, events: undefined };
+    }
     this.notify();
   }
 

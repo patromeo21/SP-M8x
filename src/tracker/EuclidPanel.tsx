@@ -61,9 +61,11 @@ function EuclidSlide({ label, value, min, max, neutral, place = false, onChange 
   );
 }
 
-export function EuclidPanel({ padId, padName, trackIndex, length, steps, hits, rot, target, busy, onPad, onSteps, onHits, onRot, onTarget, onApply }: {
+export function EuclidPanel({ padId, padName, trackIndex, length, steps, hits, rot, target, pages, busy, onPad, onSteps, onHits, onRot, onTarget, onApply }: {
   padId: string; padName: string; trackIndex: number; length: number;
   steps: number; hits: number; rot: number; target: EuclidTarget; busy: boolean;
+  /** The view turns pages, so PAGE has one to fill. */
+  pages: boolean;
   onPad: (direction: 1 | -1) => void;
   onSteps: (value: number) => void; onHits: (value: number) => void; onRot: (value: number) => void;
   onTarget: (target: EuclidTarget) => void; onApply: () => void;
@@ -80,7 +82,7 @@ export function EuclidPanel({ padId, padName, trackIndex, length, steps, hits, r
       <EuclidSlide label="HITS" value={hits} min={0} max={steps} neutral={Math.min(4, steps)} onChange={onHits} />
       <EuclidSlide label="ROT" value={rot} min={0} max={Math.max(0, steps - 1)} neutral={0} place onChange={onRot} />
       <div className="euclid-targets" role="group" aria-label="Where the hits go">
-        {EUCLID_TARGETS.map((item) => (
+        {EUCLID_TARGETS.filter((item) => pages || item !== 'page').map((item) => (
           <button key={item} type="button" className={target === item ? 'on' : ''} aria-pressed={target === item} aria-label={TARGET_HELP[item]}
             onClick={() => onTarget(item)}>{item.toUpperCase()}</button>
         ))}

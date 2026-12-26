@@ -13,9 +13,12 @@ const hex = (n: number) => Math.max(0, n).toString(16).toUpperCase().padStart(2,
 interface Box { left: number; top: number; right: number; height: number }
 interface Side { left: number; top: number; width: number; height: number }
 
-export function PhraseOverlay({ body, portrait, onClose, onExpand }: {
+export function PhraseOverlay({ body, portrait, euclid, onEuclid, onClose, onExpand }: {
   body: ReactNode;
   portrait: boolean;
+  /** EUCLID's values are up, and its key. */
+  euclid: boolean;
+  onEuclid: () => void;
   onClose: () => void;
   onExpand: () => void;
 }) {
@@ -114,6 +117,7 @@ export function PhraseOverlay({ body, portrait, onClose, onExpand }: {
           <button type="button" className="btn red" onClick={onClose}>CLOSE ▴</button>
           <button type="button" className={`btn icy ${follow ? 'active' : ''}`} aria-pressed={follow} onClick={() => setFollow(!follow)}>FOLLOW</button>
           <button type="button" className="btn icy" aria-label="Full phrase view" onClick={onExpand}>⤢</button>
+          <button type="button" className={`btn icy ${euclid ? 'active' : ''}`} aria-pressed={euclid} onClick={onEuclid}>EUCLID</button>
           <div ref={slider} className="slider" role="scrollbar" aria-label="Phrase rows" aria-orientation="vertical" aria-valuetext={thumb.label}
             onPointerDown={(event) => { drag.current = true; setFollow(false); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ } moveTo(event); }}
             onPointerMove={(event) => { if (drag.current) moveTo(event); }}

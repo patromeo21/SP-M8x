@@ -252,10 +252,13 @@ export function PhraseTableEditor({
   }, [full, follow, transportPlaying, cursorStep, followPage]);
   const shownPage = Math.min(fullPage, pageCountNow - 1);
   const pickPage = (next: number) => { setFollow(false); setFullPage(Math.max(0, Math.min(pageCountNow - 1, next))); };
+  // The small phrase opens EUCLID from its own key (owner 2026-12-26); it has no pages and no tool line.
+  const small = look === 'lcd';
   // Full view bottom line (3d): a bank in both orientations (owner 2026-12-25, landscape 2026-12-26). EDIT and EUCLID
   // stay on it, and EUCLID's own settings (per pad, its own pad pick, separate from CLR ONLY; owner 2026-12-21) sit
   // over it.
-  const [footPanel, setFootPanel] = useState<'tools' | 'euclid' | 'clr'>(openEuclid ? 'euclid' : 'tools');
+  const [footTab, setFootPanel] = useState<'tools' | 'euclid' | 'clr'>(openEuclid ? 'euclid' : 'tools');
+  const footPanel = small ? (openEuclid ? 'euclid' : 'tools') : footTab;
   // It works on the pad in use; < and > choose another until a pad is hit (step 4f).
   const [euclidPad, setEuclidPad] = useState<string | null>(null);
   const lastEuclidPad = useRef<string | null>(null);
@@ -394,14 +397,20 @@ export function PhraseTableEditor({
   };
   const openTab = (tab: 'tools' | 'euclid') => { setClearStatus(''); setFootPanel(tab); };
   const footHint = euclidOpen
-    ? (transportBusy ? 'STOP TO APPLY' : 'YELLOW = WHERE THE HITS WILL GO')
+    ? (transportBusy ? 'STOP TO APPLY' : small ? 'SET STEPS, HITS AND ROT, THEN APPLY' : 'YELLOW = WHERE THE HITS WILL GO')
     : footPanel === 'euclid' ? 'NO PAD HAS A SAMPLE YET: LOAD ONE FOR EUCLID'
       : laneZoom === 'beat' ? 'DRAG A HIT TO NUDGE IT · TAP A STEP TO GO CLOSER' : laneZoom === 'step' ? 'DRAG THE HIT TO NUDGE IT · DOUBLE-TAP IT FOR 00' : null;
+
+  const footMessage = <span className={`phr-foot-msg ${euclidOpen && emptyPad ? 'is-alert' : ''}`}>{euclidOpen && emptyPad ? <span role="alert">{emptyPad} IS EMPTY · EUCLID STAYS ON {euclidPadId}</span> : clearStatus ? <span role="status">{clearStatus}</span> : footHint ?? <CommandHelpLine />}</span>;
+  const loopKey = loop < pattern.length && (
+    <button type="button" className="phr-loop" aria-label={`Track ${trackIndex + 1} loops every ${loop} steps. End the loop`}
+      onClick={() => { projectController.setTrackLoop(patternIndex, trackIndex, null); setClearStatus(`T${trackIndex + 1} PLAYS THE WHOLE PHRASE`); }}>T{trackIndex + 1} LOOP {loop} · END</button>
+  );
 
   return (
     // Touching the rows takes the bottom line's last message away, so the help for that cell can show.
     <section {...commandHelpHandlers} onPointerDownCapture={(event) => { if (full && clearStatus && event.target instanceof Element && event.target.closest('.phrase-grid-scroll')) setClearStatus(''); }}
-      className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+      className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} ${small && euclidOpen ? 'has-euclid' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
       <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
@@ -534,7 +543,7 @@ export function PhraseTableEditor({
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} follow={follow} allSteps={look === 'lcd'}
-          page={full ? shownPage : undefined} loop={loop} euclidOpen={full && euclidOpen} pickedInLane={pickedInLane}
+          page={full ? shownPage : undefined} loop={loop} euclidOpen={full && euclidOpen} pickedInLane={pickedInLane} onReadyPads={onReadyPads}
         />
       ) : tableView === 'sound' ? (
         effectiveLinkedPad ? (
@@ -550,13 +559,14 @@ export function PhraseTableEditor({
       ) : (
         <p className="text-zinc-400">Create a reusable table, then assign it to a phrase step.</p>
       )}
-      {full && mode === 'phrase' && euclidOpen && euclidPadId && (
+      {(full || small) && mode === 'phrase' && euclidOpen && euclidPadId && (
         <EuclidPanel padId={euclidPadId} padName={slots[euclidPadId]?.name ?? ''} trackIndex={trackIndex} length={pattern.length}
-          steps={euclidStepsNow} hits={euclidHitsNow} rot={euclidRotNow} target={euclidTarget} busy={transportBusy || euclidLoading}
+          steps={euclidStepsNow} hits={euclidHitsNow} rot={euclidRotNow} target={euclidTarget} pages={full} busy={transportBusy || euclidLoading}
           onPad={euclidSet((direction: 1 | -1) => setEuclidPad(loadedIds[(loadedIds.indexOf(euclidPadId) + direction + loadedIds.length) % loadedIds.length] ?? euclidPadId))}
           onSteps={euclidSet((next: number) => { setEuclidSteps(next); setEuclidHits((hitsNow) => Math.min(hitsNow, next)); })}
           onHits={euclidSet(setEuclidHits)} onRot={euclidSet(setEuclidRot)} onTarget={euclidSet(setEuclidTarget)} onApply={() => { void applyEuclid(); }} />
       )}
+      {small && mode === 'phrase' && openEuclid && <div className="phr-foot" aria-label="EUCLID message">{loopKey}{footMessage}</div>}
       {full && mode === 'phrase' && (
         <div className="phr-foot" aria-label="Phrase tools">
           <span className="phr-bank" role="group" aria-label="Phrase tool bank">
@@ -586,11 +596,8 @@ export function PhraseTableEditor({
                   <button type="button" aria-expanded={false} onClick={() => setFootPanel('clr')}>CLR ONLY: <b>{selectedClearPadIds.length ? selectedClearPadIds.join('+') : 'ALL'}</b></button>
                 </span>
               )}
-              {loop < pattern.length && (
-                <button type="button" className="phr-loop" aria-label={`Track ${trackIndex + 1} loops every ${loop} steps. End the loop`}
-                  onClick={() => { projectController.setTrackLoop(patternIndex, trackIndex, null); setClearStatus(`T${trackIndex + 1} PLAYS THE WHOLE PHRASE`); }}>T{trackIndex + 1} LOOP {loop} · END</button>
-              )}
-              <span className={`phr-foot-msg ${euclidOpen && emptyPad ? 'is-alert' : ''}`}>{euclidOpen && emptyPad ? <span role="alert">{emptyPad} IS EMPTY · EUCLID STAYS ON {euclidPadId}</span> : clearStatus ? <span role="status">{clearStatus}</span> : footHint ?? <CommandHelpLine />}</span>
+              {loopKey}
+              {footMessage}
             </>
           )}
         </div>
@@ -603,7 +610,7 @@ export function PhraseTableEditor({
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, songGroove, activeStep, playing, delayedSteps,
   transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false, page: controlledPage, follow = false,
-  loop, euclidOpen = false, pickedInLane = false,
+  loop, euclidOpen = false, pickedInLane = false, onReadyPads,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
   /** The song groove's rows (ticks), for the MTT range warning. */
@@ -623,6 +630,7 @@ function PhraseRows({
   euclidOpen?: boolean;
   /** The focused step was picked in the nudge lane, so the cursor goes to its MTT. */
   pickedInLane?: boolean;
+  onReadyPads?: EditorProps['onReadyPads'];
 }) {
   const [ownPage, setPage] = useState(0);
   const page = controlledPage ?? ownPage;
@@ -762,18 +770,21 @@ function PhraseRows({
           // Stacking rules (2026-12-08): a different pad on a filled step joins the stack under
           // the primary; clearing the pad of a stacked step removes only the primary hit.
           if (active && padId && nextPadId && nextInstrument !== null && nextPadId !== padId) {
-            const added = stackEventForPad(nextInstrument, slots[nextPadId], { note: step.note, velocity: 127 });
-            const primaryInstrument = padIdToInstrumentId(padId);
-            const seed = step.events?.length || primaryInstrument === null ? undefined : stackEventForPad(primaryInstrument, slots[padId] ?? undefined, {
-              note: step.note, velocity: step.velocity ?? 127, subTickOffset: step.subTickOffset ?? 0,
-              ...(step.sliceIndex === undefined || step.sliceIndex === null ? {} : { sliceIndex: step.sliceIndex }),
-              fx: step.fx, fxValue: step.fxValue, fx2: step.fx2, fx2Value: step.fx2Value, fx3: step.fx3, fx3Value: step.fx3Value,
-            }) ?? undefined;
-            if (added && (seed || step.events?.length)) {
-              projectController.addStepEvent(patternIndex, index, trackIndex, added, seed);
+            const stackWith = (pads: Record<string, PadSlot>): boolean => {
+              const stack = euclidStacker(pads, nextPadId, nextInstrument)(index, step);
+              if (!stack) return false;
+              projectController.addStepEvent(patternIndex, index, trackIndex, { ...stack.added, note: step.note }, stack.seed);
               onFocusStepPad(index, nextPadId);
+              return true;
+            };
+            // After a reload a pad's audio loads on first use, and a stack is stamped from both pads' audio.
+            const waiting = [padId, nextPadId].filter((id) => slots[id]?.sampleKey && !slots[id].buffer);
+            if (waiting.length > 0 && onReadyPads) {
+              onReadyPads(waiting).then((pads) => { if (!stackWith({ ...slots, ...pads })) showHelpMessage(`${nextPadId} COULD NOT JOIN THIS STEP`); })
+                .catch(() => showHelpMessage(`COULD NOT LOAD ${waiting.join(' ')}: STEP LEFT AS IT WAS`));
               return;
             }
+            if (stackWith(slots)) return;
           }
           if (!nextPadId && isPolyStacked) {
             projectController.removeStepEvent(patternIndex, index, trackIndex, 0);
