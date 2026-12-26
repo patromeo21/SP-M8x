@@ -243,6 +243,8 @@
 /* CLR ONLY's pads slide sideways when there are more than fit. */
 .fx-panel .phr-full .phr-pick { flex: 0 1 auto; min-width: 0; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
 .fx-panel .phr-full .phr-pick > * { flex: none; }
+/* An empty pad hit while EUCLID is open: shown before anything else, playing or not. */
+.fx-panel .phr-full .phr-foot .phr-foot-msg.is-alert { flex: none; align-self: stretch; display: flex; align-items: center; margin-right: -8px; padding: 0 14px; background: var(--ph-warn); color: #050506; font-size: 17px; text-shadow: none; }
 /* LOOP: the track's own length, and the way out of it. The steps past it are silent. */
 .fx-panel .phr-full .phr-foot .phr-loop { flex: none; height: 100%; padding: 0 12px; border: 0; background: var(--ph-late); color: #050506; font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
 .phrase-row.is-past-loop { opacity: .4; }

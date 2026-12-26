@@ -16,7 +16,7 @@ import { trackSteps } from '../tracker/timingGrid';
 import { trackerEngine } from '../tracker/trackerEngine';
 import { dbHeight, formatDb, peakLevel, toDb } from './lcdMath';
 import { ReliefStore } from './reliefStore';
-import { NOTICE_MS, noticeStays, padReadout, type PadReadout } from './lcdReadout';
+import { padReadout, type PadReadout } from './lcdReadout';
 import { DOTS_H, DOTS_W, K, LCD_COLORS as C, box, dottedLine, drawBig, drawSmall, smallWidth } from './lcdText';
 import { NOTE_BINS, MstLevels, noteAt, readNotes, readPlayer, wholeDb } from './mstMath';
 import { MstScene, type MstLook } from './mstScene';
@@ -38,9 +38,8 @@ export interface MainLcdProps {
   bpm: number;
   /** False while a full-screen page covers the panel: the LCD then stops drawing. */
   active: boolean;
-  /** App message; `noticeStuck` keeps a failure up until it is cleared. */
+  /** App message, while it is up. */
   notice: string;
-  noticeStuck: boolean;
   /** Shown while audio is not running. */
   audioHint: string;
   /** ABORT / KEEP / DISCARD, when they apply. */
@@ -127,16 +126,9 @@ export function MainLcd(props: MainLcdProps) {
   const view = useRef<{ master: boolean; look: MstLook; knob: number }>({ master: false, look: 'range', knob: 0 });
   const [masterShown, setMasterShown] = useState(false);
   const showMaster = (master: boolean) => { view.current.master = master; setMasterShown(master); };
-  const { active, notice, noticeStuck } = props;
+  const { active, notice } = props;
 
-  const [expired, setExpired] = useState('');
-  useEffect(() => {
-    setExpired('');
-    if (!notice || noticeStuck || noticeStays(notice)) return;
-    const timer = window.setTimeout(() => setExpired(notice), NOTICE_MS);
-    return () => window.clearTimeout(timer);
-  }, [notice, noticeStuck]);
-  const message = (notice && notice !== expired ? notice : '') || props.audioHint;
+  const message = notice || props.audioHint;
 
   useEffect(() => {
     const screen = canvas.current?.getContext('2d', { alpha: false });

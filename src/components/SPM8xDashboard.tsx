@@ -13,6 +13,7 @@ import { audioEngine } from '../audio/audioEngine';
 import { MasterOutput, MasterVolume, StorageStatus } from '../audio/MasterOutput';
 import { trackerEngine, type RecordedPosition } from '../tracker/trackerEngine';
 import { trackSteps } from '../tracker/timingGrid';
+import { NOTICE_MS, noticeStays } from '../lcd/lcdReadout';
 import { GroovePanel } from '../tracker/GroovePanel';
 import { grooveDelayedSteps } from '../tracker/grooves';
 import { CLOCK_BPM, feelBpm, straightTicks } from '../tracker/halfTime';
@@ -820,6 +821,17 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     void audioEngine.initialize().catch(() => setAudioError(true));
   };
   const setFill = (held: boolean) => { setFillActive(held); trackerEngine.setFillActive(held); };
+  // Messages leave by themselves, on the LCD and in the menu frame alike; the ones that ask for something stay.
+  useEffect(() => {
+    if (!transportMessage || noticeStays(transportMessage)) return undefined;
+    const timer = window.setTimeout(() => setTransportMessage(''), NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [transportMessage]);
+  useEffect(() => {
+    if (!bundleStatus) return undefined;
+    const timer = window.setTimeout(() => setBundleStatus(''), NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [bundleStatus]);
   const panelNotice = padBank.storageError ? padBank.storageStatus : projectController.hasSaveError() ? 'PHRASE SAVE FAILED' : transportMessage || bundleStatus;
   const takeKeys = (armed && playing) || takeChoice ? (
       <>
@@ -936,7 +948,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             countIn={countInEnabled} onCountIn={() => setCountInEnabled(!countInEnabled)}
             click={metronomeEnabled} onClickToggle={() => handleMetronomeChange(!metronomeEnabled)}
             moreOpen={moreOpen} onMore={() => setMoreOpen((open) => !open)} takeKeys={takeKeys} notice={panelNotice}
-            noticeStuck={padBank.storageError || projectController.hasSaveError()} step={visibleStep}
+            step={visibleStep}
             audioHint={engineStatus.state === 'running' ? '' : engineStatus.state === 'closed' ? 'AUDIO CLOSED — RELOAD' : 'TAP THE LED FOR AUDIO'}
             displayStatus={<>{engineStatus.state === 'running' && <span>{engineStatus.voices} V</span>}<StorageStatus savedLocally={savedLocally} /></>}
             masterVolume={<MasterVolume />}

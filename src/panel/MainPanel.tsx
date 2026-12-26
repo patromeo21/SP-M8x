@@ -192,8 +192,6 @@ export interface PanelControls {
   takeKeys: ReactNode;
   /** Transport, bundle and storage messages ('' when there is none). */
   notice: string;
-  /** A save or storage failure: the LCD keeps the message up until it clears. */
-  noticeStuck: boolean;
   /** Step 4d: the step the LCD shows, what to do while audio is off, and the controls that sat on the old LCD. */
   step: number;
   audioHint: string;
@@ -535,7 +533,7 @@ export function MainPanel(props: PanelControls) {
               <div className="bay-title"><span>DISPLAY</span><span className="lcd-status">{props.displayStatus}</span></div>
               <div className="lcd-bezel"><div className="lcd-screen">
                 <MainLcd slots={padBank.slots} selectedPadId={padBank.selectedPadId} playing={props.playing} step={props.step} bpm={bpm}
-                  active={!menuPage && !phraseFull} notice={props.notice} noticeStuck={props.noticeStuck} audioHint={props.audioHint} takeKeys={props.takeKeys} />
+                  active={!menuPage && !phraseFull} notice={props.notice} audioHint={props.audioHint} takeKeys={props.takeKeys} />
               </div></div>
               <div className="q-row"><div className="lcd-master">{props.masterVolume}</div><div className="q-btns">{slots(3, 'qb')}<button type="button" className={`btn ${menuPage ? 'active' : ''}`} onClick={() => openMenu(lastMenuPage.current)}>MENU</button></div></div>
             </div>

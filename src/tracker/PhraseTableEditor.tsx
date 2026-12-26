@@ -394,7 +394,7 @@ export function PhraseTableEditor({
   };
   const openTab = (tab: 'tools' | 'euclid') => { setClearStatus(''); setFootPanel(tab); };
   const footHint = euclidOpen
-    ? (transportBusy ? 'STOP TO APPLY' : emptyPad ? `${emptyPad} IS EMPTY · EUCLID IS ON ${euclidPadId}` : 'YELLOW = WHERE THE HITS WILL GO')
+    ? (transportBusy ? 'STOP TO APPLY' : 'YELLOW = WHERE THE HITS WILL GO')
     : footPanel === 'euclid' ? 'NO PAD HAS A SAMPLE YET: LOAD ONE FOR EUCLID'
       : laneZoom === 'beat' ? 'DRAG A HIT TO NUDGE IT · TAP A STEP TO GO CLOSER' : laneZoom === 'step' ? 'DRAG THE HIT TO NUDGE IT · DOUBLE-TAP IT FOR 00' : null;
 
@@ -590,7 +590,7 @@ export function PhraseTableEditor({
                 <button type="button" className="phr-loop" aria-label={`Track ${trackIndex + 1} loops every ${loop} steps. End the loop`}
                   onClick={() => { projectController.setTrackLoop(patternIndex, trackIndex, null); setClearStatus(`T${trackIndex + 1} PLAYS THE WHOLE PHRASE`); }}>T{trackIndex + 1} LOOP {loop} · END</button>
               )}
-              <span className="phr-foot-msg">{clearStatus ? <span role="status">{clearStatus}</span> : footHint ?? <CommandHelpLine />}</span>
+              <span className={`phr-foot-msg ${euclidOpen && emptyPad ? 'is-alert' : ''}`}>{euclidOpen && emptyPad ? <span role="alert">{emptyPad} IS EMPTY · EUCLID STAYS ON {euclidPadId}</span> : clearStatus ? <span role="status">{clearStatus}</span> : footHint ?? <CommandHelpLine />}</span>
             </>
           )}
         </div>
@@ -638,8 +638,9 @@ function PhraseRows({
   // The cell touched last: > and < stand around it (step 4f).
   const [touched, setTouched] = useState<string | null>(null);
   const cursor = usePhraseCursor(lcd, focusedStepIndex, `${page} ${openStack ?? ''}`, pickedInLane ? MTT_COLUMN : undefined);
-  // Full view: the playing row (while FOLLOW is on), else the cursor's, stays clear of the SOUND and pads popups.
-  const spare = useRowClear(cursor.grid, controlledPage !== undefined, playing && follow ? activeStep : cursor.row, page,
+  // Full view: the row being edited stays clear of the SOUND and pads popups. While the song plays the grid holds
+  // still (owner 2026-12-26: it slid a row a step); the step lane shows the playing step.
+  const spare = useRowClear(cursor.grid, controlledPage !== undefined, playing ? null : cursor.row, page,
     `${euclidOpen ? 'euclid' : ''}${pickedInLane ? ' lane' : ''}`);
   const cell = (id: string, select: React.ReactElement<React.SelectHTMLAttributes<HTMLSelectElement>>, pick: Omit<DragPickProps, 'children' | 'hold' | 'marked' | 'onTouch'>) =>
     (lcd ? <DragPick {...pick} hold={allSteps} marked={touched === id} onTouch={() => setTouched(id)}><LightSelect value={String(select.props.value ?? '')}>{select}</LightSelect></DragPick> : select);
