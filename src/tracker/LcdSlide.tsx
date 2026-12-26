@@ -22,7 +22,11 @@ export function LcdSlide({ group, label, value, min, max, neutral, shown, note, 
   latest.current = onChange;
   const name = `${group} ${label.toLowerCase()}`;
   const clamp = (next: number) => Math.max(min, Math.min(max, next));
-  const share = max > min ? (value - min) / (max - min) : 0;
+  // A value with two sides fills from its middle.
+  const zero = min < 0 ? neutral : min;
+  const shareOf = (at: number) => (max > min ? (at - min) / (max - min) : 0);
+  const left = shareOf(Math.min(value, zero));
+  const width = shareOf(Math.max(value, zero)) - left;
   const finish = () => {
     const held = drag.current;
     drag.current = null;
@@ -63,7 +67,7 @@ export function LcdSlide({ group, label, value, min, max, neutral, shown, note, 
           if (!finish() && twice) onChange(clamp(neutral), true);
         }}
         onPointerCancel={finish}>
-        <i style={{ width: `${share * 100}%` }} /><span>{label}</span>{note !== undefined && <em>{note}</em>}<b>{shown}</b>
+        <i style={{ left: `${left * 100}%`, width: `${width * 100}%` }} /><span>{label}</span>{note !== undefined && <em>{note}</em>}<b>{shown}</b>
       </div>
       <button type="button" aria-label={`${name} up`} disabled={value >= max} onClick={() => onChange(clamp(value + 1), true)}>&gt;</button>
     </div>

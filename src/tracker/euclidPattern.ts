@@ -10,6 +10,17 @@ export function euclidPattern(steps: number, hits: number, rotation: number): bo
   return generateEuclideanSteps(steps, hits, rotation + 1);
 }
 
+/**
+ * How far EUCLID rounded each step's hit up to the grid. Hit k of 3 in 16 belongs at k x 16 / 3 (0, 5.33, 10.67) and
+ * lands on 0, 6 and 11; ROT turns the even places along with the hits.
+ */
+export function euclidPulls(steps: number, hits: number, rotation: number): number[] {
+  return euclidPattern(steps, hits, rotation).map((hit, step) => {
+    const at = (((step - rotation) % steps) + steps) % steps;
+    return hit ? Math.round((at - (Math.floor((at * hits) / steps) * steps) / hits) * 10000) / 10000 : 0;
+  });
+}
+
 /** Where APPLY writes (owner 2026-12-26): the 16 steps in view, the whole phrase, or a loop as long as STEPS. */
 export type EuclidTarget = 'page' | 'phrase' | 'loop';
 export const EUCLID_TARGETS: readonly EuclidTarget[] = ['page', 'phrase', 'loop'];
@@ -18,6 +29,8 @@ export const EUCLID_TARGETS: readonly EuclidTarget[] = ['page', 'phrase', 'loop'
 export interface EuclidPlan {
   start: number;
   hits: boolean[];
+  /** How far each hit was rounded up from perfectly even spacing, 0 to 1 step (POCKET's PULL); 0 without a hit. */
+  pulls: number[];
 }
 
 /**
@@ -30,5 +43,7 @@ export function euclidPlan(
   const pattern = euclidPattern(steps, hits, rotation);
   const start = target === 'page' ? Math.min(phraseLength - STEPS_PER_BAR, page * STEPS_PER_BAR) : 0;
   const end = target === 'page' ? start + STEPS_PER_BAR : target === 'phrase' ? phraseLength : steps;
-  return { start, hits: Array.from({ length: end - start }, (_, at) => pattern[at % steps]) };
+  const pulls = euclidPulls(steps, hits, rotation);
+  const filled = Array.from({ length: end - start }, (_, at) => at % steps);
+  return { start, hits: filled.map((at) => pattern[at]), pulls: filled.map((at) => pulls[at]) };
 }

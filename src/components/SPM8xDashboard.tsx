@@ -713,7 +713,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       const typedPad = target && !target.events?.length ? instrumentIdToPadId(target.instrumentId) : null;
       const seed = target && typedPad !== null && target.instrumentId !== null
         ? stackEventForPad(target.instrumentId, padBank.getPadSettings(typedPad) ?? undefined, {
-            note: target.note, velocity: target.velocity ?? 127, subTickOffset: target.subTickOffset ?? 0,
+            note: target.note, velocity: target.velocity ?? 127, subTickOffset: target.subTickOffset ?? 0, pull: target.pull,
             ...(target.sliceIndex === undefined || target.sliceIndex === null ? {} : { sliceIndex: target.sliceIndex }),
             fx: target.fx, fxValue: target.fxValue, fx2: target.fx2, fx2Value: target.fx2Value, fx3: target.fx3, fx3Value: target.fx3Value,
           }) ?? undefined

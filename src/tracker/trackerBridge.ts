@@ -81,6 +81,7 @@ export interface BridgeStepEvent {
   plyMode?: PlyMode;
   loopStartFrame?: number;
   sliceIndex?: number;
+  pull?: number;
   sliceStartFrame?: number;
   sliceEndFrame?: number;
   isReversed?: boolean;
@@ -365,6 +366,8 @@ export class TrackerBridge {
     random?: () => number,
     /** The step length tables count their ticks from: a POCKET moves a step without changing a table's speed. */
     tableStep = stepDuration,
+    /** POCKET's PULL: seconds back for a hit rounded up a whole step, and the furthest any may go. */
+    pull?: { readonly reach: number; readonly limit: number },
   ): void {
     const note = event?.note ?? step.note;
     const rawInstrumentId = toInstrumentNumberOrNull(event?.instrumentId ?? event?.padId ?? step.instrumentId);
@@ -381,7 +384,8 @@ export class TrackerBridge {
     const safeDuration = Math.max(0.001, stepDuration);
     // MTT (step 3c; part 2: fixed 1/8 ticks, one step of this row either way).
     const mttSeconds = this.rmxOnGrid ? 0 : this.mttShift(event?.subTickOffset ?? step.subTickOffset, stepDuration);
-    const baseTime = Number.isFinite(time) ? time : (ctx?.currentTime ?? 0);
+    const pulled = pull ? Math.min(pull.limit, ((event ? event.pull : step.pull) ?? 0) * pull.reach) : 0;
+    const baseTime = (Number.isFinite(time) ? time : (ctx?.currentTime ?? 0)) - pulled;
     // Voice scope (Stage 4.4e-2): the step's own FX belong to its first event only; other stacked
     // pads use only their own FX. Track-scope commands never reach a voice.
     const primary = !event || event === step.events?.[0];
@@ -789,11 +793,12 @@ export class TrackerBridge {
     stepIndex: number,
     random: () => number,
     tableStep = duration,
+    pull?: { readonly reach: number; readonly limit: number },
   ): void {
     if (Array.isArray(events) && events.length > 0) {
-      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random, tableStep);
+      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random, tableStep, pull);
     } else {
-      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random, tableStep);
+      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random, tableStep, pull);
     }
   }
 
@@ -863,8 +868,8 @@ export class TrackerBridge {
     trackPasses?: readonly number[],
     /** A track on its own groove clock (GRV): DJFX LOOPER repeats on the song clock keep going. */
     ownClock = false,
-    /** Each track's own start and length for this step, and the length its tables run on (POCKET); unset = the step's. Mixer and delay moves stay on the step. */
-    feel?: { readonly times: readonly number[]; readonly lengths: readonly number[]; readonly tableSteps: readonly number[] },
+    /** Each track's own start and length for this step, and the length its tables run on and PULL's way back (POCKET); unset = the step's. Mixer and delay moves stay on the step. */
+    feel?: { readonly times: readonly number[]; readonly lengths: readonly number[]; readonly tableSteps: readonly number[]; readonly pulls: readonly { readonly reach: number; readonly limit: number }[] },
   ): void {
     const state = projectController.getState();
     const pattern =
@@ -960,7 +965,7 @@ export class TrackerBridge {
         }
         continue;
       }
-      this.fireStep(step, events, feel?.times[track.id] ?? stepTime, track.id, feel?.lengths[track.id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.tableSteps[track.id]);
+      this.fireStep(step, events, feel?.times[track.id] ?? stepTime, track.id, feel?.lengths[track.id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.tableSteps[track.id], feel?.pulls[track.id]);
     }
     // A replayed step's delay and mixer moves already happened.
     if (this.replayFrom !== null && stepTime < this.replayFrom) return;

@@ -21,6 +21,7 @@ export interface StackCell {
   velocity?: number;
   subTickOffset?: number;
   sliceIndex?: number;
+  pull?: number;
   fx?: string;
   fxValue?: number;
   fx2?: string;
@@ -63,6 +64,7 @@ export function stackEventForPad(instrumentId: number, settings: StackPadSetting
     sliceEndFrame: range.end,
     isReversed: settings.plyMode.startsWith('rev'),
     ...(cell.sliceIndex === undefined ? {} : { sliceIndex: cell.sliceIndex }),
+    ...(cell.pull === undefined ? {} : { pull: cell.pull }),
     ...(fx1 ? { fx: fx1.code, ...(fx1.value === undefined ? {} : { fxValue: fx1.value }) } : {}),
     ...(fx2 ? { fx2: fx2.code, ...(fx2.value === undefined ? {} : { fx2Value: fx2.value }) } : {}),
     ...(fx3 ? { fx3: fx3.code, ...(fx3.value === undefined ? {} : { fx3Value: fx3.value }) } : {}),

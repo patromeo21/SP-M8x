@@ -19,7 +19,7 @@ const { NudgeLane, createElement, renderToStaticMarkup } = await import(`data:te
 /** The lane as drawn: its steps, and per hit the block's place, all in steps from the left edge. */
 function lane({ span, ...props }) {
   const html = renderToStaticMarkup(createElement(NudgeLane, {
-    start: 0, length: 32, loop: 32, hits: [], rowTicks: () => 6, feelAt: () => 0, reachAt: () => 48, cursorStep: -1, playing: false, zoom: 'bar', at: 0, unitMs: 3.4722,
+    start: 0, length: 32, loop: 32, hits: [], rowTicks: () => 6, reachAt: () => 48, cursorStep: -1, playing: false, zoom: 'bar', at: 0, unitMs: 3.4722,
     onZoom() {}, onMove() {}, onPick() {}, onNudge() {}, ...props,
   }));
   const steps = (percent) => Math.round((parseFloat(percent) / 100) * span * 1000) / 1000;
@@ -85,4 +85,13 @@ test('while it plays the step heard is lit in every zoom; stopped, only BAR ligh
   assert.deepEqual(lit({ span: 5, zoom: 'beat', at: 4, cursorStep: 6, playing: true }), ['06']);
   assert.deepEqual(lit({ span: 5, zoom: 'beat', at: 4, cursorStep: 4 }), []);
   assert.deepEqual(lit({ span: 18, cursorStep: 4 }), ['4']);
+});
+
+test('PULL: a hit can sit more than a row away, and the yellow preview stands where APPLY would play it', () => {
+  const felt = (offset, feel) => lane({ span: 2, zoom: 'step', at: 5, hits: [hit(5, offset, [0], feel)] });
+  assert.deepEqual(felt(0, -24).labels, ['-83 MS']);
+  assert.match(felt(0, -24).html, /nl-hit early/);
+  const html = lane({ span: 5, zoom: 'beat', at: 4, preview: Array.from({ length: 32 }, (_, step) => (step === 6 ? -24 : step === 4 ? 0 : null)) }).html;
+  // BEAT shows 3.5 to 8.5: step 4 at 10%, step 6 half a row back at 40%.
+  assert.deepEqual([...html.matchAll(/nl-preview[^>]*left:([\d.]+)%/g)].map((match) => Number(match[1])), [10, 40]);
 });

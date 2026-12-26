@@ -16,21 +16,25 @@ const bundle = await build({
       "export { audioEngine } from './src/audio/audioEngine.ts';",
       "export { projectController as pc } from './src/project/projectController.ts';",
       "export { TrackerEngine } from './src/tracker/trackerEngine.ts';",
+      "export { euclidPlan } from './src/tracker/euclidPattern.ts';",
       "export { cleanPocket, feelOffset, SWINGS } from './src/tracker/pocket.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts',
   },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
 });
-const { trackerBridge, audioEngine, pc, TrackerEngine, cleanPocket, feelOffset, SWINGS } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { trackerBridge, audioEngine, pc, TrackerEngine, cleanPocket, feelOffset, SWINGS, euclidPlan } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const context = { currentTime: 10, state: 'running', sampleRate: 48000 };
 let hits = [];
+let voices = 0;
 Object.assign(audioEngine, {
   initialize: async () => context, getContext: () => context, stopAllVoices() {}, scheduleMetronomeClick() {}, cancelMetronomeClicks() {},
-  getPadBuffer: () => ({ length: 48000, sampleRate: 48000, duration: 1 }), hasVoice: () => true, stopVoice() {}, killVoiceAt() {}, releaseVoiceAt() {},
+  getPadBuffer: () => ({ length: 48000, sampleRate: 48000, duration: 1 }), hasVoice: () => true,
+  // A planned hit taken back before it sounds was never heard.
+  stopVoice(id) { hits = hits.filter((hit) => hit.id !== id || hit.time <= context.currentTime); }, killVoiceAt() {}, releaseVoiceAt() {},
   stopVoiceAt() {}, changeVoiceAt() {}, releaseTrackGatedVoicesAt() {},
-  triggerPad(pad, options) { hits.push({ pad, time: options.scheduledTime }); return `v${hits.length}`; },
+  triggerPad(pad, options) { const id = `v${++voices}`; hits.push({ id, pad, time: options.scheduledTime }); return id; },
 });
 trackerBridge.setPadSettingsProvider(() => ({}));
 const BPM = 90;
@@ -241,4 +245,164 @@ test('a table keeps its speed on a track with a POCKET', async () => {
   assert.equal(straight.length, 1);
   assert.match(straight[0], /\d/);
   for (const pocket of [{ lean: 15 }, { swing: 67 }, { swing: 71, eighths: true, push: 9 }]) assert.deepEqual(await speeds(pocket), straight, JSON.stringify(pocket));
+});
+
+/** EUCLID on T2 with pad B1, as APPLY writes it. */
+const euclid = (steps, count, rot = 0, target = 'phrase') => {
+  pc.clearTrackSteps(0, 1);
+  const plan = euclidPlan(target, steps, count, rot, 0, 16);
+  pc.applyEuclideanPattern(0, 1, plan.hits, 16, undefined, { start: plan.start, pulls: plan.pulls, loop: target === 'loop' ? steps : null });
+};
+const near = (heard, wanted, what) => {
+  assert.ok(heard.length >= wanted.length, `${what}: ${heard.length} hits`);
+  wanted.forEach((at, index) => assert.ok(Math.abs(heard[index] - at) < 0.05, `${what}: hit ${index} at ${heard[index]}, wanted ${at}`));
+};
+/** `times` in steps, over `bars` bars, in units. */
+const over = (times, bars, length = 16) => Array.from({ length: bars }, (_, bar) => times.map((at) => (bar * length + at) * 48)).flat();
+
+test('early PUSH puts the whole track ahead by an exact amount; the first hit after PLAY lands on PLAY', async () => {
+  for (const bpm of [40, 90, 174, 300]) {
+    fill();
+    pc.setTrackPocket(0, 1, { push: -15, swing: 58, lean: 3 });
+    const { kick, hats } = await play((60 / bpm) * 9, { bpm, unit: 60 / bpm / 4 / 48 });
+    near(kick, BEAT, `T1 at ${bpm}`);
+    near(hats, [0, 41, 84, 137, 180, 233, 276, 329, 372], `T2 at ${bpm}`);
+  }
+});
+
+test('PULL slides EUCLID hits from the step to perfectly even spacing, at any tempo, planned in time', async () => {
+  for (const bpm of [40, 60, 90, 174]) {
+    for (const [steps, count] of [[16, 3], [16, 5], [16, 7], [16, 15]]) {
+      fill();
+      euclid(steps, count);
+      const grid = Array.from({ length: count }, (_, k) => Math.ceil((k * steps) / count));
+      const even = Array.from({ length: count }, (_, k) => (k * steps) / count);
+      for (const pull of [0, 8, 15]) {
+        pc.setTrackPocket(0, 1, { pull });
+        const { kick, hats } = await play((60 / bpm) * 8.5, { bpm, unit: 60 / bpm / 4 / 48 });
+        near(kick, BEAT, 'T1 stays');
+        near(hats, over(grid.map((at, k) => at + ((even[k] - at) * pull) / 15), 2), `${count} in ${steps}, PULL ${pull}, ${bpm} BPM`);
+      }
+    }
+  }
+});
+
+test('PULL on a LOOP, with ROT, on a swung groove and under HALF', async () => {
+  fill();
+  euclid(14, 4, 0, 'loop');
+  pc.setTrackPocket(0, 1, { pull: 15 });
+  near((await play(5)).hats, over([0, 3.5, 7, 10.5], 2, 14), 'LOOP 14');
+  fill();
+  // ROT 1 brings 0B round to 0C and 00 to 01; the hit on 06 goes to 07, and each keeps its own distance.
+  euclid(16, 3, 1);
+  pc.setTrackPocket(0, 1, { pull: 15 });
+  near((await play(5)).hats, over([1, 6 + 1 / 3, 11 + 2 / 3], 2), 'ROT 1');
+  // Rotated onto step 0, a pulled hit sounds before the bar line, but never before PLAY.
+  euclid(16, 3, 10);
+  near((await play(5)).hats, [0, 4 + 2 / 3, 10, 15 + 1 / 3, 20 + 2 / 3].map((at) => at * 48), 'ROT A');
+  // PULL follows the groove: a third back from 0B crosses row 0A, 8 ticks long.
+  fill();
+  euclid(16, 3);
+  pc.setTrackPocket(0, 1, { pull: 15 });
+  pc.setGrooveRows(1, [8, 4]);
+  pc.setDefaultGroove(1);
+  const swung = (await play(2.6)).hats;
+  near(swung, [0, 288 - (2 / 3) * 32, 10 * 48 + 64 - (1 / 3) * 64], 'groove 08 04');
+  // SWING takes the groove's place there too.
+  pc.setTrackPocket(0, 1, { pull: 15, swing: 50 });
+  near((await play(2.6)).hats, [0, 256, 512], 'SWING 50 = true triplets');
+  pc.setDefaultGroove(0);
+  pc.setTrackPocket(0, 1, { pull: 11, push: -9, lean: 4 });
+  pc.setBpm(BPM);
+  const before = await play(5);
+  pc.setHalfTime(true);
+  const after = await play(5, { bpm: 2 * BPM });
+  pc.setHalfTime(false);
+  near(after.hats, before.hats, 'HALF');
+});
+
+test('PULL leaves played and typed hits alone, keeps hits in order, and rides on a GRV', async () => {
+  fill();
+  euclid(16, 3);
+  // A typed hit just before a pulled one: the pulled hit stops behind it.
+  pc.updateStep(0, 5, { note: 'C-4', instrumentId: 16, velocity: 100 }, 1);
+  pc.setTrackPocket(0, 1, { pull: 15, lean: 0, push: 0 });
+  near((await play(2.6)).hats, [0, 240, 256, 512], 'in front of a typed hit');
+  pc.updateStep(0, 5, { note: 'C-4', instrumentId: 16, velocity: 100, subTickOffset: 0 }, 1);
+  pc.clearTrackSteps(0, 1);
+  fill();
+  pc.setTrackPocket(0, 1, { pull: 15 });
+  near((await play(2)).hats, BEAT, 'typed hits');
+  euclid(16, 3);
+  pc.setGrooveRows(2, [7, 5]);
+  pc.updateStep(0, 0, { fx: 'GRV', fxValue: 2 }, 1);
+  near((await play(2.6)).hats, [0, 288 - (2 / 3) * 40, 10 * 48 + 56 - (1 / 3) * 56], 'GRV 07 05');
+  pc.setTrackPocket(0, 1, { push: -6 });
+  near((await play(2.6)).hats, [0, 282, 530], 'early PUSH on a GRV');
+  pc.updateStep(0, 0, { fx: '', fxValue: 0 }, 1);
+});
+
+test('a hit keeps its pull distance through stacking, saving and removal; a played hit has none', () => {
+  fill();
+  euclid(16, 3);
+  const row = (index) => pc.getState().tracker.patterns[0].tracks[1].steps[index];
+  assert.deepEqual([0, 6, 11, 5].map((index) => row(index).pull), [0, 0.6667, 0.3333, undefined]);
+  const event = (padId, extra = {}) => ({ id: `e${padId}`, note: 'C-4', instrumentId: padId, padId, velocity: 100, subTickOffset: 0, playMode: 'one-shot', sliceStartFrame: 0, sliceEndFrame: 100, isReversed: false, ...extra });
+  pc.recordLiveHit(0, 6, 1, { note: 'C-4', instrumentId: 20, velocity: 100 }, event(20), event(16, { pull: row(6).pull }));
+  assert.deepEqual(row(6).events.map(({ pull }) => pull), [0.6667, undefined]);
+  assert.equal(row(6).pull, 0.6667);
+  // The same pad played live over EUCLID's hit takes its place, by hand.
+  pc.recordLiveHit(0, 6, 1, { note: 'C-4', instrumentId: 16, velocity: 100 }, event(16));
+  assert.deepEqual([row(6).pull, row(6).events[0].pull], [undefined, undefined]);
+  // APPLY again marks it, and leaves the other pad as it was.
+  const plan = euclidPlan('phrase', 16, 3, 0, 0, 16);
+  pc.applyEuclideanPattern(0, 1, plan.hits, 16, undefined, { pulls: plan.pulls });
+  assert.deepEqual([row(6).pull, row(6).events.map(({ pull }) => pull)], [0.6667, [0.6667, undefined]]);
+  const project = structuredClone(pc.getState());
+  project.tracker.patterns[0].tracks[1].steps[0].pull = 4;
+  pc.importProjectJson(project);
+  assert.deepEqual([0, 6].map((index) => row(index).pull), [undefined, 0.6667]);
+  assert.deepEqual(cleanPocket({ push: -40, pull: 99 }), { push: -15, pull: 15 });
+});
+
+test('live hits on a track that sits early play back where they were played, from the first loop on', async () => {
+  for (const tap of [0.004, 0.31, 1.24, 2.63]) {
+    fill();
+    pc.clearTrackSteps(0, 1);
+    pc.setTrackPocket(0, 1, { push: -13, swing: 60, pull: 9 });
+    let taken;
+    await play(tap + 0.5, { at: [[tap, (engine) => { taken = engine.recordPosition(START + tap, 1); }]] });
+    pc.updateStep(0, taken.step, { note: 'C-4', instrumentId: 16, velocity: 100, subTickOffset: taken.subTickOffset }, 1);
+    const bar = 16 * 48;
+    const { hats } = await play(6);
+    assert.ok(hats.some((at) => Math.abs((at % bar) - (tap / UNIT) % bar) <= 0.51), `${tap}: ${hats} for ${tap / UNIT}`);
+  }
+});
+
+test('an early nudge is planned in time at slow tempos', async () => {
+  fill();
+  pc.clearTrackSteps(0, 1);
+  pc.updateStep(0, 5, { note: 'C-4', instrumentId: 16, velocity: 100, subTickOffset: -48 }, 1);
+  near((await play(3, { bpm: 40, unit: 60 / 40 / 4 / 48 })).hats, [192], 'MTT D0 at 40 BPM');
+});
+
+test('an early track does not make FILL, the DJFX LOOPER or a cued phrase answer later', async () => {
+  const beat = async (pocket) => {
+    fill();
+    euclid(16, 5);
+    pc.setTrackPocket(0, 1, pocket);
+    for (const step of [3, 7, 11, 15]) pc.updateStep(0, step, { trig: { fillOnly: true } }, 0);
+    const fills = (await play(4, { at: [[0.9, (engine) => engine.setFillActive(true)], [1.7, (engine) => engine.setFillActive(false)]] })).kick;
+    const looped = (await play(4, { at: [[1.13, (engine) => engine.startRmx('A', 'T4')], [1.9, (engine) => engine.stopRmx()]] })).kick;
+    // Cued just before the bar line.
+    const cued = (await play(4, { at: [[2.45, (engine) => engine.queuePattern(1)]] })).kick;
+    for (const step of [3, 7, 11, 15]) pc.updateStep(0, step, { trig: undefined }, 0);
+    // What was planned past the end depends on the reach, not on what was heard.
+    const heard = (list) => list.filter((at) => at < 1100).sort((a, b) => a - b);
+    return { fills: heard(fills), looped: heard(looped), cued: heard(cued) };
+  };
+  pc.clearTrackSteps(1, 0);
+  const plain = await beat(null);
+  assert.ok(plain.fills.length > 10 && plain.looped.length > 10 && plain.cued.length > 10, `${plain.fills.length} ${plain.looped.length} ${plain.cued.length}`);
+  assert.deepEqual(await beat({ push: -15, pull: 15 }), plain);
 });

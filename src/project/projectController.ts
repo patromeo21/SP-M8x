@@ -13,7 +13,7 @@ import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/groove
 import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt, trackSteps } from '../tracker/timingGrid';
-import { cleanPocket, type Pocket } from '../tracker/pocket';
+import { cleanPocket, cleanPull, type Pocket } from '../tracker/pocket';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -159,6 +159,8 @@ export interface TrackerStepItem {
   /** TBL (Stage 4.4d-4): pool table number 0-255 that replaces the sound's own table for this hit only. */
   tbl?: number | null;
   sliceIndex?: number;
+  /** How far EUCLID rounded the hit up to its step, 0 to 1 (POCKET's PULL). A stack's hits carry their own. */
+  pull?: number;
   events?: StepEvent[];
   trig?: ConditionalTrig;
 }
@@ -352,10 +354,10 @@ function rowWithoutHit(step: TrackerStepItem, othersPlay = false): TrackerStepIt
 }
 
 /** What a stacked step's row shows: its first hit. */
-function rowOfHit(first: StepEvent): Pick<TrackerStepItem, 'note' | 'instrumentId' | 'velocity' | 'subTickOffset' | 'sliceIndex'> {
+function rowOfHit(first: StepEvent): Pick<TrackerStepItem, 'note' | 'instrumentId' | 'velocity' | 'subTickOffset' | 'sliceIndex' | 'pull'> {
   return {
     note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity,
-    subTickOffset: first.subTickOffset, sliceIndex: first.sliceIndex,
+    subTickOffset: first.subTickOffset, sliceIndex: first.sliceIndex, pull: first.pull,
   };
 }
 
@@ -834,6 +836,9 @@ function migrateProject(state: ProjectState): boolean {
         track.steps.forEach((step, stepIdx) => {
           if ('sampleId' in (step ?? {})) throw new Error('Legacy sample ID in phrase track.');
           track.steps[stepIdx] = migrateStep(step);
+          for (const hit of [track.steps[stepIdx], ...track.steps[stepIdx].events ?? []]) {
+            if (hit.pull !== undefined && cleanPull(hit.pull) === undefined) delete hit.pull;
+          }
         });
       });
     }
@@ -2320,7 +2325,9 @@ class ProjectController {
       step.sliceIndex === normalizedEvent.sliceIndex &&
       (step.subTickOffset ?? 0) === (normalizedEvent.subTickOffset ?? 0)
     ) {
-      track.steps[stepIndex] = { ...step, velocity, events: undefined };
+      // Played by hand now, so it is no longer EUCLID's.
+      const { pull: _pull, ...played } = step;
+      track.steps[stepIndex] = { ...played, velocity, events: undefined };
     } else {
       track.steps[stepIndex] = { ...normalizedEvent, velocity, events: undefined };
     }
@@ -2396,6 +2403,8 @@ class ProjectController {
       velocity: primary.velocity,
       events,
     };
+    if (primary.pull === undefined) delete updated.pull;
+    else updated.pull = primary.pull;
     if (primaryIsNew) {
       if (event.sliceIndex === undefined) delete updated.sliceIndex;
       else updated.sliceIndex = event.sliceIndex;
@@ -2593,7 +2602,7 @@ class ProjectController {
     hits: readonly boolean[],
     instrumentId: number,
     stackFor?: (stepIndex: number, step: TrackerStepItem) => { added: StepEvent; seed?: StepEvent } | null,
-    { start = 0, loop }: { start?: number; loop?: number | null } = {},
+    { start = 0, loop, pulls }: { start?: number; loop?: number | null; pulls?: readonly number[] } = {},
   ): { placed: number; full: number } {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
@@ -2618,9 +2627,18 @@ class ProjectController {
         track.steps[index] = withoutPad(step, instrumentId);
         return;
       }
-      if (playsPad(step)) return;
+      // PULL's distance goes on every hit of the pad the pattern wants, the ones that were there too.
+      const pull = pulls ? { pull: cleanPull(pulls[at]) } : {};
+      if (playsPad(step)) {
+        const mine = !step.events?.length || step.events[0].padId === instrumentId;
+        track.steps[index] = {
+          ...step, ...(mine ? pull : {}),
+          ...(step.events ? { events: step.events.map((event) => (event.padId === instrumentId ? { ...event, ...pull } : event)) } : {}),
+        };
+        return;
+      }
       if (!step.events?.length && !playable(step.note)) {
-        track.steps[index] = { ...rowWithoutHit(step), note: 'C-4', instrumentId, velocity: 127 };
+        track.steps[index] = { ...rowWithoutHit(step), note: 'C-4', instrumentId, velocity: 127, ...pull };
         placed++;
         return;
       }
@@ -2629,7 +2647,7 @@ class ProjectController {
         full++;
         return;
       }
-      track.steps[index] = this.stackHit(step, stack.added, stack.seed);
+      track.steps[index] = this.stackHit(step, { ...stack.added, ...pull }, stack.seed);
       placed++;
     });
     this.notify();

@@ -20,6 +20,8 @@ export interface StepEvent {
   fx3Value?: number;
   /** Per-hit slice when no SLI command can be recorded in an available FX cell. */
   sliceIndex?: number;
+  /** How far EUCLID rounded this hit up to its step, 0 to 1 (POCKET's PULL). Missing = not EUCLID's. */
+  pull?: number;
   /** FX lane filled automatically for this recorded hit, if any. */
   recordedSliceLane?: 1 | 2 | 3;
   // Snapshot inheritance: pad playback settings stamped at record time
@@ -52,6 +54,7 @@ export function validateStepEvent(event: StepEvent): void {
   if (!Number.isInteger(event.subTickOffset) || event.subTickOffset < MTT_EARLIEST || event.subTickOffset > MTT_LATEST) {
     throw new Error('Step event MTT must be D0 to 2F (-48 to 47).');
   }
+  if (event.pull !== undefined && !(event.pull >= 0 && event.pull < 1)) throw new Error('Invalid step event pull.');
   if (!PLAY_MODES.includes(event.playMode)) throw new Error(`Invalid play mode: ${event.playMode}`);
   if (event.triggerMode !== undefined && event.triggerMode !== 'one-shot' && event.triggerMode !== 'gate' && event.triggerMode !== 'legato') {
     throw new Error('Invalid event trigger mode.');

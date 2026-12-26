@@ -18,7 +18,7 @@ import { euclidPattern, euclidPlan, type EuclidTarget } from './euclidPattern';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { EuclidPanel } from './EuclidPanel';
 import { PocketPanel } from './PocketPanel';
-import { feelOffset, type Pocket } from './pocket';
+import { feelOffset, leastPull, pullAt, type Pocket } from './pocket';
 import { LightSelect } from './LightSelect';
 import { NudgeLane, type LaneHit, type LaneZoom } from './NudgeLane';
 import { MixStrip } from '../panel/MixStrip';
@@ -135,7 +135,7 @@ const euclidStacker = (slots: Record<string, PadSlot>, padId: string, instrument
     if (step.events?.length) return { added };
     const primaryPad = instrumentIdToPadId(step.instrumentId);
     const seed = primaryPad && step.instrumentId !== null ? stackEventForPad(step.instrumentId, slots[primaryPad], {
-      note: step.note, velocity: step.velocity ?? 127, subTickOffset: step.subTickOffset ?? 0,
+      note: step.note, velocity: step.velocity ?? 127, subTickOffset: step.subTickOffset ?? 0, pull: step.pull,
       ...(step.sliceIndex === undefined || step.sliceIndex === null ? {} : { sliceIndex: step.sliceIndex }),
       fx: step.fx, fxValue: step.fxValue, fx2: step.fx2, fx2Value: step.fx2Value, fx3: step.fx3, fx3Value: step.fx3Value,
     }) : null;
@@ -342,8 +342,16 @@ export function PhraseTableEditor({
   const feelAt = (step: number) => feelOffset(pocket, step, songGroove, clockScale);
   /** How long a step lasts on this track, in MTT units: a nudge reaches that far. */
   const reachAt = (step: number) => (songGroove[step % songGroove.length] ?? 6) * MTT_PER_TICK + feelAt(step + 1) - feelAt(step);
+  /** How far back PULL plays a hit of `step` that EUCLID rounded up by `pull`, in MTT units. */
+  const pulledAt = (step: number, pull: number | undefined) => {
+    if (!pocket?.pull || !pull) return 0;
+    const { steps, loop: repeats } = pattern.tracks[trackIndex];
+    const { reach, limit } = pullAt(pocket, step, songGroove, clockScale, leastPull(steps[step === 0 ? trackSteps(repeats, pattern.length) - 1 : step - 1]));
+    return -Math.min(limit, pull * reach);
+  };
+  const pullable = pattern.tracks[trackIndex].steps.slice(0, pattern.length).some((step) => (step.events?.length ? step.events.some((event) => event.pull !== undefined) : step.pull !== undefined));
   const plan = euclidPlan(euclidTarget, euclidStepsNow, euclidHitsNow, euclidRotNow, shownPage, pattern.length);
-  const euclidPreview = Array.from({ length: pattern.length }, (_, step) => plan.hits[step - plan.start] ?? false);
+  const euclidPreview = Array.from({ length: pattern.length }, (_, step) => (plan.hits[step - plan.start] ? feelAt(step) + pulledAt(step, plan.pulls[step - plan.start]) : null));
   const track = pattern.tracks[trackIndex];
   // LOOP: this track's own length, or the phrase's.
   const loop = trackSteps(track.loop, pattern.length);
@@ -386,7 +394,7 @@ export function PhraseTableEditor({
     if (projectController.isTakeOpen()) return `${padId}: NOT WRITTEN, A TAKE IS RECORDING`;
     const skipped: string[] = [];
     const { placed, full } = projectController.applyEuclideanPattern(patternIndex, trackIndex, plan.hits, instrumentId, euclidStacker(pads, padId, instrumentId, skipped), {
-      start: plan.start, loop: euclidTarget === 'page' ? undefined : euclidTarget === 'loop' ? euclidStepsNow : null,
+      start: plan.start, pulls: plan.pulls, loop: euclidTarget === 'page' ? undefined : euclidTarget === 'loop' ? euclidStepsNow : null,
     });
     const looped = euclidTarget === 'loop' && euclidStepsNow < pattern.length;
     return [
@@ -577,7 +585,7 @@ export function PhraseTableEditor({
           transportBusy={transportBusy} page={shownPage} onPage={turnPage} follow={follow} onFollow={() => setFollow((on) => !on)}
           cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
           recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }}
-          songGroove={songGroove} feelAt={feelAt} reachAt={reachAt} preview={euclidOpen ? euclidPreview : undefined} loop={loop} playing={transportPlaying}
+          songGroove={songGroove} feelAt={feelAt} pulledAt={pulledAt} reachAt={reachAt} preview={euclidOpen ? euclidPreview : undefined} loop={loop} playing={transportPlaying}
           zoom={laneZoom} laneStep={laneStep} mttMs={mttMs} onLaneZoom={(zoom) => (zoom === 'bar' ? setLaneZoom('bar') : showLaneStep(laneStep, zoom))}
           onLaneStep={showLaneStep} onNudge={nudgeHit} />
       )}
@@ -613,7 +621,7 @@ export function PhraseTableEditor({
           onHits={euclidSet(setEuclidHits)} onRot={euclidSet(setEuclidRot)} onTarget={euclidSet(setEuclidTarget)} onApply={() => { void applyEuclid(); }} />
       )}
       {(full || small) && mode === 'phrase' && pocketOpen && (
-        <PocketPanel trackIndex={trackIndex} sound={trackSound(pattern, trackIndex, slots)} pocket={pocket ?? {}} unitMs={mttMs * clockScale} onTrack={turnTrack} onPocket={setPocket} />
+        <PocketPanel trackIndex={trackIndex} sound={trackSound(pattern, trackIndex, slots)} pocket={pocket ?? {}} pullable={pullable} unitMs={mttMs * clockScale} onTrack={turnTrack} onPocket={setPocket} />
       )}
       {small && mode === 'phrase' && openTool && <div className="phr-foot" aria-label={`${openTool.toUpperCase()} message`}>{pocketOpen && swingKeys}{loopKey}{footMessage}</div>}
       {full && mode === 'phrase' && (
@@ -1123,10 +1131,10 @@ function PhraseRows({
           e.preventDefault();
           const currentPadId = instrumentIdToPadId(steps.find((step) => step.instrumentId !== null)?.instrumentId ?? null) ?? firstLoadedPad;
           if (!currentPadId) return;
-          const hits = euclidPattern(euclideanSteps, euclideanHits, euclideanRotation);
+          const { hits, pulls } = euclidPlan('loop', euclideanSteps, euclideanHits, euclideanRotation, 0, pattern.length);
           const instrumentId = padIdToInstrumentId(currentPadId);
           if (instrumentId === null) return;
-          projectController.applyEuclideanPattern(patternIndex, trackIndex, hits, instrumentId, euclidStacker(slots, currentPadId, instrumentId));
+          projectController.applyEuclideanPattern(patternIndex, trackIndex, hits, instrumentId, euclidStacker(slots, currentPadId, instrumentId), { pulls });
           setEuclideanOpen(false);
         }}>
           <label>STEPS <input aria-label="Euclidean steps" type="number" min="1" max={pattern.length} value={euclideanSteps}
@@ -1158,7 +1166,7 @@ function trackSound(pattern: Pattern, trackIndex: number, slots: Record<string, 
  * track keys and FOLLOW in the phrase's own type, then the nudge lane. */
 function FullHead({
   pattern, patternIndex, queuedPatternIndex, patterns, onSelectPattern, trackIndex, slots, transportBusy,
-  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack, songGroove, feelAt, reachAt, preview,
+  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack, songGroove, feelAt, pulledAt, reachAt, preview,
   loop, playing, zoom, laneStep, mttMs, onLaneZoom, onLaneStep, onNudge,
 }: {
   pattern: Pattern; patternIndex: number; queuedPatternIndex: number | null; patterns: readonly Pattern[];
@@ -1168,8 +1176,10 @@ function FullHead({
   songGroove: readonly number[];
   /** Where the track's POCKET puts a step, and how long the step then lasts, in MTT units. */
   feelAt: (step: number) => number; reachAt: (step: number) => number;
+  /** Where PULL moves a hit of a step, given its pull distance; 0 or less. */
+  pulledAt: (step: number, pull: number | undefined) => number;
   /** EUCLID open (3d): its hits, shown in the lane over the track's own. */
-  preview?: readonly boolean[];
+  preview?: readonly (number | null)[];
   /** Steps this track plays before it repeats (LOOP). */
   loop: number;
   playing: boolean;
@@ -1190,12 +1200,15 @@ function FullHead({
   const hits: LaneHit[] = steps.slice(0, pattern.length).flatMap((step, index) => {
     if (step.instrumentId === null || step.note === '---' || step.note === 'OFF') return [];
     // Stacked hits that play at the same moment are one block, and a drag moves them together.
-    const blocks = new Map<number, number[]>();
-    (step.events?.length ? step.events.map((event) => event.subTickOffset) : [step.subTickOffset]).forEach((nudge, event) => {
-      const offset = clampMttToRow(nudge ?? 0, reachAt(index));
-      blocks.set(offset, [...(blocks.get(offset) ?? []), event]);
+    const blocks = new Map<string, LaneHit & { events: number[] }>();
+    (step.events?.length ? step.events : [step]).forEach(({ subTickOffset, pull }, event) => {
+      const offset = clampMttToRow(subTickOffset ?? 0, reachAt(index));
+      const feel = feelAt(index) + pulledAt(index, pull);
+      const block = blocks.get(`${offset} ${feel}`);
+      if (block) block.events.push(event);
+      else blocks.set(`${offset} ${feel}`, { step: index, events: [event], offset, feel });
     });
-    return [...blocks].map(([offset, events]) => ({ step: index, events, offset, feel: feelAt(index) }));
+    return [...blocks.values()];
   });
   const sound = trackSound(pattern, trackIndex, slots);
   return (
@@ -1226,7 +1239,7 @@ function FullHead({
         <button type="button" className={`phr-follow ${follow ? 'on' : ''}`} aria-pressed={follow} onClick={onFollow}>FOLLOW</button>
       </div>
       {portrait && <MixStrip inline recorded={recordedTakeTracks} onTrack={onTrack} />}
-      <NudgeLane start={laneStart} length={pattern.length} loop={loop} hits={hits} rowTicks={rowTicks} feelAt={feelAt} reachAt={reachAt} cursorStep={cursorStep} playing={playing} preview={preview}
+      <NudgeLane start={laneStart} length={pattern.length} loop={loop} hits={hits} rowTicks={rowTicks} reachAt={reachAt} cursorStep={cursorStep} playing={playing} preview={preview}
         zoom={zoom} at={laneStep} unitMs={mttMs} onZoom={onLaneZoom} onPick={onLaneStep} onNudge={onNudge}
         onMove={(by) => {
           if (zoom === 'bar') setShift(Math.max(0, Math.min(pattern.length - 16, laneStart + by)) - page * 16);
