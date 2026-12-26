@@ -6,6 +6,9 @@
 import React, { useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 
+/** What the file picker offers for a sample. */
+export const SAMPLE_FILE_TYPES = 'audio/*,.wav,.mp3,.flac,.aiff,.aif,.m4a';
+
 interface AudioSampleDropzoneProps {
   padId: string;
   onSampleLoaded: (padId: string, buffer: AudioBuffer, fileName: string, audio: Blob) => void;
@@ -45,7 +48,7 @@ export const AudioSampleDropzone: React.FC<AudioSampleDropzoneProps> = ({ padId,
       <label className={`sample-file-label chop-action relative w-full text-[9px] font-bold text-cyan-300 flex items-center justify-center gap-2 ${disabled || isLoading ? 'opacity-40' : ''}`}>
         <input
           type="file"
-          accept="audio/*,.wav,.mp3,.flac,.aiff,.aif,.m4a"
+          accept={SAMPLE_FILE_TYPES}
           disabled={disabled || isLoading}
           aria-label={`Load sample for ${padId}`}
           className="sample-file-input"

@@ -18,6 +18,7 @@ import { SoundBay, type SoundTab } from './SoundBay';
 import { HoldLatchKey } from '../components/HoldLatchKey';
 import { PlayMark } from '../components/PlayMark';
 import { MenuFrame, type MenuPage } from './MenuFrame';
+import { ImportKey } from './ImportKey';
 import { PhraseOverlay } from './PhraseOverlay';
 import type { PhraseTool } from '../tracker/PhraseTableEditor';
 import { PadBankManager } from '../sampler/PadBankManager';
@@ -595,7 +596,8 @@ export function MainPanel(props: PanelControls) {
                 <div className="g3" style={{ marginBottom: 5 }}>
                   <button type="button" className="btn icy" onClick={nextQuant}>REC QUANT<br />{quantLabel(props.recQuant)}</button>
                   <button type="button" className={`btn ${props.velMode === 'zone' ? 'active' : ''}`} onClick={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}>VEL<br />{props.velMode === 'zone' ? 'ZONE' : 'FIXED'}</button>
-                  {slots(1, 'euclid')}
+                  <ImportKey padId={pad.id} disabled={!padBank.storageReady} onMessage={say}
+                    onSample={(padId, buffer, name, audio, options) => { padBank.loadSample(padId, buffer, name, audio, options); projectController.resetPadAdsr(padId, 'sample-loaded'); }} />
                 </div>
                 <div className="g5">
                   <button type="button" className={`btn pink ${pad.triggerMode === 'one-shot' ? 'active' : ''}`} onClick={() => setTrigger('one-shot')}>1-SHOT</button>

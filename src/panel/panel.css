@@ -537,3 +537,7 @@
 .fx-panel .phr-lcd .phrase-poly-inst-cell { overflow: hidden; }
 .fx-panel .phr-lcd .phrase-poly-badges button { background: transparent !important; border: 0 !important; padding: 0 1px !important; font-size: 10px !important; line-height: 1; color: #ffd08a !important; text-shadow: none; }
 .fx-panel .phr-lcd .phrase-poly-inst-cell[data-poly-stacked] > select { flex: 0 0 auto; width: 26px; }
+/* PAD / REC's IMPORT key: a label, so a tap on it is a tap on its file input. */
+.fx-panel .import-key { overflow: hidden; }
+.fx-panel .import-key.is-off { opacity: .45; cursor: default; }
+.fx-panel .import-key:focus-within { outline: 2px solid var(--ice-glow); }
