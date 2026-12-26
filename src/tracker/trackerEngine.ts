@@ -5,7 +5,7 @@ import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
 import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
 import { feelBpm } from './halfTime';
-import { clampMtt, heardTime, MTT_PER_STEP, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP } from './timingGrid';
+import { clampMtt, heardTime, MTT_PER_STEP, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP, trackSteps } from './timingGrid';
 
 const LOOKAHEAD_SECONDS = 0.1;
 const TIMER_MS = 25;
@@ -140,6 +140,7 @@ interface StepCheckpoint {
   grooveRows: number[];
   rows: number[];
   passes: number[];
+  lengths: number[];
   stopped: boolean[];
   clocks: (TrackClock | null)[];
   clockStep: number;
@@ -184,6 +185,8 @@ export interface RecordedPosition {
   subTickOffset: number;
   patternIndex: number;
   rowUnits: readonly [number, number, number];
+  /** On a looping track (LOOP): the phrase step under the hit, whose grid REC QUANT follows, and the loop's length. */
+  loop?: { songStep: number; length: number };
 }
 
 export class TrackerEngine {
@@ -247,6 +250,13 @@ export class TrackerEngine {
    */
   private readonly trackRows: number[] = Array(TRACK_COUNT).fill(0);
   private readonly trackPasses: number[] = Array(TRACK_COUNT).fill(0);
+  /**
+   * LOOP (owner 2026-12-26): the steps each track plays before it repeats, its own number or the phrase's (0 = not
+   * read yet). A shorter track runs against the phrase and only meets it again on PLAY or a new phrase.
+   */
+  private readonly trackLengths: number[] = Array(TRACK_COUNT).fill(0);
+  /** The rows looping tracks play under the DJFX LOOPER. */
+  private readonly rmxTrackSteps: number[] = Array(TRACK_COUNT).fill(0);
   private readonly trackStopped: boolean[] = Array(TRACK_COUNT).fill(false);
   private trackClockStep = -1;
   private trackSegmentStart = -1;
@@ -626,7 +636,7 @@ export class TrackerEngine {
     if (track !== undefined && this.trackClocks[track] && this.currentSegment) {
       const playing = this.rowAt(track, time);
       if (playing && playing.duration > 0) {
-        const length = this.currentSegment.length;
+        const length = this.trackLengths[track] || this.currentSegment.length;
         const late = time - playing.time;
         const nextRow = late / playing.duration >= 0.5;
         const anchor = nextRow ? playing.time + playing.duration : playing.time;
@@ -646,12 +656,19 @@ export class TrackerEngine {
     const nearest = position.absoluteStep + (position.stepFraction >= 0.5 ? 1 : 0);
     const segment = this.segmentAt(nearest);
     if (!segment) return null;
+    const songStep = nearest - segment.startStep;
+    const stepTime = this.stepTime(nearest);
+    const loop = track === undefined ? undefined : projectController.getState().tracker.patterns[segment.patternIndex]?.tracks[track]?.loop;
+    const length = trackSteps(loop, segment.length);
+    // A looping track records onto the row it was playing (HOP and RMX can have moved it).
+    const played = track !== undefined && length < segment.length ? this.rowAt(track, stepTime + SAME_MOMENT) : null;
     // Raw MTT (step 3c, owner choice A): the hit keeps its exact feel.
     return {
-      step: (nearest - segment.startStep) % segment.length,
-      subTickOffset: clampMtt(units(time - this.stepTime(nearest))),
+      step: played && stepTime - played.time < SAME_MOMENT && played.row < length ? played.row : songStep % length,
+      subTickOffset: clampMtt(units(time - stepTime)),
       patternIndex: segment.patternIndex,
       rowUnits: [units(this.stepDuration(nearest - 1)), units(this.stepDuration(nearest)), units(this.stepDuration(nearest + 1))],
+      ...(length < segment.length ? { loop: { songStep, length } } : {}),
     };
   }
 
@@ -845,14 +862,15 @@ export class TrackerEngine {
     skippedTracks?: readonly { steps: readonly { fx?: string; fxValue?: number; fx2?: string; fx2Value?: number; fx3?: string; fx3Value?: number }[] }[],
   ): void {
     const row = this.trackRows[trackIndex];
+    const steps = this.trackLengths[trackIndex] || length;
     const hop = skippedTracks ? storedHop(skippedTracks[trackIndex]?.steps[row]) : trackerBridge.takeHop?.(trackIndex);
     if (this.trackStopped[trackIndex]) return;
     if (hop === 0xff) {
       this.trackStopped[trackIndex] = true;
     } else if (hop !== undefined) {
-      this.trackRows[trackIndex] = hop % length;
+      this.trackRows[trackIndex] = hop % steps;
       this.trackPasses[trackIndex]++;
-    } else if (row + 1 >= length) {
+    } else if (row + 1 >= steps) {
       this.trackRows[trackIndex] = 0;
       this.trackPasses[trackIndex]++;
     } else {
@@ -899,6 +917,7 @@ export class TrackerEngine {
       grooveRows: this.grooveRows,
       rows: [...this.trackRows],
       passes: [...this.trackPasses],
+      lengths: [...this.trackLengths],
       stopped: [...this.trackStopped],
       clocks: this.trackClocks.map((clock) => (clock ? { ...clock } : null)),
       clockStep: this.trackClockStep,
@@ -934,6 +953,7 @@ export class TrackerEngine {
     for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
       this.trackRows[trackIndex] = back.rows[trackIndex];
       this.trackPasses[trackIndex] = back.passes[trackIndex];
+      this.trackLengths[trackIndex] = back.lengths[trackIndex];
       this.trackStopped[trackIndex] = back.stopped[trackIndex];
       this.trackClocks[trackIndex] = back.clocks[trackIndex];
     }
@@ -1003,6 +1023,13 @@ export class TrackerEngine {
     return best;
   }
 
+  /** The row a track is on as heard now, or where it was paused: its own under LOOP, GRV, HOP and RMX. Null when stopped. */
+  public heardRow(trackIndex: number): number | null {
+    const context = audioEngine.getContext();
+    const time = this.playing && context ? heardTime(context) : this.paused && this.heldInSong ? this.heldTime : null;
+    return time === null ? null : this.rowAt(trackIndex, time)?.row ?? null;
+  }
+
   /** Each track's row as heard now (tracks drift with GRV and move with HOP / RMX), for the cursor. */
   public subscribeTrackRows(listener: (rows: readonly number[]) => void): () => void {
     this.trackRowListeners.add(listener);
@@ -1062,7 +1089,7 @@ export class TrackerEngine {
       if (restartAt === undefined) continue;
       const last = remix.x === 0 ? remix.track - 1 : Math.min(remix.track - 1, remix.x - 1);
       for (let target = 0; target <= last; target++) {
-        this.trackRows[target] = remix.y % length;
+        this.trackRows[target] = remix.y % (this.trackLengths[target] || length);
         const clock = this.trackClocks[target];
         if (clock) {
           clock.origin = restartAt;
@@ -1119,6 +1146,13 @@ export class TrackerEngine {
     }
   }
 
+  /** A loop set, changed or ended while its track runs on its own clock: the track goes on from where it is. */
+  private followLoop(trackIndex: number, steps: number): void {
+    if (this.trackLengths[trackIndex] === steps) return;
+    this.trackLengths[trackIndex] = steps;
+    this.trackRows[trackIndex] %= steps;
+  }
+
   /** One step of a track on its own clock (GRV). */
   private processTrackStep(trackIndex: number, now: number): void {
     const clock = this.trackClocks[trackIndex];
@@ -1131,6 +1165,7 @@ export class TrackerEngine {
     const length = segment.length;
     if (this.trackStopped[trackIndex]) return;
     const pattern = projectController.getState().tracker.patterns[segment.patternIndex];
+    this.followLoop(trackIndex, trackSteps(pattern?.tracks[trackIndex]?.loop, length));
     const row = this.trackRows[trackIndex];
     if (duration === 0 || !pattern) {
       // A 00 row: no step, the track moves on.
@@ -1200,9 +1235,10 @@ export class TrackerEngine {
       const localStep = scheduledStep - segment.startStep;
       const pattern = projectController.getState().tracker.patterns[segment.patternIndex];
       const rmx = this.rmx;
-      const rmxStep = rmx
-        ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), segment.length, rmxLoopLength(rmx.mode))
-        : null;
+      const grabbed = (length: number) => (rmx
+        ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), length, rmxLoopLength(rmx.mode))
+        : null);
+      const rmxStep = grabbed(segment.length);
       const skippedSteps = scheduledStep - this.trackClockStep;
       if (this.trackSegmentStart === segment.startStep && this.trackClockStep >= 0 && skippedSteps > 0 && skippedSteps <= 1024) {
         // A late timer skipped steps (hiccup): move each track on by them, keeping HOPs and stops.
@@ -1210,18 +1246,28 @@ export class TrackerEngine {
         for (let skipped = 0; skipped < skippedSteps; skipped++) this.advanceTracks(segment.length, tracks);
         this.trackClockStep = scheduledStep;
       }
-      if (this.trackClockStep !== scheduledStep || this.trackSegmentStart !== segment.startStep) {
-        // PLAY, resume, a jump back or a new phrase: every track back on the shared position, and
-        // tracks on their own grooves start their clocks again from this step.
-        for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
-          this.trackRows[trackIndex] = localStep % segment.length;
-          this.trackPasses[trackIndex] = Math.floor(localStep / segment.length);
-          this.trackStopped[trackIndex] = false;
+      const restart = this.trackClockStep !== scheduledStep || this.trackSegmentStart !== segment.startStep;
+      for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+        const steps = trackSteps(pattern.tracks[trackIndex]?.loop, segment.length);
+        if (!restart && steps === this.trackLengths[trackIndex]) continue;
+        if (!restart && this.trackClocks[trackIndex]) {
+          this.followLoop(trackIndex, steps);
+          continue;
         }
+        // PLAY, resume, a jump back or a new phrase: every track back on the shared position. A loop set, changed
+        // or ended while playing puts its track where it would be had it been that way since the phrase began.
+        this.trackLengths[trackIndex] = steps;
+        this.trackRows[trackIndex] = localStep % steps;
+        this.trackPasses[trackIndex] = Math.floor(localStep / steps);
+        if (restart) this.trackStopped[trackIndex] = false;
+      }
+      if (restart) {
+        // Tracks on their own grooves start their clocks again from this step.
         this.restartTrackClocks(stepTime);
         this.trackSegmentStart = segment.startStep;
       }
       let trackMask = 0;
+      let rmxOnLoops = false;
       const songTracks: number[] = [];
       for (let trackIndex = 0; trackIndex < pattern.tracks.length; trackIndex++) {
         const track = pattern.tracks[trackIndex];
@@ -1233,7 +1279,11 @@ export class TrackerEngine {
           rmxStep !== null &&
           track.id >= (rmx.bus === 'B' ? 4 : 0) &&
           track.id <= (rmx.bus === 'A' ? 3 : 7);
-        const trackStep = inRmxRange ? rmxStep : this.trackRows[track.id];
+        // The DJFX LOOPER repeats what each track was playing: a looping track's own rows, not the phrase's.
+        const loops: boolean = inRmxRange && this.trackLengths[track.id] < segment.length;
+        const trackStep: number = !inRmxRange ? this.trackRows[track.id] : loops ? grabbed(this.trackLengths[track.id]) ?? rmxStep : rmxStep;
+        this.rmxTrackSteps[track.id] = trackStep;
+        if (loops) rmxOnLoops = true;
         // COND counts the track's own phrase loops (M8 alignment; it counted bars before).
         if (passesTrig(track.steps[trackStep]?.trig, this.trackPasses[track.id], this.fillActive)) trackMask |= 1 << track.id;
       }
@@ -1241,6 +1291,8 @@ export class TrackerEngine {
         this.scheduledRmxScope.stepIndex = rmxStep ?? localStep % segment.length;
         this.scheduledRmxScope.firstTrack = rmx.bus === 'B' ? 4 : 0;
         this.scheduledRmxScope.lastTrack = rmx.bus === 'A' ? 3 : 7;
+        if (rmxOnLoops) this.scheduledRmxScope.trackSteps = this.rmxTrackSteps;
+        else delete this.scheduledRmxScope.trackSteps;
         // T2c: tick modes re-fire the grabbed step inside each step (T3 flows from the grab).
         const hits = isRmxTickMode(rmx.mode) ? rmxHitTicks(rmx.mode, scheduledStep - rmx.anchor) : undefined;
         if (hits) {

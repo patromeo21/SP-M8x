@@ -12,7 +12,7 @@ import { condPercentToCha } from './condToCha';
 import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
 import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
-import { clampMtt } from '../tracker/timingGrid';
+import { clampMtt, trackSteps } from '../tracker/timingGrid';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -235,6 +235,8 @@ export interface Pattern {
 export interface PhraseTrack {
   id: number;
   steps: TrackerStepItem[];
+  /** LOOP (owner 2026-12-26): the track repeats its first `loop` steps whatever LEN is. Missing = the whole phrase. */
+  loop?: number;
 }
 
 export interface ProjectSettings {
@@ -319,6 +321,60 @@ function isPhraseLength(value: number): value is PhraseLength {
 
 function emptyStep(): TrackerStepItem {
   return { note: '---', instrumentId: null };
+}
+
+/**
+ * Commands that steer the track or the song from their row (HOP, GRV, GGR, RMX, SED, VT1-VT8, the DJ filter, the
+ * delay). They are not the hit's, so they stay when EUCLID takes a hit away or puts a new one there.
+ */
+const steersTrack = (code: unknown): boolean => isFlowCell(code) || isMixerCommand(code) || isSendCommand(code) || code === 'SED';
+
+/**
+ * A row without its hit (owner 2026-12-26, clean hits): MTT, VOL, slice, TBL and the hit's own FX go; commands that
+ * steer the track and TBX stay. COND, CHA and NTH say when a row plays, so they stay only while it still does
+ * something: one of those commands, or other pads' hits (`othersPlay`).
+ */
+function rowWithoutHit(step: TrackerStepItem, othersPlay = false): TrackerStepItem {
+  const row = emptyStep();
+  if (typeof step.tableId === 'number') row.tableId = step.tableId;
+  const stillPlays = othersPlay || row.tableId !== undefined || FX_LANES.some(({ code }) => steersTrack(step[code]));
+  if (stillPlays && step.trig) row.trig = step.trig;
+  for (const { code, value } of FX_LANES) {
+    const cell = step[code];
+    if (steersTrack(cell) || (stillPlays && (cell === 'CHA' || cell === 'NTH'))) Object.assign(row, { [code]: cell, [value]: step[value] });
+  }
+  return row;
+}
+
+/** What a stacked step's row shows: its first hit. */
+function rowOfHit(first: StepEvent): Pick<TrackerStepItem, 'note' | 'instrumentId' | 'velocity' | 'subTickOffset' | 'sliceIndex'> {
+  return {
+    note: first.note, instrumentId: first.instrumentId ?? first.padId, velocity: first.velocity,
+    subTickOffset: first.subTickOffset, sliceIndex: first.sliceIndex,
+  };
+}
+
+/** A step after EUCLID takes one pad off it. The hits left keep their own VOL, MTT and FX; the first names the row. */
+function withoutPad(step: TrackerStepItem, instrumentId: number): TrackerStepItem {
+  const stack = step.events ?? [];
+  // No stack: the pad's typed hit, or its own let-go (OFF).
+  if (stack.length === 0) return step.instrumentId === instrumentId ? rowWithoutHit(step) : step;
+  const left = stack.filter((event) => event.padId !== instrumentId);
+  if (left.length === stack.length) return step;
+  if (left.length === 0) return rowWithoutHit(step);
+  const first = left[0];
+  // The row's FX are its first hit's, so they stay with it or go with it.
+  if (first === stack[0]) return { ...step, events: left };
+  const row: TrackerStepItem = { ...rowWithoutHit(step, true), ...rowOfHit(first), events: left };
+  for (const { code, value } of FX_LANES) if (!row[code] && first[code]) Object.assign(row, { [code]: first[code], [value]: first[value] });
+  return row;
+}
+
+/** Sets or ends a track's loop; one as long as the phrase is no loop. */
+function writeLoop(track: PhraseTrack, steps: number | null, phraseLength: number): void {
+  if (steps !== null && (!Number.isInteger(steps) || steps < 1)) throw new Error('A loop must be a whole number of steps.');
+  if (steps === null || trackSteps(steps, phraseLength) === phraseLength) delete track.loop;
+  else track.loop = steps;
 }
 
 function createTracks(): PhraseTrack[] {
@@ -444,10 +500,14 @@ function migrateStep(value: unknown): TrackerStepItem {
   const fx3 = sanitizePunchInSlotCode(step.fx3);
   const fx3Value = sanitizeFxSlotValue(step.fx3Value, fx3);
   const { sampleId: _sampleId, ...rest } = step;
+  // A stack's row names its first hit. Until 2026-12-26 taking that pad off a stack left its name and VOL behind.
+  const first = (step.events as StepEvent[] | undefined)?.[0];
+  const misnamed = first !== undefined && instrumentId !== (first.instrumentId ?? first.padId);
   return {
     ...rest,
     note: step.note,
     instrumentId: instrumentId as number | null,
+    ...(misnamed ? rowOfHit(first) : {}),
     ...(fx1 !== undefined ? { fx: fx1 as string } : {}),
     ...(fx1Value !== undefined ? { fxValue: fx1Value } : {}),
     ...(fx2 !== undefined ? { fx2 } : {}),
@@ -748,6 +808,10 @@ function migrateProject(state: ProjectState): boolean {
       pattern.tracks.forEach((track, index) => {
         if (!track || track.id !== index || !Array.isArray(track.steps) || track.steps.length !== storedLength) {
           throw new Error('Invalid phrase track.');
+        }
+        if (track.loop !== undefined && (!Number.isInteger(track.loop) || track.loop < 1 || track.loop > 63)) {
+          delete track.loop;
+          changed = true;
         }
         track.steps.forEach((step, stepIdx) => {
           if ('sampleId' in (step ?? {})) throw new Error('Legacy sample ID in phrase track.');
@@ -2119,6 +2183,8 @@ class ProjectController {
         const current = track.steps[idx];
         const filteredEvents = current.events?.filter((ev) => ev.padId !== targetInstrumentId);
         const hasRemaining = Boolean(filteredEvents && filteredEvents.length > 0);
+        // With the stack's first pad gone the next one names the row (it kept the old pad's name and VOL).
+        const first = filteredEvents?.[0];
         if (rec.padId === null && current.instrumentId === targetInstrumentId && !hasRemaining) {
           track.steps[idx] = {
             ...current,
@@ -2132,6 +2198,7 @@ class ProjectController {
         } else if (filteredEvents?.length !== current.events?.length) {
           track.steps[idx] = {
             ...current,
+            ...(first && first !== current.events?.[0] ? rowOfHit(first) : {}),
             events: hasRemaining ? filteredEvents : undefined,
           };
         }
@@ -2163,8 +2230,10 @@ class ProjectController {
       events: step.events,
     }));
     const result = clearTrackScope(records, trackIndex);
-    if (result.clearedCount > 0) {
+    if (result.clearedCount > 0 || track.loop !== undefined) {
       track.steps = track.steps.map(() => emptyStep());
+      // An empty track starts over at the phrase's length: a loop left on would catch the next take.
+      delete track.loop;
       this.notify();
     }
     return result.clearedCount;
@@ -2497,63 +2566,87 @@ class ProjectController {
     );
   }
 
+  /**
+   * EUCLID's APPLY: one pad's hits on the steps from `start` on, as one undo step. Per pad (owner 2026-12-21): a
+   * wanted step that plays the pad already keeps its hit (VOL, MTT, flam); another pad's step becomes a stack when
+   * there is room, else it is left alone and counted in `full`; an unwanted step loses only this pad's hits.
+   * Clean hits (owner 2026-12-26): a new hit is C-4 at 7F with nothing left over from its row, and a removed hit
+   * takes its own FX along. `loop`: steps to repeat the track at, null to end its loop, or leave it out to keep it.
+   */
   public applyEuclideanPattern(
     patternIndex: number,
     trackIndex: number,
     hits: readonly boolean[],
     instrumentId: number,
     stackFor?: (stepIndex: number, step: TrackerStepItem) => { added: StepEvent; seed?: StepEvent } | null,
+    { start = 0, loop }: { start?: number; loop?: number | null } = {},
   ): { placed: number; full: number } {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
     const pattern = this.state.tracker.patterns[patternIndex];
-    if (hits.length > pattern.length || hits.some((hit) => typeof hit !== 'boolean')) {
+    if (!Number.isInteger(start) || start < 0 || start + hits.length > pattern.length || hits.some((hit) => typeof hit !== 'boolean')) {
       throw new Error('Euclidean pattern must contain no more steps than the active phrase.');
     }
     if (!Number.isInteger(instrumentId) || instrumentId < 0 || instrumentId > 63) {
       throw new Error('Invalid instrument ID for Euclidean pattern.');
     }
-    // Per pad (owner 2026-12-21): EUCLID only places and removes this pad's hits inside its STEPS;
-    // other pads on the track stay. A step that already holds this pad keeps its hit (and its VOL)
-    // when the pattern still wants it; a step holding another pad gets a stack when there is room.
     const playable = (note: string | undefined) => Boolean(note) && note !== '---' && note !== 'OFF';
-    const holdsPad = (step: TrackerStepItem) =>
-      (step.instrumentId === instrumentId && playable(step.note)) || Boolean(step.events?.some((event) => event.padId === instrumentId));
-    const kept = new Map<number, TrackerStepItem>();
-    track.steps.forEach((step, index) => {
-      if (index >= hits.length || (hits[index] && holdsPad(step))) kept.set(index, step);
-    });
-    const padId = instrumentIdToPadId(instrumentId);
-    if (padId) this.removePadSteps(patternIndex, padId, trackIndex);
-    kept.forEach((step, index) => { track.steps[index] = step; });
+    const playsPad = (step: TrackerStepItem) => (step.events?.length
+      ? step.events.some((event) => event.padId === instrumentId)
+      : step.instrumentId === instrumentId && playable(step.note));
+    if (loop !== undefined) writeLoop(track, loop, pattern.length);
     let placed = 0;
     let full = 0;
-    for (let index = 0; index < hits.length; index++) {
-      const previous = track.steps[index];
-      if (!hits[index] || holdsPad(previous)) continue;
-      const empty = !playable(previous.note) && !previous.events?.length;
-      if (empty) {
-        track.steps[index] = {
-          ...previous,
-          note: 'C-4',
-          instrumentId,
-          velocity: previous.velocity ?? 127,
-          events: undefined,
-        };
-        placed++;
-        continue;
+    hits.forEach((wanted, at) => {
+      const index = start + at;
+      const step = track.steps[index];
+      if (!wanted) {
+        track.steps[index] = withoutPad(step, instrumentId);
+        return;
       }
-      const room = (previous.events?.length ?? 1) < MAX_RECORDED_EVENTS_PER_STEP;
-      const stack = room ? stackFor?.(index, previous) : null;
-      if (stack) {
-        track.steps[index] = this.stackHit(previous, stack.added, stack.seed);
+      if (playsPad(step)) return;
+      if (!step.events?.length && !playable(step.note)) {
+        track.steps[index] = { ...rowWithoutHit(step), note: 'C-4', instrumentId, velocity: 127 };
         placed++;
-      } else {
+        return;
+      }
+      const stack = (step.events?.length ?? 1) < MAX_RECORDED_EVENTS_PER_STEP ? stackFor?.(index, step) : null;
+      if (!stack) {
         full++;
+        return;
       }
-    }
+      track.steps[index] = this.stackHit(step, stack.added, stack.seed);
+      placed++;
+    });
     this.notify();
     return { placed, full };
+  }
+
+  /** LOOP: the track repeats its first `steps` steps, or plays the whole phrase again with null (the END key). */
+  public setTrackLoop(patternIndex: number, trackIndex: number, steps: number | null): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    writeLoop(track, steps, this.state.tracker.patterns[patternIndex].length);
+    this.notify();
+  }
+
+  /**
+   * A drag in the nudge lane: one MTT for a step's hit, or for the stacked hits (`events`, 0 = the first) that sit
+   * together there. One undo step.
+   */
+  public setHitMtt(patternIndex: number, stepIndex: number, trackIndex: number, events: readonly number[], mtt: number): void {
+    this.assertWritable();
+    const track = this.getTrack(patternIndex, trackIndex);
+    this.validateStepIndex(patternIndex, stepIndex);
+    const step = track.steps[stepIndex];
+    const subTickOffset = clampMtt(mtt);
+    track.steps[stepIndex] = {
+      ...step,
+      // The first hit's MTT is also the row's.
+      ...(events.includes(0) ? { subTickOffset } : {}),
+      ...(step.events ? { events: step.events.map((event, index) => (events.includes(index) ? { ...event, subTickOffset } : event)) } : {}),
+    };
+    this.notify();
   }
 
   public recordRelease(

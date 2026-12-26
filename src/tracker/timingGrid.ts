@@ -46,6 +46,14 @@ export const MTT_LATEST = 127;
 const OLD_MTT_EARLIEST = -48;
 const OLD_MTT_LATEST = 47;
 
+/**
+ * LOOP (owner 2026-12-26): how many steps a track plays before it repeats. Its own length while that is shorter
+ * than the phrase, else the phrase's (so a phrase shortened under a loop just plays through).
+ */
+export function trackSteps(loop: number | undefined, phraseLength: number): number {
+  return loop !== undefined && Number.isInteger(loop) && loop >= 1 && loop < phraseLength ? loop : phraseLength;
+}
+
 /** A saved MTT value, whole and in range (anything else is 00). */
 export function clampMtt(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;

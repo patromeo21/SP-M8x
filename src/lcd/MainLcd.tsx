@@ -12,6 +12,8 @@ import { projectController } from '../project/projectController';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import type { PadSlot } from '../sampler/usePadBank';
 import { getDisplaySubtick } from '../tracker/subtickReadout';
+import { trackSteps } from '../tracker/timingGrid';
+import { trackerEngine } from '../tracker/trackerEngine';
 import { dbHeight, formatDb, peakLevel, toDb } from './lcdMath';
 import { ReliefStore } from './reliefStore';
 import { NOTICE_MS, noticeStays, padReadout, type PadReadout } from './lcdReadout';
@@ -275,7 +277,11 @@ export function MainLcd(props: MainLcdProps) {
       drawSmall(screen, 504, 156, `PEAK ${formatDb(peak)} DB`, C.label, 1, true);
       drawSwitch(screen, view.current.knob);
 
-      drawFoot(at, page, pattern?.length ?? 16, (index) => {
+      // A looping track (LOOP) lights its own steps, on its own row, and none past the loop.
+      const phraseLength = pattern?.length ?? 16;
+      const length = trackSteps(pattern?.tracks[track]?.loop, phraseLength);
+      const own = length < phraseLength ? (trackerEngine.heardRow(track) ?? at) % length : at;
+      drawFoot(own, Math.floor(own / 16) * 16, length, (index) => {
         const item = steps?.[index];
         return item && instrumentIdToPadId(item.instrumentId) !== null ? (item.velocity ?? 127) / 127 : null;
       }, `${playing ? `T${meterTrack + 1}` : padId} ${formatDb(level)}`);
@@ -365,6 +371,8 @@ export function MainLcd(props: MainLcdProps) {
       drawFoot(at, page, pattern?.length ?? 16, (index) => {
         let loud: number | null = null;
         pattern?.tracks.forEach((item, track) => {
+          // Hits past a track's loop are not heard.
+          if (index >= trackSteps(item.loop, pattern.length)) return;
           const hit = item.steps[index];
           if (hit && instrumentIdToPadId(hit.instrumentId) !== null) loud = Math.max(loud ?? 0, ((hit.velocity ?? 127) / 127) * (volumes?.[track] ?? 1));
         });

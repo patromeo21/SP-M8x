@@ -10,6 +10,8 @@ interface CursorPlace { row: string; column: number; part: number }
 interface CursorBox { left: number; right: number; top: number; height: number }
 
 const INST_COLUMN = 5;
+/** Where the cursor goes for a step picked in the nudge lane. */
+export const MTT_COLUMN = 1;
 const PARTS = '.drag-pick, .nudge-value, button:not([hidden])';
 
 const partsOf = (cell: Element): Element[] => {
@@ -33,8 +35,11 @@ function textRect(part: Element): { left: number; right: number } | null {
   return right > left ? { left, right } : null;
 }
 
-/** `focusedRow`: the step picked by other means (a take, a pad); `view`: which rows are on screen (page, open stack). */
-export function usePhraseCursor(enabled: boolean, focusedRow: number | null, view: string) {
+/**
+ * `focusedRow`: the step picked by other means (a take, a pad, the nudge lane) and `focusedColumn` its cell; `view`:
+ * which rows are on screen (page, open stack).
+ */
+export function usePhraseCursor(enabled: boolean, focusedRow: number | null, view: string, focusedColumn = INST_COLUMN) {
   const grid = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CursorPlace | null>(null);
   const [box, setBox] = useState<CursorBox | null>(null);
@@ -55,8 +60,8 @@ export function usePhraseCursor(enabled: boolean, focusedRow: number | null, vie
 
   useEffect(() => {
     if (focusedRow === null) return;
-    setPlace((now) => (now && now.row.split('.')[0] === String(focusedRow) ? now : { row: String(focusedRow), column: INST_COLUMN, part: 0 }));
-  }, [focusedRow]);
+    setPlace((now) => (now && now.row.split('.')[0] === String(focusedRow) ? now : { row: String(focusedRow), column: focusedColumn, part: 0 }));
+  }, [focusedRow, focusedColumn]);
 
   useEffect(() => {
     const element = grid.current;

@@ -60,6 +60,8 @@ export interface RmxScope {
   stepIndex: number;
   firstTrack: number;
   lastTrack: number;
+  /** Each track's own grabbed row, given when a track in the range loops at its own length (LOOP). */
+  trackSteps?: readonly number[];
   /** T2c tick modes: ticks (0-7) where the grabbed step re-fires in this step; unset = once on the step. */
   hitTicks?: readonly number[];
   /** Seconds of fade on the previous repeat when each hit cuts it (same index as hitTicks). */
@@ -847,7 +849,7 @@ export class TrackerBridge {
 
       const inRmxRange =
         rmxScope !== undefined && track.id >= rmxScope.firstTrack && track.id <= rmxScope.lastTrack;
-      const effectiveStepIdx = inRmxRange ? rmxScope.stepIndex : trackRows?.[track.id] ?? stepIndex;
+      const effectiveStepIdx = inRmxRange ? rmxScope.trackSteps?.[track.id] ?? rmxScope.stepIndex : trackRows?.[track.id] ?? stepIndex;
       const trackPass = trackPasses?.[track.id] ?? pass;
       const steps = track.steps;
       if (!steps || steps.length === 0) continue;

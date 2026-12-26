@@ -85,6 +85,23 @@ export function quantizeRecordPosition(
   return { step: row, subTickOffset: offset };
 }
 
+/** A multiple of every grid, so a snap near step 0 has room on both sides. */
+const CLEAR = 64;
+
+/**
+ * A hit on a looping track (LOOP, owner 2026-12-26): it snaps to the grid of the phrase, the one you hear, and the
+ * loop's own row moves with it. A loop of 7 meets a different beat each time round, so its rows are no grid.
+ */
+export function quantizeLoopPosition(
+  row: number, mtt: number, loop: { songStep: number; length: number }, grid: RecQuant,
+  rowUnits: readonly [number, number, number] = STRAIGHT_ROWS,
+): { step: number; subTickOffset: number } {
+  const from = (loop.songStep % CLEAR) + CLEAR;
+  const snapped = quantizeRecordPosition(from, mtt, CLEAR * 4, grid, rowUnits);
+  const step = row + snapped.step - from;
+  return { step: ((step % loop.length) + loop.length) % loop.length, subTickOffset: snapped.subTickOffset };
+}
+
 /**
  * Stage 6 step 5d (owner 2026-12-15): how close (in MTT) a recorded hit must be to the same pad's hit
  * on that step to replace it. With a grid on, hits snap, so only the same grid point replaces (0);

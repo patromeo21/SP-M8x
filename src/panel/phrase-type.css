@@ -157,19 +157,24 @@
 .fx-panel .phr-title .phr-pages button:disabled { color: var(--ph-empty); }
 .fx-panel .phr-title .phr-follow { font-family: 'SPM8x Big Solid', monospace; font-size: 10px; padding: 0 9px; color: var(--ph-step); }
 .fx-panel .phr-title .phr-follow.on { color: #050506; background: var(--ph-early); }
-/* The nudge lane. */
+/* The nudge lane. Zoomed in (owner 2026-12-26) it is about twice as high, with blocks big enough to take hold of. */
 .fx-panel .nudge-lane { display: flex; align-items: stretch; height: 29px; border-top: 1px solid #282a36; }
 .fx-panel .nudge-lane > button { flex: none; width: 34px; padding: 0; background: transparent; border: 0; font: 400 20px/1 'SPM8x Big Solid', monospace; color: var(--ph-cursor); }
 .fx-panel .nudge-lane > button:disabled { color: var(--ph-empty); }
-.fx-panel .nl-view { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.fx-panel .nudge-lane > .nl-zoom { width: 44px; border-left: 1px solid #050506; background: #1d1e27; font-size: 10px; color: var(--ph-text); }
+.fx-panel .nudge-lane.is-zoomed { height: 62px; }
+.fx-panel .nl-view { position: relative; flex: 1; min-width: 0; overflow: hidden; touch-action: none; cursor: pointer; }
 .fx-panel .nl-step { position: absolute; top: 0; bottom: 0; padding: 1px 0 0 3px; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-step); }
 .fx-panel .nl-step.is-beat { color: var(--ph-text); }
-.fx-panel .nl-step.is-side { background: #15161c; color: var(--ph-empty); }
+.fx-panel .nl-step:is(.is-side, .is-past) { background: #15161c; color: var(--ph-empty); }
+.fx-panel .nl-step.is-at { background: #22202f; }
 .fx-panel .nl-step.is-now { background: #343148; }
-.fx-panel .nl-track { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; }
+.fx-panel .nl-track { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; pointer-events: none; }
+.fx-panel .is-zoomed .nl-track { height: 49px; }
 .fx-panel .nl-track svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .fx-panel .nl-track path { fill: none; vector-effect: non-scaling-stroke; stroke: #282a36; }
 .fx-panel .nl-track path.nl-tick { stroke: #44475a; }
+.fx-panel .is-zoomed .nl-track :is(path.nl-line, path.nl-beat) { stroke-width: 2px; }
 .fx-panel .nl-track path.nl-line { stroke: #44475a; }
 .fx-panel .nl-track path.nl-beat { stroke: var(--ph-title); }
 .fx-panel .nl-hit { --tone: var(--ph-text); }
@@ -177,19 +182,26 @@
 .fx-panel .nl-hit.late { --tone: var(--ph-late); }
 .fx-panel .nl-hit.is-side { opacity: .45; }
 .fx-panel .nl-hit b { position: absolute; bottom: 2px; width: 6px; height: 14px; background: repeating-linear-gradient(0deg, var(--tone) 0 3px, transparent 3px 4px); }
+.fx-panel .nl-home { position: absolute; bottom: 2px; width: 6px; height: 14px; box-shadow: inset 0 0 0 1px var(--ph-step); }
 .fx-panel .nl-tail { position: absolute; bottom: 8px; height: 2px; background: var(--tone); }
-.fx-panel .has-preview .nl-hit b { height: 6px; }
+.fx-panel .has-preview .nl-hit :is(b, .nl-home) { height: 6px; }
 .fx-panel .has-preview .nl-tail { bottom: 4px; }
+.fx-panel .is-zoomed .nl-hit :is(b, .nl-home) { width: 10px; height: 26px; }
+.fx-panel .is-zoomed .nl-tail { bottom: 14px; }
+.fx-panel .is-zoomed .nl-hit.is-live b { box-shadow: 0 0 0 2px var(--ph-cursor); }
+.fx-panel .nl-hit em { position: absolute; top: 10px; margin-left: 14px; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--tone); white-space: pre; }
+.fx-panel .nl-hit em.is-left { margin-left: -4px; transform: translateX(-100%); }
+.fx-panel .nl-loop-end { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ph-late); pointer-events: none; }
 .fx-panel .nl-preview { position: absolute; top: 0; width: 10px; height: 10px; background: var(--ph-cursor); }
 .fx-panel .nl-preview.is-side { opacity: .4; }
-/* Bottom line: the phrase tools, or EUCLID's controls over the last rows. */
-.fx-panel .phr-full .phr-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 26px; padding: 0 8px; border-top: 1px solid #44475a; color: var(--ph-title); font: 400 10px/1 'SPM8x Big Solid', monospace; }
+/* Bottom line: a bank (EDIT, EUCLID) with the tab's keys beside it and the message at the right. */
+.fx-panel .phr-full .phr-foot { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 8px; border-top: 1px solid #44475a; color: var(--ph-title); font: 400 10px/1 'SPM8x Big Solid', monospace; }
 .fx-panel .phr-full .phr-tools { display: flex; align-items: center; gap: 6px; height: 100%; }
 .fx-panel .phr-full .phr-tools button { height: 100%; padding: 0 9px; border: 0; background: #1d1e27; color: var(--ph-text); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
 .fx-panel .phr-full .phr-tools button b { font-weight: 400; color: var(--ph-inst); }
 .fx-panel .phr-full .phr-tools button.on { background: var(--ph-inst); color: #050506; }
-.fx-panel .phr-full .phr-foot-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; font: 600 15px/1.2 'Barlow Condensed', sans-serif; color: var(--ph-step); }
-.fx-panel .euclid-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr 92px 72px; gap: 8px; padding: 8px; background: #050506; border-top: 2px solid var(--ph-title); }
+.fx-panel .phr-full .phr-foot-msg { margin-left: auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; font: 600 15px/1.2 'Barlow Condensed', sans-serif; color: var(--ph-step); }
+.fx-panel .euclid-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: 194px 1fr 1fr 1fr 162px 84px; gap: 8px; padding: 8px; background: #050506; border-top: 2px solid var(--ph-title); }
 .fx-panel .euclid-panel button { min-height: 48px; padding: 0; border: 0; border-radius: 3px; background: #1d1e27; color: var(--ph-cursor); font: 400 20px/1 'SPM8x Big Solid', monospace; }
 .fx-panel .euclid-panel button:disabled { color: var(--ph-empty); }
 .fx-panel .euclid-slide { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 3px; min-width: 0; }
@@ -203,30 +215,37 @@
 .fx-panel .euclid-pad .euclid-value span { grid-column: 1 / 3; }
 .fx-panel .euclid-pad .euclid-value b { margin: 0; font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-inst); }
 .fx-panel .euclid-pad .euclid-value em { align-self: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 14px/1 'Barlow Condensed', sans-serif; color: var(--ph-text); }
+.fx-panel .euclid-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; min-width: 0; }
+.fx-panel .euclid-panel .euclid-targets button { font-size: 10px; color: var(--ph-step); }
+.fx-panel .euclid-panel .euclid-targets button.on { background: var(--ph-title); color: #050506; }
 .fx-panel .euclid-panel .euclid-key { font-size: 10px; color: var(--ph-text); }
 .fx-panel .euclid-panel .euclid-key.is-apply { background: var(--ph-early); color: #050506; }
+.fx-panel .euclid-panel .euclid-key.is-apply:disabled { background: #1d1e27; color: var(--ph-step); }
 @media (orientation: portrait) {
   .fx-panel .euclid-panel { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .fx-panel .euclid-panel > .euclid-slide { grid-column: span 2; }
-  .fx-panel .euclid-panel > .euclid-pad { grid-column: span 4; }
-  .fx-panel .euclid-panel > .euclid-key { order: 1; }
+  .fx-panel .euclid-panel > * { grid-column: span 2; order: 1; }
   .fx-panel .euclid-panel > .euclid-slide:not(.euclid-pad) { order: 2; }
   .fx-panel .nudge-lane { height: 42px; }
+  .fx-panel .nudge-lane.is-zoomed { height: 70px; }
   .fx-panel .nl-track { height: 26px; }
+  .fx-panel .is-zoomed .nl-track { height: 57px; }
   .fx-panel :is(.phr-field, .phr-title select, .phr-title button) { height: 34px; }
-  .fx-panel .phr-full .phr-foot { height: 36px; }
+  .fx-panel .phr-full .phr-foot { height: 40px; }
 }
 
-/* ===== CSS step 4k (owner 2026-12-25) ===== */
-/* Upright: the tool line is a bank, and EUCLID takes its own place, so every step stays in view. */
+/* ===== CSS step 4k (owner 2026-12-25; both orientations 2026-12-26) ===== */
+/* The tool line is a bank. Upright, EUCLID takes its own place, so every step stays in view; in landscape it lies
+   over the last rows, which scroll clear of it. */
 .fx-panel .phr-full .phr-bank { flex: none; display: flex; height: 100%; }
 .fx-panel .phr-full .phr-bank button { height: 100%; padding: 0 12px; border: 0; background: #15161c; color: var(--ph-step); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
 .fx-panel .phr-full .phr-bank button.on { background: var(--ph-title); color: #050506; }
-.fx-panel .phr-full .phr-bank button:disabled { color: var(--ph-empty); }
+.fx-panel .phr-full .euclid-panel { bottom: 34px; }
+/* CLR ONLY's pads slide sideways when there are more than fit. */
+.fx-panel .phr-full .phr-pick { flex: 0 1 auto; min-width: 0; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+.fx-panel .phr-full .phr-pick > * { flex: none; }
+/* LOOP: the track's own length, and the way out of it. The steps past it are silent. */
+.fx-panel .phr-full .phr-foot .phr-loop { flex: none; height: 100%; padding: 0 12px; border: 0; background: var(--ph-late); color: #050506; font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
+.phrase-row.is-past-loop { opacity: .4; }
 @media (orientation: portrait) {
-  .fx-panel .phr-full .euclid-panel { position: relative; flex: none; }
-  .fx-panel .phr-full .euclid-panel > .euclid-key:last-child { display: none; }
-  .fx-panel .phr-full .euclid-panel > .euclid-key.is-apply { grid-column: span 2; }
-  .fx-panel .phr-full .phr-foot { justify-content: flex-start; height: 40px; }
-  .fx-panel .phr-full .phr-foot-msg { margin-left: auto; }
+  .fx-panel .phr-full .euclid-panel { position: relative; bottom: auto; flex: none; }
 }
