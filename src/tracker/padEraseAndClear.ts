@@ -366,7 +366,7 @@ export function erasePadAtStepAndSubtick(
       erasedSteps++;
     }
 
-    // Shared step/track FX (fx, fx1, fx2, fx3, fxValue, fx2Value, fx3Value) are preserved intentionally.
+    // Shared step/track FX (fx, fx1, fx2, fx3, fxValue, fx2Value, fx3Value) are left to the project controller, which takes the hit's own along.
     return syncTopLevelFromEvents(step, remainingEvents);
   });
 

@@ -245,3 +245,20 @@ test('X on a stack and CLR HITS take the removed hit\'s FX along; the hit that s
   assert.deepEqual(cells(track().steps[1]), EMPTY);
   assert.deepEqual(cells(track().steps[2]), { ...EMPTY, fx2: 'HOP', fx2Value: 0 });
 });
+
+test('live ERASE takes the hit\'s own FX along, on a plain step and on a stack', () => {
+  blank(16);
+  pc.updateStep(0, 0, { note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, fx2: 'HOP', fx2Value: 0 }, 0);
+  pc.updateStep(0, 1, { note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, events: [event(HAT, { fx: 'BND', fxValue: 5 }), event(KICK, { velocity: 101, fx: 'RET', fxValue: 3 })] }, 0);
+  pc.updateStep(0, 2, structuredClone(track().steps[1]), 0);
+  const hold = (pad) => { pc.setLiveEraseHold(true, pad); pc.setLiveErasePadHold(true, pad); };
+  hold('B6');
+  for (const step of [0, 1]) assert.equal(pc.erasePadAtStep(0, step, 'B6', undefined, 0), true);
+  assert.deepEqual(cells(track().steps[0]), { ...EMPTY, fx2: 'HOP', fx2Value: 0 });
+  const next = track().steps[1];
+  assert.deepEqual([next.instrumentId, next.velocity, next.fx, next.fxValue, next.events.length], [KICK, 101, 'RET', 3, 1]);
+  hold('B5');
+  assert.equal(pc.erasePadAtStep(0, 2, 'B5', undefined, 0), true);
+  assert.deepEqual([track().steps[2].instrumentId, track().steps[2].fx], [HAT, 'BND']);
+  pc.setLiveEraseHold(false);
+});

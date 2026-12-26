@@ -381,5 +381,5 @@ Smoke test at the end: groove feel, MTT nudges, loop wraps, takes, captures.
   - EUCLID left the main view (its place stays empty). The small phrase has an EUCLID key: pad, STEPS, HITS, ROT, PHRASE / LOOP, APPLY and the message line, under the rows (landscape) or in their place (upright, 170 px). No PAGE there (no pages) and no yellow preview (no step lane): the full view has both. Its keys stand two wide upright.
   - EFFECTS stay behind HOLD · FX all the time (hold = show, slide = keep); the space stays empty until the UI is organized.
   - X on a stack, CLR ONLY, CLR HITS and deleting a pad take the hit's own FX along; the hit that stays keeps its own. Typing a second pad right after a reload loads the audio first and stacks.
-  - Found, not changed: live ERASE still leaves a removed hit's FX on the row.
+  - Live ERASE follows the same rule (owner's yes, 2026-12-26).
 - APPLY while the beat plays: comes with POCKET. Open: heard at once or from the next bar; while recording, ABORT also takes the APPLY away (found 2026-12-26), so off while recording is proposed. Engine check: 200 beats, APPLY at random moments, only steps within 0.25 s of it can still play the old pattern.

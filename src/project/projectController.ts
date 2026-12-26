@@ -2107,24 +2107,10 @@ class ProjectController {
     };
     if (!res.didErase) return false;
 
-    const updatedRecord = res.steps[0];
-    const remainingEvents = updatedRecord.events ? [...updatedRecord.events] : undefined;
-    const stillHasEvents = Boolean(remainingEvents && remainingEvents.length > 0);
-    const firstEvent = stillHasEvents ? remainingEvents![0] : undefined;
-    const synced = this.syncRecordedSliceCommand(step, step.events?.[0], firstEvent);
-    track.steps[stepIndex] = {
-      ...synced,
-      note: firstEvent ? firstEvent.note : updatedRecord.note ?? '---',
-      instrumentId: firstEvent
-        ? typeof firstEvent.instrumentId === 'number'
-          ? firstEvent.instrumentId
-          : firstEvent.padId
-        : null,
-      subTickOffset: firstEvent ? firstEvent.subTickOffset : 0,
-      velocity: firstEvent ? firstEvent.velocity : undefined,
-      sliceIndex: firstEvent?.sliceIndex ?? (firstEvent && firstEvent === step.events?.[0] ? step.sliceIndex : undefined),
-      events: stillHasEvents ? remainingEvents : undefined,
-    };
+    // Clean hits (owner 2026-12-26): the erased hit takes its own FX along; a hit that stays keeps its own.
+    const left = [...(res.steps[0].events ?? [])];
+    track.steps[stepIndex] = left.length === 0 ? rowWithoutHit(step)
+      : left[0] === step.events?.[0] ? { ...step, events: left } : rowForNext(step, left);
     this.notify();
     return true;
   }
