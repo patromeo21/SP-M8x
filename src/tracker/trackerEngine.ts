@@ -3,6 +3,7 @@ import { audioEngine } from '../audio/audioEngine';
 import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode, RMX_TICKS_PER_STEP, type FxBus, type RmxMode } from '../fx/fxEngine';
 import { projectController } from '../project/projectController';
 import type { ConditionalTrig } from './stepTypes';
+import type { PassStart } from './lanePass';
 import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
 import { feelBpm } from './halfTime';
 import { feelOffset, leanPush, leastPull, pullAt, pullRange, POCKET_GUARD, POCKET_MOST, type Pocket } from './pocket';
@@ -156,12 +157,15 @@ interface StepCheckpoint {
   pockets: (Pocket | null | undefined)[];
 }
 
+/** The start of one pass of a track, kept until the next ones are heard. */
+interface NotedPass { time: number; key: string; restarts: number; start: PassStart }
+
 /** Two times closer than this are the same moment. */
 const SAME_MOMENT = 1e-6;
 
 const HISTORY_SIZE = 16;
 
-function passesTrig(trig: ConditionalTrig | undefined, cycle: number, fillActive: boolean): boolean {
+export function passesTrig(trig: ConditionalTrig | undefined, cycle: number, fillActive: boolean): boolean {
   if (!trig) return true;
   if (trig.fillOnly && !fillActive) return false;
   const condition = trig.cycleCondition;
@@ -305,6 +309,11 @@ export class TrackerEngine {
   private readonly barEdits = new Map<string, () => void>();
   private readonly displayedRows: number[] = Array(TRACK_COUNT).fill(-1);
   private readonly trackRowListeners = new Set<(rows: readonly number[]) => void>();
+  /** Per track, the passes planned or heard last (the nudge lane shows the one heard), and the RMX restarts so far. */
+  private readonly notedPasses: NotedPass[][] = Array.from({ length: TRACK_COUNT }, () => []);
+  private readonly trackRestarts: number[] = Array(TRACK_COUNT).fill(0);
+  private readonly shownPasses: (PassStart | null)[] = Array(TRACK_COUNT).fill(null);
+  private readonly passListeners = new Set<() => void>();
 
   constructor(bpm = 120) {
     this.bpm = bpm;
@@ -600,6 +609,7 @@ export class TrackerEngine {
     if (this.fillActive === active) return;
     this.fillActive = active;
     this.planAgain();
+    this.passListeners.forEach((listener) => listener());
   }
 
   public setBpm(bpm: number): void {
@@ -949,6 +959,14 @@ export class TrackerEngine {
       this.lastDisplayedSubtick = displaySubtick;
       this.onPosition?.(displayStep, displaySubtick);
     }
+    let passesChanged = false;
+    for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+      const heard = this.notedPasses[trackIndex].filter((noted) => noted.time <= now).at(-1)?.start ?? null;
+      if (heard === this.shownPasses[trackIndex]) continue;
+      this.shownPasses[trackIndex] = heard;
+      passesChanged = true;
+    }
+    if (passesChanged) this.passListeners.forEach((listener) => listener());
     // Each track's own row (GRV drift, HOP, RMX), for the cursor of the track on screen.
     if (this.trackRowListeners.size === 0) return;
     let rowsChanged = false;
@@ -1099,6 +1117,12 @@ export class TrackerEngine {
       this.trackStopped[trackIndex] = back.stopped[trackIndex];
       this.trackClocks[trackIndex] = back.clocks[trackIndex];
     }
+    for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+      // Passes that begin again are noted again.
+      const kept = this.notedPasses[trackIndex].filter((noted) => noted.time < back.time - SAME_MOMENT);
+      this.notedPasses[trackIndex] = kept;
+      this.trackRestarts[trackIndex] = kept.at(-1)?.restarts ?? 0;
+    }
     this.trackClockStep = back.clockStep;
     this.trackSegmentStart = back.segmentStart;
     this.currentSegment = back.segment;
@@ -1122,6 +1146,7 @@ export class TrackerEngine {
       const clock = this.trackClocks[trackIndex];
       const age = this.heldClockAges[trackIndex];
       if (clock && age !== null) clock.origin = to - this.positionsToSeconds(age);
+      for (const noted of this.notedPasses[trackIndex]) noted.time += to - from;
       const history = this.trackHistory[trackIndex];
       for (let index = 0; index < HISTORY_SIZE; index++) {
         // Rows planned but not heard are planned again.
@@ -1216,12 +1241,57 @@ export class TrackerEngine {
     return () => { this.trackRowListeners.delete(listener); };
   }
 
+  /** The start of the pass each track is heard in (null before PLAY), for the nudge lane; a stable object per pass. */
+  public heardPass(trackIndex: number): PassStart | null {
+    return this.shownPasses[trackIndex];
+  }
+
+  public get isFillActive(): boolean {
+    return this.fillActive;
+  }
+
+  /** Called when a track starts another pass, as heard, and when FILL is pressed or let go. */
+  public subscribePasses(listener: () => void): () => void {
+    this.passListeners.add(listener);
+    return () => { this.passListeners.delete(listener); };
+  }
+
+  /** Notes the pass a track is about to begin at `time`, once; `step` = the song step to come. */
+  private notePass(trackIndex: number, time: number, step: number, firstPlayed = false): void {
+    const segment = this.currentSegment;
+    if (!segment) return;
+    const restarts = this.trackRestarts[trackIndex];
+    const key = `${segment.startStep} ${this.trackPasses[trackIndex]} ${restarts}`;
+    const noted = this.notedPasses[trackIndex];
+    if (noted.at(-1)?.key === key) return;
+    const zero = this.stepTime(step);
+    const units = (at: number) => Math.round((((at - zero) * this.bpm * POSITIONS_PER_BAR) / (4 * 60)) * 1e6) / 1e6;
+    noted.push({
+      time, key, restarts,
+      start: {
+        patternIndex: segment.patternIndex, step: step - segment.startStep, grooveStep: step,
+        rows: [...this.trackRows], passes: [...this.trackPasses], stopped: [...this.trackStopped],
+        groove: { id: this.grooveId, rows: this.grooveRows, fromCommand: this.grooveFromCommand },
+        clocks: this.trackClocks.map((clock) => (clock ? {
+          id: clock.grooveId, rows: clock.positions.map((length) => length / POSITIONS_PER_TICK), origin: units(clock.origin), count: clock.nextCount,
+        } : null)),
+        play: units(this.transportStart),
+        firstPlayed,
+      },
+    });
+    if (noted.length > 4) noted.shift();
+  }
+
   public isTrackOnOwnGroove(trackIndex: number): boolean {
     return Boolean(this.trackClocks[trackIndex]);
   }
 
   private clearTrackRhythm(): void {
     this.trackClocks.fill(null);
+    this.trackRestarts.fill(0);
+    this.notedPasses.forEach((noted) => { noted.length = 0; });
+    this.shownPasses.fill(null);
+    this.passListeners.forEach((listener) => listener());
     for (const history of this.trackHistory) {
       history.head = 0;
       history.size = 0;
@@ -1265,6 +1335,7 @@ export class TrackerEngine {
       const last = remix.x === 0 ? remix.track - 1 : Math.min(remix.track - 1, remix.x - 1);
       for (let target = 0; target <= last; target++) {
         this.trackRows[target] = remix.y % (this.trackLengths[target] || length);
+        this.trackRestarts[target]++;
         const clock = this.trackClocks[target];
         if (clock) {
           clock.origin = restartAt;
@@ -1347,6 +1418,7 @@ export class TrackerEngine {
     let clock = this.trackClocks[trackIndex];
     const segment = this.currentSegment;
     if (!clock) return;
+    if (!this.trackStopped[trackIndex]) this.notePass(trackIndex, this.clockTime(clock, clock.nextCount), this.nextStep);
     let count = clock.nextCount++;
     if (!segment) return;
     const time = this.clockTime(clock, count);
@@ -1487,7 +1559,11 @@ export class TrackerEngine {
         // phrase starts again. A track without SWING keeps its GRV, as on the M8.
         const comesBack = this.trackClocks[trackIndex] !== null && pattern.tracks[trackIndex]?.pocket?.swing !== undefined
           && localStep % steps === 0;
-        if (comesBack) this.trackClocks[trackIndex] = null;
+        if (comesBack) {
+          this.trackClocks[trackIndex] = null;
+          // Its pass is cut short: the one that starts here is another, whatever its number.
+          this.trackRestarts[trackIndex]++;
+        }
         if (!restart && !comesBack && steps === this.trackLengths[trackIndex]) continue;
         if (!restart && this.trackClocks[trackIndex]) {
           this.followLoop(trackIndex, steps);
@@ -1510,6 +1586,9 @@ export class TrackerEngine {
         // Tracks on their own grooves start their clocks again from this step.
         this.restartTrackClocks(stepTime);
         this.trackSegmentStart = segment.startStep;
+      }
+      for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
+        if (!this.trackClocks[trackIndex] && !this.trackStopped[trackIndex]) this.notePass(trackIndex, stepTime, scheduledStep, (alreadyPlayed & (1 << trackIndex)) !== 0);
       }
       let trackMask = 0;
       let rmxOnLoops = false;
@@ -1560,7 +1639,13 @@ export class TrackerEngine {
       }
       for (const [trackIndex, id] of grooves?.tracks ?? []) {
         // From this row on the track runs groove `id` on its own clock, which plays the row itself.
-        this.trackClocks[trackIndex] = this.makeTrackClock(id, stepTime);
+        const clock = this.makeTrackClock(id, stepTime);
+        this.trackClocks[trackIndex] = clock;
+        if (alreadyPlayed & (1 << trackIndex)) {
+          // This row was heard on the clock that just ended: the new one goes on from the next.
+          clock.nextCount = 1;
+          this.advanceTrack(trackIndex, segment.length);
+        }
         trackMask &= ~(1 << trackIndex);
         songTracks.splice(songTracks.indexOf(trackIndex), 1);
       }

@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'react';
 import { DoubleTap } from '../components/dragEngine';
 
-export function LcdSlide({ group, label, value, min, max, neutral, shown, note, onChange }: {
+export function LcdSlide({ group, label, value, min, max, neutral, shown, note, charged = false, onChange }: {
   /** Whose value it is, for the spoken name. */
   group: string;
   label: string; value: number; min: number; max: number; neutral: number;
@@ -13,6 +13,8 @@ export function LcdSlide({ group, label, value, min, max, neutral, shown, note, 
   shown: string;
   /** A small line under the name, such as the value in milliseconds. */
   note?: string;
+  /** The note names a command that is in charge instead. */
+  charged?: boolean;
   /** `done` is false while a slide is still moving. */
   onChange: (value: number, done: boolean) => void;
 }) {
@@ -38,7 +40,7 @@ export function LcdSlide({ group, label, value, min, max, neutral, shown, note, 
   return (
     <div className="euclid-slide">
       <button type="button" aria-label={`${name} down`} disabled={value <= min} onClick={() => onChange(clamp(value - 1), true)}>&lt;</button>
-      <div className={`euclid-value ${note === undefined ? '' : 'has-note'}`} role="slider" tabIndex={0} aria-label={name} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
+      <div className={`euclid-value ${note === undefined ? '' : 'has-note'} ${charged ? 'is-charged' : ''}`} role="slider" tabIndex={0} aria-label={name} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
         aria-valuetext={note ? `${shown}, ${note}` : shown} data-performance-touch
         onKeyDown={(event) => {
           const step = event.key === 'ArrowUp' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowDown' || event.key === 'ArrowLeft' ? -1 : 0;

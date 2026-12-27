@@ -192,6 +192,20 @@
 .fx-panel .nl-hit em { position: absolute; top: 10px; margin-left: 14px; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--tone); white-space: pre; }
 .fx-panel .nl-hit em.is-left { margin-left: -4px; transform: translateX(-100%); }
 .fx-panel .nl-loop-end { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ph-late); pointer-events: none; }
+/* What commands do on the pass in view: green = the track's flow (GRV, GGR, HOP, RMX), blue = its hit (DEL, RET); dashed = not every pass. */
+.fx-panel .has-marks .nl-step { padding-top: 3px; }
+.fx-panel .nl-step.is-flow { color: var(--ph-fx1); }
+.fx-panel .nl-step.is-note { color: var(--ph-fx2); }
+.fx-panel .nl-step.is-sometimes { opacity: .6; }
+.fx-panel .nl-hit.delayed { --tone: var(--ph-fx2); }
+.fx-panel .nl-repeat { position: absolute; bottom: 2px; width: 3px; height: 7px; background: var(--ph-fx2); }
+.fx-panel .nl-repeat.is-side { opacity: .45; }
+.fx-panel .is-zoomed .nl-repeat { width: 5px; height: 13px; }
+.fx-panel .nl-charge { position: absolute; top: 0; height: 2px; background: var(--ph-fx1); pointer-events: none; }
+.fx-panel .nl-charge.is-sometimes { background: repeating-linear-gradient(90deg, var(--ph-fx1) 0 6px, transparent 6px 11px); }
+.fx-panel .nl-cut { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ph-fx1); pointer-events: none; }
+.fx-panel .nl-cut em { position: absolute; left: 2px; bottom: 2px; padding: 2px 5px; background: #15161c; font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-fx1); white-space: pre; }
+.fx-panel .euclid-value.has-note.is-charged > em { color: var(--ph-fx1); }
 .fx-panel .nl-preview { position: absolute; top: 0; width: 10px; height: 10px; background: var(--ph-cursor); }
 .fx-panel .nl-preview.is-side { opacity: .4; }
 /* Bottom line: a bank (EDIT, EUCLID) with the tab's keys beside it and the message at the right. */

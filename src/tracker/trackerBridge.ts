@@ -853,6 +853,15 @@ export class TrackerBridge {
     return found;
   }
 
+  /** A row as it plays on pass `pass`, for the nudge lane; it changes nothing the transport uses. */
+  peekRow(patternIndex: number, trackIndex: number, row: number, pass: number): { hit: boolean; lanes: readonly boolean[]; step: TrackerStepItem } | null {
+    const pattern = projectController.getState().tracker.patterns[patternIndex];
+    const track = pattern?.tracks[trackIndex];
+    if (!pattern || !track) return null;
+    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(track.id) ?? [])] as LaneMemory);
+    return played && { hit: played.hit, lanes: played.lanes, step: played.step };
+  }
+
   scheduleStep(
     stepIndex: number,
     stepTime: number,

@@ -9,7 +9,7 @@ import { feelOffset, POCKET_MOST, SWINGS, type Pocket } from './pocket';
 
 const EVEN = [6, 6];
 
-export function PocketPanel({ trackIndex, sound, pocket, pullable, unitMs, onTrack, onPocket }: {
+export function PocketPanel({ trackIndex, sound, pocket, pullable, unitMs, charge, onTrack, onPocket }: {
   trackIndex: number;
   /** The track's sound, as the header names it. */
   sound: string;
@@ -18,6 +18,8 @@ export function PocketPanel({ trackIndex, sound, pocket, pullable, unitMs, onTra
   pullable: boolean;
   /** One MTT unit at the tempo the beat is felt at, in milliseconds. */
   unitMs: number;
+  /** The command in charge of the track's groove; the lane's line shows from where. */
+  charge: { code: string; id: number } | null;
   onTrack: (direction: 1 | -1) => void;
   onPocket: (pocket: Pocket, done: boolean) => void;
 }) {
@@ -34,7 +36,7 @@ export function PocketPanel({ trackIndex, sound, pocket, pullable, unitMs, onTra
         <button type="button" aria-label="Next track" onClick={() => onTrack(1)}>&gt;</button>
       </div>
       <LcdSlide group="POCKET" label="SWING" value={pocket.swing === undefined ? 0 : SWINGS.indexOf(pocket.swing) + 1} min={0} max={SWINGS.length} neutral={0}
-        shown={pocket.swing === undefined ? '--' : String(pocket.swing)} note={pocket.swing === undefined ? 'GROOVE' : ms(swung)}
+        shown={pocket.swing === undefined ? '--' : String(pocket.swing)} note={charge ? `${charge.code} ${toHex(charge.id)}` : pocket.swing === undefined ? 'GROOVE' : ms(swung)} charged={charge !== null}
         onChange={(value, done) => onPocket({ ...pocket, swing: value === 0 ? undefined : SWINGS[value - 1] }, done)} />
       <LcdSlide group="POCKET" label="LEAN" value={pocket.lean ?? 0} min={0} max={POCKET_MOST} neutral={0}
         shown={toHex(pocket.lean ?? 0, 1)} note={ms(pocket.lean ?? 0)} onChange={(lean, done) => onPocket({ ...pocket, lean }, done)} />

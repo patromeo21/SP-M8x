@@ -24,12 +24,34 @@ export interface LaneHit {
   events: readonly number[];
   /** Their nudge in MTT units as it plays on their row, early below 0. */
   offset: number;
-  /** Where the track's POCKET puts the hit itself, in the same units; 0 without one. */
+  /** Where the track's POCKET and commands put the hit itself, in the same units; 0 without one. */
   feel: number;
+  /** It sits this pass out (COND, CHA, NTH, FILL, or a row never reached). */
+  silent?: boolean;
+  /** A DEL makes it late. */
+  delayed?: boolean;
+}
+
+/** What commands do to the pass in the lane (owner 2026-12-26); shown while POCKET or EUCLID is open. */
+export interface LaneMarks {
+  /** Rows on a command's groove, `to` not included; `sure` false = not on every pass (dashed). */
+  lines: readonly { from: number; to: number; sure: boolean }[];
+  /** Rows the pass never plays. */
+  silent: ReadonlySet<number>;
+  /** Rows with a command that moves something: green for the track's flow, blue for its hit. */
+  commands: ReadonlyMap<number, { tone: 'flow' | 'note'; sure: boolean }>;
+  /** RET's re-hits, in MTT units from their step. */
+  repeats: ReadonlyMap<number, readonly number[]>;
+  /** Where another track's RMX starts this one again. */
+  cut: { row: number; track: number } | null;
+  /** A track that drifts: how many of its steps after the nearest bar line the pass begins, and how many fit a song step. */
+  drift: { shift: number; perStep: number } | null;
 }
 
 /** What a zoom shows: its first position, in steps, and how many steps wide it is. */
-function laneWindow(zoom: LaneZoom, start: number, at: number): { from: number; span: number } {
+function laneWindow(zoom: LaneZoom, start: number, at: number, drift: LaneMarks['drift'] = null): { from: number; span: number } {
+  // The bar stands still and a drifting track slides under it.
+  if (zoom === 'bar' && drift) return { from: start - drift.shift - drift.perStep, span: 18 * drift.perStep };
   if (zoom === 'bar') return { from: start - 1, span: 18 };
   return zoom === 'beat' ? { from: at - (at % 4) - 0.5, span: 5 } : { from: at - 0.5, span: 2 };
 }
@@ -49,7 +71,7 @@ const HALF_BLOCK_PX = 5;
 const LABEL_TURNS = 0.82;
 
 /** The still part: a line per step (brighter each beat) and its marks. `rows`: the ticks of each column shown. */
-const Grid = memo(function Grid({ zoom, from, span, rows }: { zoom: LaneZoom; from: number; span: number; rows: string }) {
+const Grid = memo(function Grid({ zoom, from, span, rows, drift }: { zoom: LaneZoom; from: number; span: number; rows: string; drift: LaneMarks['drift'] }) {
   const first = Math.floor(from);
   const lines: string[] = [];
   const beats: string[] = [];
@@ -58,7 +80,7 @@ const Grid = memo(function Grid({ zoom, from, span, rows }: { zoom: LaneZoom; fr
   rows.split(',').map(Number).forEach((count, index) => {
     const column = first + index;
     const x = (column - from) * GRID;
-    (column % 4 === 0 ? beats : lines).push(`M${x} 0V20`);
+    (column % 4 === 0 && !drift ? beats : lines).push(`M${x} 0V20`);
     const every = Math.ceil(count / MOST_MARKS[zoom]);
     for (let tick = every; tick < count; tick += every) ticks.push(`M${x + (tick * GRID) / count} ${TICK_TOP[zoom]}V20`);
     if (zoom !== 'step') return;
@@ -66,6 +88,11 @@ const Grid = memo(function Grid({ zoom, from, span, rows }: { zoom: LaneZoom; fr
     const skip = Math.ceil(fine / MOST_MARKS.step);
     for (let unit = skip; unit < fine; unit += skip) units.push(`M${x + (unit * GRID) / fine} 18.4V20`);
   });
+  // A drifting track's own steps leave the beat, so the song's beats are drawn where they fall.
+  if (drift) {
+    const every = 4 * drift.perStep;
+    for (let beat = Math.ceil((from + drift.shift) / every) * every - drift.shift; beat < from + span; beat += every) beats.push(`M${(beat - from) * GRID} 0V20`);
+  }
   return (
     <svg viewBox={`0 0 ${span * GRID} 20`} preserveAspectRatio="none" aria-hidden="true">
       <path className="nl-unit" d={units.join('')} /><path className="nl-tick" d={ticks.join('')} />
@@ -86,7 +113,7 @@ interface Press {
   offset: number | null;
 }
 
-export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursorStep, playing, preview, zoom, at, unitMs, onZoom, onMove, onPick, onNudge }: {
+export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursorStep, playing, preview, marks: pass, zoom, at, unitMs, onZoom, onMove, onPick, onNudge, onHold }: {
   /** BAR: the first of the 16 steps in view. */
   start: number;
   length: number;
@@ -102,6 +129,7 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
   playing: boolean;
   /** EUCLID's hits before APPLY: how far from its step each would play, in MTT units; null without one. */
   preview?: readonly (number | null)[];
+  marks?: LaneMarks;
   zoom: LaneZoom;
   /** BEAT and STEP: the step they show. */
   at: number;
@@ -113,17 +141,20 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
   /** A step was tapped: show it, this close. */
   onPick: (step: number, zoom: LaneZoom) => void;
   onNudge: (hit: LaneHit, offset: number) => void;
+  /** A finger is on the lane, so it should stand still. */
+  onHold?: (held: boolean) => void;
 }) {
   const view = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const tap = useRef(new DoubleTap());
   const [dragged, setDragged] = useState<LaneHit | null>(null);
 
-  const { from, span } = laneWindow(zoom, start, at);
+  const drift = pass?.drift ?? null;
+  const { from, span } = laneWindow(zoom, start, at, drift);
   const first = Math.floor(from);
   const columns = Array.from({ length: Math.ceil(from + span) - first }, (_, index) => first + index);
   /** Columns before and after the phrase show the steps heard there as it goes round. */
-  const stepAt = (column: number) => (column < 0 ? Math.max(0, loop + column) : column >= length ? column - length : column);
+  const stepAt = (column: number) => (drift ? ((column % loop) + loop) % loop : column < 0 ? Math.max(0, loop + column) : column >= length ? column - length : column);
   const percent = (steps: number) => `${(steps / span) * 100}%`;
   const rowUnits = (step: number) => rowTicks(step) * MTT_PER_TICK;
   /** The length of the row `away` columns from `step`. */
@@ -148,7 +179,7 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
     for (let away = share < 0 ? -1 : 0; left > 0; away += way, left--) units += Math.min(1, left) * unitsAt(hit.step, away);
     return clampMttToRow(way * units - hit.feel, reachAt(hit.step));
   };
-  const isSide = (column: number) => zoom === 'bar' && (column === first || column === first + columns.length - 1);
+  const isSide = (column: number) => (drift ? column < 0 || column >= loop : zoom === 'bar' && (column === first || column === first + columns.length - 1));
   // A longer phrase needs both digits once the page's own 00, 10... is out of sight.
   const label = (step: number) => (step % 16 === 0 || (zoom !== 'bar' && length > 16) ? toHex(step) : toHex(step % 16, 1));
   // Two columns more than the picture shows, for early hits that reach back into it.
@@ -171,6 +202,7 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
       .map((block) => ({ block, away: Math.abs((block.place - place) * stepPx + HALF_BLOCK_PX) }))
       .filter(({ away }) => away <= GRAB_PX).sort((a, b) => a.away - b.away)[0]?.block;
     tap.current.press(event.clientX, event.clientY, event.timeStamp);
+    onHold?.(true);
     press.current = { id: event.pointerId, x: event.clientX, step: near?.hit.step ?? stepAt(Math.floor(place)), hit: near?.hit ?? null, share: near?.share ?? 0, offset: null };
   };
   const onDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -187,6 +219,7 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
     if (!held || held.id !== event.pointerId) return;
     press.current = null;
     setDragged(null);
+    onHold?.(false);
     const twice = tap.current.release(event.clientX, event.clientY, event.timeStamp);
     if (held.hit && held.offset !== null) {
       if (held.offset !== held.hit.offset) onNudge(held.hit, held.offset);
@@ -198,32 +231,34 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
     else if (twice && held.hit && held.hit.offset !== 0) onNudge(held.hit, 0);
     else if (held.step !== at) onPick(held.step, 'step');
   };
-  const onLost = () => { press.current = null; setDragged(null); };
+  const onLost = () => { press.current = null; setDragged(null); onHold?.(false); };
 
   const move = zoom === 'step' ? 1 : 4;
   const atStart = zoom === 'bar' ? start === 0 : zoom === 'beat' ? at < 4 : at === 0;
   const atEnd = zoom === 'bar' ? start >= length - 16 : zoom === 'beat' ? at - (at % 4) + 4 >= length : at === length - 1;
   const what = zoom === 'bar' ? `steps ${toHex(start)} to ${toHex(start + 15)}` : zoom === 'beat' ? `the beat of step ${toHex(at)}` : `step ${toHex(at)}`;
   return (
-    <div className={`nudge-lane ${preview ? 'has-preview' : ''} ${zoom === 'bar' ? '' : 'is-zoomed'}`} role="group" aria-label={`Hits and nudges, ${what}`}>
+    <div className={`nudge-lane ${pass ? 'has-marks' : ''} ${preview ? 'has-preview' : ''} ${zoom === 'bar' ? '' : 'is-zoomed'}`} role="group" aria-label={`Hits and nudges, ${what}`}>
       <button type="button" aria-label="Earlier steps" disabled={atStart} onClick={() => onMove(-move)}>&lt;</button>
       <div ref={view} className="nl-view" data-performance-touch onPointerDown={onDown} onPointerMove={onDrag} onPointerUp={onUp} onPointerCancel={onLost}>
         {columns.map((column) => {
           const step = stepAt(column);
+          const command = isSide(column) ? undefined : pass?.commands.get(step);
           const marks = [
-            isSide(column) && 'is-side', step >= loop && 'is-past', step % 4 === 0 && 'is-beat',
+            isSide(column) && 'is-side', (step >= loop || pass?.silent.has(step)) && 'is-past', step % 4 === 0 && 'is-beat',
+            command && `is-${command.tone}`, command && !command.sure && 'is-sometimes',
             zoom !== 'bar' && column === at && 'is-at',
             step === cursorStep && !isSide(column) && (playing || zoom === 'bar') && 'is-now',
           ].filter(Boolean).join(' ');
           return <span key={column} className={`nl-step ${marks}`} style={{ left: percent(column - from), width: percent(1) }}>{label(step)}</span>;
         })}
         <div className="nl-track">
-          <Grid zoom={zoom} from={from} span={span} rows={columns.map((column) => rowTicks(stepAt(column))).join(',')} />
+          <Grid zoom={zoom} from={from} span={span} rows={columns.map((column) => rowTicks(stepAt(column))).join(',')} drift={drift} />
           {blocks.map(({ column, hit, offset, heard, share, place, live }) => {
             const ms = `${heard < 0 ? '-' : '+'}${Math.round(Math.abs(heard) * unitMs)} MS`;
             return (
               <span key={`${column}-${hit.events[0]}`} data-step={hit.step} data-offset={offset}
-                className={`nl-hit ${heard === 0 ? '' : heard < 0 ? 'early' : 'late'} ${isSide(column) || hit.step >= loop ? 'is-side' : ''} ${live ? 'is-live' : ''}`}>
+                className={`nl-hit ${heard === 0 ? '' : heard < 0 ? 'early' : 'late'} ${hit.delayed ? 'delayed' : ''} ${isSide(column) || hit.step >= loop || hit.silent ? 'is-side' : ''} ${live ? 'is-live' : ''}`}>
                 {heard !== 0 && <i className="nl-home" style={{ left: percent(column - from) }} />}
                 {heard !== 0 && <i className="nl-tail" style={{ left: percent(Math.min(column, place) - from), width: percent(Math.abs(share)) }} />}
                 <b style={{ left: percent(place - from) }} />
@@ -233,10 +268,15 @@ export function NudgeLane({ start, length, loop, hits, rowTicks, reachAt, cursor
               </span>
             );
           })}
+          {pass && columns.flatMap((column) => (pass.repeats.get(stepAt(column)) ?? []).map((offset) => (
+            <i key={`r${column}-${offset}`} className={`nl-repeat ${isSide(column) ? 'is-side' : ''}`} style={{ left: percent(column + shareOf(stepAt(column), offset) - from) }} />)))}
           {preview && columns.map((column) => (typeof preview[stepAt(column)] === 'number'
             ? <i key={`p${column}`} className={`nl-preview ${isSide(column) ? 'is-side' : ''}`} style={{ left: percent(column + shareOf(stepAt(column), preview[stepAt(column)] ?? 0) - from) }} /> : null))}
         </div>
-        {loop < length && loop > from && loop < from + span && <i className="nl-loop-end" aria-hidden="true" style={{ left: percent(loop - from) }} />}
+        {pass?.lines.map((line) => (
+          <i key={line.from} className={`nl-charge ${line.sure ? '' : 'is-sometimes'}`} aria-hidden="true" style={{ left: percent(line.from - from), width: percent(line.to - line.from) }} />))}
+        {pass?.cut && <i className="nl-cut" style={{ left: percent(pass.cut.row - from) }}><em>T{pass.cut.track + 1} RMX</em></i>}
+        {loop < length && !drift && loop > from && loop < from + span && <i className="nl-loop-end" aria-hidden="true" style={{ left: percent(loop - from) }} />}
       </div>
       <button type="button" aria-label="Later steps" disabled={atEnd} onClick={() => onMove(move)}>&gt;</button>
       <button type="button" className="nl-zoom" aria-label={`Zoom: ${zoom}. Next: ${NEXT_ZOOM[zoom]}`} onClick={() => onZoom(NEXT_ZOOM[zoom])}>{zoom.toUpperCase()}</button>
