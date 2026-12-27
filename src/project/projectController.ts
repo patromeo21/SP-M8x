@@ -14,7 +14,7 @@ import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt, trackSteps } from '../tracker/timingGrid';
 import { cleanPocket, cleanPull, type Pocket } from '../tracker/pocket';
-import { cleanMeter, isPlainMeter, MAX_PHRASE_STEPS, meterLength, type MeterBar } from '../tracker/meter';
+import { cleanMeter, isPlainMeter, MAX_PHRASE_STEPS, meterLength, PAGE_STEPS, type MeterBar } from '../tracker/meter';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -303,8 +303,6 @@ export type ProjectStateListener = (state: ProjectState) => void;
 const STORAGE_KEY = 'SP_M8X_PROJECT_STATE_V1';
 const MIGRATION_BACKUP_KEY = 'SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS';
 const PHRASE_LENGTH = 32;
-/** Rows on a page; a phrase's rows are stored in whole pages. */
-const PAGE_STEPS = 16;
 const TRACK_COUNT = 8;
 const TABLE_PAGE_TICKS = 128;
 const TABLE_PAGES = 4;

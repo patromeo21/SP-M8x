@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { usePerformanceMutes } from '../components/MuteSolo';
 import { heardTime } from '../tracker/timingGrid';
+import { evenCuts } from '../tracker/meter';
 import { trackerEngine } from '../tracker/trackerEngine';
 import type { BankId } from '../project/projectController';
 import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
@@ -20,16 +21,23 @@ import { BANKS } from './usePadBank';
 import type { PadBankApi } from './usePadBank';
 
 const RECORD_BARS: readonly BounceBars[] = [1, 2, 4, 8];
-/** Slices per bar for each SLICES choice: the take is whole bars, so every cut lands on the grid. */
-const SLICE_GRID = [['OFF', 0], ['PER BAR', 1], ['PER BEAT', 4], ['PER 8TH', 8], ['PER 16TH', 16]] as const;
+/** SLICES cuts a take into equal parts, so a choice is offered only where every cut lands on the grid. */
+const SLICE_GRID = [['OFF', 'off'], ['PER BAR', 'bar'], ['PER BEAT', 'beat'], ['PER 8TH', '8th'], ['PER 16TH', '16th']] as const;
 type SliceGrid = (typeof SLICE_GRID)[number][1];
 /** SEND SLICES TO BANK: past 16 slices the chop carries on into the next banks, up to every pad (64). */
 const MAX_BANK_SLICES = 64;
+function slicesOf(capture: ResampleCapture, grid: SliceGrid): number {
+  if (grid === 'off') return 0;
+  if (grid === 'bar') return evenCuts(capture.barsAt, capture.steps);
+  if (grid === 'beat') return evenCuts(capture.beatsAt, capture.steps);
+  return grid === '8th' ? capture.steps / 2 : capture.steps;
+}
 const sourceLabel = (source: ResampleSource) => (source === 'MST' ? 'MST' : `BUS ${source}`);
 const sameTarget = (a: ResampleTarget, b: ResampleTarget) =>
   a.kind === b.kind && (a.kind !== 'bank' || (b.kind === 'bank' && a.bank === b.bank));
 
-function CaptureWave({ buffer, bars, slices, playStart }: { buffer: AudioBuffer; bars: number; slices: number; playStart: number | null }) {
+function CaptureWave({ capture, slices, playStart }: { capture: ResampleCapture; slices: number; playStart: number | null }) {
+  const { buffer, steps, barsAt, beatsAt } = capture;
   const canvas = useRef<HTMLCanvasElement>(null);
   const head = useRef<HTMLDivElement>(null);
   // Playhead: where the preview is as heard (output delay taken off), drawn every frame while it loops.
@@ -63,7 +71,7 @@ function CaptureWave({ buffer, bars, slices, playStart }: { buffer: AudioBuffer;
       if (!g) return;
       g.clearRect(0, 0, width, height);
       g.fillStyle = 'rgba(110,255,232,0.18)';
-      for (let beat = 1; beat < bars * 4; beat++) g.fillRect(Math.round((beat / (bars * 4)) * width), 0, beat % 4 ? 1 : 2, height);
+      for (const beat of beatsAt) if (beat > 0) g.fillRect(Math.round((beat / steps) * width), 0, barsAt.includes(beat) ? 2 : 1, height);
       g.fillStyle = 'rgba(255,95,162,0.7)';
       for (let cut = 1; cut < slices; cut++) g.fillRect(Math.round((cut / slices) * width), 0, 1, height * 0.18);
       const left = buffer.getChannelData(0);
@@ -82,7 +90,7 @@ function CaptureWave({ buffer, bars, slices, playStart }: { buffer: AudioBuffer;
     const observer = new ResizeObserver(draw);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [buffer, bars, slices]);
+  }, [buffer, steps, barsAt, beatsAt, slices]);
   return (
     <div className="relative">
       <canvas ref={canvas} className="w-full h-40 rounded border border-zinc-700 bg-black block" aria-label="Captured audio" />
@@ -104,7 +112,7 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
   const [target, setTarget] = useState<ResampleTarget>({ kind: 'free' });
   const [previewStart, setPreviewStart] = useState<number | null>(null);
   const previewing = previewStart !== null;
-  const [sliceGrid, setSliceGrid] = useState<SliceGrid>(0);
+  const [sliceGrid, setSliceGrid] = useState<SliceGrid>('off');
   const [sendBank, setSendBank] = useState<BankId | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -136,7 +144,7 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
   const inCapture = tracksInCapture(source, mutes);
   const padsOut = mutes.padMute.length + (mutes.padSolo.length > 0 ? 1 : 0);
 
-  const sliceCount = capture ? capture.bars * sliceGrid : 0;
+  const sliceCount = capture ? slicesOf(capture, sliceGrid) : 0;
   // Past 16 slices the chop fills empty pads from the chosen bank on (D wraps to A), as the pad bank's chop does.
   const emptyIn = (bank: BankId) => emptyPadsFor(getPadSettings, bank, sliceCount, padId);
   const landsOn = (bank: BankId) => (sliceCount > 16 ? `${sliceBanks(bank, sliceCount).join('→')}` : bank);
@@ -251,7 +259,7 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
               </button>
             </div>
             {capture
-              ? <CaptureWave buffer={capture.buffer} bars={capture.bars} slices={sliceCount} playStart={previewStart} />
+              ? <CaptureWave capture={capture} slices={sliceCount} playStart={previewStart} />
               : <div className="h-40 rounded border border-zinc-800 flex items-center justify-center text-zinc-600">PLAY, then pick a RECORD length</div>}
             {capture && (
               <span className="text-zinc-400">
@@ -270,12 +278,15 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
             })}
             <span className="text-zinc-400 mt-2">SLICES{sliceCount > 1 ? ` · ${sliceCount} (SLI 00-${(sliceCount - 1).toString(16).toUpperCase().padStart(2, '0')})` : ''}</span>
             <div className="grid grid-cols-3 gap-1" role="group" aria-label="Slices">
-              {SLICE_GRID.map(([label, perBar]) => (
-                <button key={label} type="button" aria-pressed={sliceGrid === perBar} disabled={!capture}
-                  className={`compact-block-button py-1 text-[10px] disabled:opacity-40 ${sliceGrid === perBar ? 'border-pink-400 text-pink-200' : ''}`}
-                  onClick={() => { setSliceGrid(perBar); if (!perBar) setSendBank(null); }}>{label}</button>
+              {SLICE_GRID.map(([label, grid]) => (
+                <button key={label} type="button" aria-pressed={sliceGrid === grid} disabled={!capture || (grid !== 'off' && slicesOf(capture, grid) === 0)}
+                  className={`compact-block-button py-1 text-[10px] disabled:opacity-40 ${sliceGrid === grid ? 'border-pink-400 text-pink-200' : ''}`}
+                  onClick={() => { setSliceGrid(grid); if (grid === 'off') setSendBank(null); }}>{label}</button>
               ))}
             </div>
+            {capture && slicesOf(capture, 'beat') === 0 && (
+              <span className="text-zinc-500 text-[10px]">the beats of this meter are uneven · cut it by 8TH or 16TH</span>
+            )}
             <span className="text-zinc-400">SEND SLICES TO BANK</span>
             <div className="grid grid-cols-5 gap-1" role="group" aria-label="Send slices to a bank">
               <button type="button" aria-pressed={sendBank === null} onClick={() => setSendBank(null)}

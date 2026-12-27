@@ -16,6 +16,7 @@ import { trackSteps } from '../tracker/timingGrid';
 import { NOTICE_MS, noticeStays } from '../lcd/lcdReadout';
 import { GroovePanel } from '../tracker/GroovePanel';
 import { grooveDelayedSteps } from '../tracker/grooves';
+import { MAX_PHRASE_STEPS } from '../tracker/meter';
 import { CLOCK_BPM, feelBpm, straightTicks } from '../tracker/halfTime';
 import { trackerBridge } from '../tracker/trackerBridge';
 import { projectController, type Pattern } from '../project/projectController';
@@ -127,12 +128,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
-  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows, straightTicks(projectController.getState().settings)));
+  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows, straightTicks(projectController.getState().settings), MAX_PHRASE_STEPS));
   const [grooveOpen, setGrooveOpen] = useState(false);
   const [grooveId, setGrooveId] = useState(() => trackerEngine.getGroove().id);
   useEffect(() => trackerEngine.subscribeGroove((id, rows) => {
     setGrooveId(id);
-    setDelayedSteps(grooveDelayedSteps(rows, straightTicks(projectController.getState().settings)));
+    setDelayedSteps(grooveDelayedSteps(rows, straightTicks(projectController.getState().settings), MAX_PHRASE_STEPS));
   }), []);
   // A stopped transport shows the song groove of whatever project is loaded.
   useEffect(() => projectController.subscribe(() => { if (!trackerEngine.isPlaying()) trackerEngine.refreshGroove(); }), []);

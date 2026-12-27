@@ -30,11 +30,12 @@ export function releaseBounceCapture(
   silence.disconnect();
 }
 
-export function bounceFrameCount(sampleRate: number, bpm: number, bars: BounceBars): number {
+/** `steps`: how long those bars are, when a phrase's METER makes them odd. */
+export function bounceFrameCount(sampleRate: number, bpm: number, bars: BounceBars, steps = bars * 16): number {
   if (!Number.isSafeInteger(sampleRate) || sampleRate <= 0) throw new RangeError('Invalid sample rate.');
   if (!Number.isFinite(bpm) || bpm <= 0) throw new RangeError('Invalid tempo.');
   if (bars !== 1 && bars !== 2 && bars !== 4 && bars !== 8) throw new RangeError('Invalid bounce length.');
-  const frames = Math.round(sampleRate * 240 * bars / bpm);
+  const frames = Math.round(sampleRate * 15 * steps / bpm);
   if (frames < 1 || frames > sampleRate * 30) throw new RangeError('Bounce exceeds the 30-second capture limit.');
   return frames;
 }

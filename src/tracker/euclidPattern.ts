@@ -4,7 +4,7 @@
  * step of rotation brings that hit round to the start.
  */
 import { generateEuclideanSteps } from './euclideanGenerator';
-import { STEPS_PER_BAR } from './timingGrid';
+import { PAGE_STEPS, phrasePages } from './meter';
 
 export function euclidPattern(steps: number, hits: number, rotation: number): boolean[] {
   return generateEuclideanSteps(steps, hits, rotation + 1);
@@ -21,7 +21,7 @@ export function euclidPulls(steps: number, hits: number, rotation: number): numb
   });
 }
 
-/** Where APPLY writes (owner 2026-12-26): the 16 steps in view, the whole phrase, or a loop as long as STEPS. */
+/** Where APPLY writes (owner 2026-12-26): the page in view (16 steps, or what is left of an odd phrase), the whole phrase, or a loop as long as STEPS. */
 export type EuclidTarget = 'page' | 'phrase' | 'loop';
 export const EUCLID_TARGETS: readonly EuclidTarget[] = ['page', 'phrase', 'loop'];
 
@@ -41,8 +41,8 @@ export function euclidPlan(
   target: EuclidTarget, steps: number, hits: number, rotation: number, page: number, phraseLength: number,
 ): EuclidPlan {
   const pattern = euclidPattern(steps, hits, rotation);
-  const start = target === 'page' ? Math.min(phraseLength - STEPS_PER_BAR, page * STEPS_PER_BAR) : 0;
-  const end = target === 'page' ? start + STEPS_PER_BAR : target === 'phrase' ? phraseLength : steps;
+  const start = target === 'page' ? Math.min(phrasePages(phraseLength) - 1, page) * PAGE_STEPS : 0;
+  const end = target === 'page' ? Math.min(phraseLength, start + PAGE_STEPS) : target === 'phrase' ? phraseLength : steps;
   const pulls = euclidPulls(steps, hits, rotation);
   const filled = Array.from({ length: end - start }, (_, at) => at % steps);
   return { start, hits: filled.map((at) => pattern[at]), pulls: filled.map((at) => pulls[at]) };

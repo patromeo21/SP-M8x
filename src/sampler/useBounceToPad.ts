@@ -12,6 +12,10 @@ import type { ResampleSource } from './resampleTargets';
 export interface ResampleCapture {
   buffer: AudioBuffer;
   bars: BounceBars;
+  /** Its length in steps, and the steps its bars and beats start on: they follow the phrase's METER. */
+  steps: number;
+  barsAt: readonly number[];
+  beatsAt: readonly number[];
   source: ResampleSource;
   bpm: number;
 }
@@ -65,13 +69,14 @@ export function useBounceToPad(onCaptured: (capture: ResampleCapture) => void) {
       };
       await context.audioWorklet.addModule(new URL('./resamplingWorklet.js', import.meta.url).href);
       if (id !== generation.current) return;
-      bounceFrameCount(context.sampleRate, trackerEngine.nextBar(context.currentTime).bpm, bars);
+      const planned = trackerEngine.barsAhead(context.currentTime, bars);
+      bounceFrameCount(context.sampleRate, planned.bpm, bars, planned.steps);
       const leftBuffer = new ArrayBuffer(context.sampleRate * 30 * Float32Array.BYTES_PER_ELEMENT);
       const rightBuffer = new ArrayBuffer(context.sampleRate * 30 * Float32Array.BYTES_PER_ELEMENT);
       const left = new Float32Array(leftBuffer);
       const right = new Float32Array(rightBuffer);
-      const bar = trackerEngine.nextBar(context.currentTime + 0.1);
-      const frameCount = bounceFrameCount(context.sampleRate, bar.bpm, bars);
+      const bar = trackerEngine.barsAhead(context.currentTime + 0.1, bars);
+      const frameCount = bounceFrameCount(context.sampleRate, bar.bpm, bars, bar.steps);
       const silence = context.createGain();
       silence.gain.value = 0;
       const node = new AudioWorkletNode(context, 'sp-m8x-resampling', {
@@ -125,7 +130,7 @@ export function useBounceToPad(onCaptured: (capture: ResampleCapture) => void) {
           cleanup.current = null;
           busy.current = false;
           setStatus({ busy: false, message: `Recorded ${bars} bar${bars === 1 ? '' : 's'}.`, error: false });
-          onCaptured({ buffer, bars, source, bpm: bar.bpm });
+          onCaptured({ buffer, bars, steps: bar.steps, barsAt: bar.bars, beatsAt: bar.beats, source, bpm: bar.bpm });
         } catch (error) {
           cleanup.current?.();
           cleanup.current = null;

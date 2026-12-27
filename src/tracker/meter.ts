@@ -107,3 +107,50 @@ export function layGroove(rows: readonly number[], phrase: Metered | undefined):
 export function meterLabel(bars: readonly MeterBar[]): string {
   return bars.length <= 2 ? bars.map(({ sig }) => sig).join(' ') : `${bars[0].sig} +${bars.length - 1}`;
 }
+
+/** Pages of 16 steps a phrase shows; the last one is short when its bars end inside it. */
+export const PAGE_STEPS = 16;
+export const phrasePages = (length: number): number => Math.max(1, Math.ceil(length / PAGE_STEPS));
+
+/**
+ * AUTO (owner 2026-12-27): the one bar that takes the phrase to the next 16, 32, 48 or 64 steps, so it lands with
+ * 4/4 again; 7/8 gets 9/8. Null when it lands already or no meter is that long.
+ */
+export function closingBar(bars: readonly MeterBar[]): { sig: MeterSig; lands: number } | null {
+  const length = meterLength(bars);
+  if (length % STEPS_PER_BAR === 0) return null;
+  for (let lands = STEPS_PER_BAR; lands <= MAX_PHRASE_STEPS; lands += STEPS_PER_BAR) {
+    const sig = METER_SIGS.find((item) => barSteps(item) === lands - length);
+    if (sig) return { sig, lands };
+  }
+  return null;
+}
+
+/** The beat a phrase step is in, `end` not included: up to the next count or quarter, or four steps without a meter. */
+export function beatAt(bars: PhraseBeats | undefined, step: number): { start: number; end: number } {
+  if (!bars) return { start: step - (step % 4), end: step - (step % 4) + 4 };
+  let start = step;
+  while (start > 0 && !bars.beats[start]) start--;
+  let end = step + 1;
+  while (end < bars.beats.length && !bars.beats[end]) end++;
+  return { start, end };
+}
+
+/** `count` bars of a phrase from the bar at `step` on, going round: their steps, and where bars and beats fall in them. */
+export function barsFrom({ starts, beats }: PhraseBeats, step: number, count: number): { steps: number; bars: number[]; beats: number[] } {
+  let index = starts.filter((start) => start <= step % beats.length).length - 1;
+  const taken = { steps: 0, bars: [] as number[], beats: [] as number[] };
+  for (let bar = 0; bar < count; bar++, index = (index + 1) % starts.length) {
+    const from = starts[index];
+    const to = starts[index + 1] ?? beats.length;
+    taken.bars.push(taken.steps);
+    for (let at = from; at < to; at++) if (beats[at]) taken.beats.push(taken.steps + at - from);
+    taken.steps += to - from;
+  }
+  return taken;
+}
+
+/** How many equal cuts fall on `marks` in `steps` steps; 0 when they are not evenly spaced. */
+export function evenCuts(marks: readonly number[], steps: number): number {
+  return marks.every((mark, index) => mark * marks.length === index * steps) ? marks.length : 0;
+}

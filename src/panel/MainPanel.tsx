@@ -10,6 +10,7 @@
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { projectController, type PhraseLength } from '../project/projectController';
+import { MAX_PHRASE_STEPS, meterLength } from '../tracker/meter';
 import { audioEngine } from '../audio/audioEngine';
 import { MainLcd } from '../lcd/MainLcd';
 import { PixelReadout } from './PixelReadout';
@@ -338,6 +339,13 @@ export function MainPanel(props: PanelControls) {
       const index = projectController.getState().settings.activePatternIndex;
       const length = projectController.getState().tracker.patterns[index]?.length ?? 16;
       const at = PHRASE_LENGTHS.indexOf(length as PhraseLength);
+      // An odd phrase grows and shrinks by whole bars: its last bar again, or one less.
+      const meter = projectController.getState().tracker.patterns[index]?.meter;
+      if (meter) {
+        const bars = steps > 0 ? [...meter, { ...meter[meter.length - 1] }] : meter.slice(0, -1);
+        if (steps !== 0 && bars.length > 0 && meterLength(bars) <= MAX_PHRASE_STEPS) projectController.setPatternMeter(index, bars);
+        return;
+      }
       const next = PHRASE_LENGTHS[Math.max(0, Math.min(PHRASE_LENGTHS.length - 1, at + Math.sign(steps)))];
       if (next !== length) projectController.setPatternLength(index, next);
       return;

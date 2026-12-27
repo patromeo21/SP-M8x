@@ -15,14 +15,16 @@ const bundle = await build({
       "export { audioEngine } from './src/audio/audioEngine.ts';",
       "export { projectController as pc } from './src/project/projectController.ts';",
       "export { TrackerEngine } from './src/tracker/trackerEngine.ts';",
-      "export { barSteps, layGroove, METER_SIGS, oddBars, phraseBeats } from './src/tracker/meter.ts';",
+      "export { barSteps, barsFrom, beatAt, closingBar, evenCuts, layGroove, METER_SIGS, oddBars, phraseBeats, phrasePages } from './src/tracker/meter.ts';",
+      "export { euclidPlan } from './src/tracker/euclidPattern.ts';",
+      "export { bounceFrameCount } from './src/sampler/bounceAudio.ts';",
       "export { feelOffset, SWINGS, POCKET_GUARD } from './src/tracker/pocket.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts',
   },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
 });
-const { trackerBridge, audioEngine, pc, TrackerEngine, feelOffset, SWINGS, POCKET_GUARD, barSteps, layGroove, METER_SIGS, oddBars, phraseBeats } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { trackerBridge, audioEngine, pc, TrackerEngine, feelOffset, SWINGS, POCKET_GUARD, barSteps, barsFrom, beatAt, closingBar, evenCuts, layGroove, METER_SIGS, oddBars, phraseBeats, phrasePages, euclidPlan, bounceFrameCount } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const context = { currentTime: 10, state: 'running', sampleRate: 48000 };
 let hits = [];
@@ -157,4 +159,47 @@ test('every count of every meter fills its bar', () => {
     const { starts, beats } = phraseBeats({ length: barSteps(sig), meter: [{ sig, count }] });
     assert.deepEqual([starts, beats.length, beats[0]], [[0], barSteps(sig), 'bar'], sig);
   }
+});
+
+const metered = (...sigs) => { const meter = sigs.map((sig) => ({ sig })); return { meter, length: meter.reduce((sum, { sig }) => sum + barSteps(sig), 0) }; };
+
+test('AUTO adds the bar that lands with 4/4, and only when one meter is that long', () => {
+  const auto = (...sigs) => { const found = closingBar(metered(...sigs).meter); return found && [found.sig, found.lands]; };
+  assert.deepEqual([auto('7/8'), auto('5/8'), auto('3/4'), auto('9/8'), auto('5/4'), auto('11/8'), auto('12/8'), auto('7/4')],
+    [['9/8', 32], ['11/8', 32], ['5/4', 32], ['7/8', 32], ['3/4', 32], ['5/8', 32], ['12/8', 48], ['5/4', 48]]);
+  assert.equal(auto('4/4'), null);
+  assert.equal(auto('7/8', '9/8'), null);
+  assert.equal(auto('5/4', '5/4', '5/4'), null, '60 steps: no meter is 4 long');
+});
+
+test('pages, beats and EUCLID end where an odd phrase ends', () => {
+  assert.deepEqual([10, 14, 16, 18, 42, 64].map(phrasePages), [1, 1, 1, 2, 3, 4]);
+  const plan = (page, length) => { const { start, hits } = euclidPlan('page', 4, 1, 0, page, length); return [start, hits.length]; };
+  assert.deepEqual([plan(0, 10), plan(1, 18), plan(2, 42), plan(1, 32), plan(3, 18)], [[0, 10], [16, 2], [32, 10], [16, 16], [16, 2]]);
+  assert.equal(euclidPlan('phrase', 4, 1, 0, 0, 14).hits.length, 14);
+  const bars = oddBars(metered('7/8', '5/8'));
+  assert.deepEqual([0, 5, 9, 13, 15, 21].map((step) => Object.values(beatAt(bars, step))), [[0, 4], [4, 8], [8, 14], [8, 14], [14, 20], [20, 24]]);
+  assert.deepEqual(beatAt(undefined, 6), { start: 4, end: 8 });
+});
+
+test('RESAMPLE records whole bars of the phrase, and cuts only where the cuts land', () => {
+  assert.equal(bounceFrameCount(48000, 90, 2), bounceFrameCount(48000, 90, 2, 32));
+  assert.equal(bounceFrameCount(48000, 90, 1, 14), 48000 * 14 * 60 / 90 / 4);
+  const { steps, bars, beats } = barsFrom(phraseBeats(metered('7/8', '9/8')), 14, 3);
+  assert.deepEqual([steps, bars, beats], [50, [0, 18, 32], [0, 6, 12, 18, 22, 26, 32, 38, 44]]);
+  assert.deepEqual([evenCuts(bars, steps), evenCuts(beats, steps), evenCuts([0, 4, 8, 12], 16), evenCuts([0, 6], 12)], [0, 0, 4, 2]);
+});
+
+test('RESAMPLE knows which phrase plays its bars when one is queued', async () => {
+  phrase(0, ['7/8']);
+  phrase(1, ['5/8']);
+  const ask = async (queueAt, askAt) => {
+    let got = null;
+    await play(4, { at: [[queueAt, (engine) => engine.queuePattern(1)], [askAt, (engine) => { got = engine.barsAhead(context.currentTime + 0.1, 2); }]] });
+    return got;
+  };
+  const early = await ask(1, 1.5);
+  assert.deepEqual([Math.round((early.time - START) / STEP), early.steps], [14, 20], 'the new phrase comes in on the line');
+  const late = await ask(0.08 + 13.2 * STEP, 0.08 + 13.3 * STEP);
+  assert.deepEqual([Math.round((late.time - START) / STEP), late.steps], [14, 24], 'too late for that line: one more bar of the old one');
 });

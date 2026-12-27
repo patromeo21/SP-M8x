@@ -6,7 +6,7 @@ import type { ConditionalTrig } from './stepTypes';
 import type { PassStart } from './lanePass';
 import { GROOVE_COUNT, isValidGroove, STRAIGHT_GROOVE } from './grooves';
 import { feelBpm } from './halfTime';
-import { barLineFrom, layGroove, MAX_PHRASE_STEPS, oddBars, phraseBeats, type PhraseBeats } from './meter';
+import { barsFrom, barLineFrom, layGroove, MAX_PHRASE_STEPS, oddBars, phraseBeats, type PhraseBeats } from './meter';
 import { feelOffset, leanPush, leastPull, pullAt, pullRange, rowInBar, POCKET_GUARD, POCKET_MOST, type Pocket } from './pocket';
 import { clampMtt, heardTime, MTT_PER_STEP, POSITIONS_PER_BAR, POSITIONS_PER_TICK, STEPS_PER_BAR, SUB_TICKS_PER_STEP, trackSteps } from './timingGrid';
 
@@ -623,6 +623,26 @@ export class TrackerEngine {
   private barLineFrom(step: number): number {
     const segment = this.segmentAt(step);
     return segment ? segment.startStep + barLineFrom(segment.bars, step - segment.startStep) : step;
+  }
+
+  /** The next `count` bars from there on, with where their bars and beats fall (RESAMPLE). A queued phrase takes over on the first bar line not planned yet. */
+  public barsAhead(afterTime: number, count: number): { time: number; bpm: number } & ReturnType<typeof barsFrom> {
+    const next = this.nextBar(afterTime);
+    const first = this.positionAtTime(next.time + SAME_MOMENT)?.absoluteStep ?? 0;
+    const taken: ReturnType<typeof barsFrom> = { steps: 0, bars: [], beats: [] };
+    const queued = this.queuedPattern === null ? undefined : projectController.getState().tracker.patterns[this.queuedPattern];
+    for (let bar = 0; bar < count; bar++) {
+      const step = first + taken.steps;
+      const segment = this.segmentAt(step);
+      const comesIn = queued && step >= Math.max(1, this.nextStep);
+      const more = comesIn ? barsFrom(phraseBeats(queued), 0, count - bar)
+        : segment ? barsFrom(segment.bars, step - segment.startStep, 1) : barsFrom(PLAIN_BAR, 0, 1);
+      taken.bars.push(...more.bars.map((at) => at + taken.steps));
+      taken.beats.push(...more.beats.map((at) => at + taken.steps));
+      taken.steps += more.steps;
+      if (comesIn) break;
+    }
+    return { ...next, ...taken };
   }
 
   public nextBar(afterTime: number): { time: number; bpm: number } {
