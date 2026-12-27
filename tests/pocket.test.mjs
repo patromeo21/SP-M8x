@@ -97,14 +97,68 @@ test('SWING takes the groove\'s place on its track; LEAN and PUSH go on top of a
     const { kick, hats } = await play(2);
     assert.deepEqual([kick.slice(0, 9), hats.slice(0, 9)], [swung, wanted], JSON.stringify(pocket));
   }
-  // A track groove (GRV) starts on its own row; SWING ignores it and PUSH rides on it.
+  // A track groove (GRV) starts on its own row, takes over from SWING (owner 2026-12-26), and PUSH rides on it.
   pc.setDefaultGroove(0);
   pc.setGrooveRows(2, [7, 5]);
   pc.updateStep(0, 0, { fx: 'GRV', fxValue: 2 }, 1);
   pc.setTrackPocket(0, 1, { push: 8 });
   assert.deepEqual((await play(2)).hats.slice(0, 5), [8, 64, 104, 160, 200]);
   pc.setTrackPocket(0, 1, { swing: 67 });
-  assert.deepEqual((await play(2)).hats.slice(0, 5), [0, 64, 96, 160, 192]);
+  assert.deepEqual((await play(2)).hats.slice(0, 5), [0, 56, 96, 152, 192]);
+  fill();
+});
+
+test('a GRV borrows a SWING track until its phrase starts again; a track without SWING keeps it', async () => {
+  const off = (hats, from) => [1, 3, 5, 7].map((step) => hats[from + step] - (from + step) * 48);
+  pc.setDefaultGroove(0);
+  while (pc.getState().tracker.patterns.length < 2) pc.createPattern();
+  pc.setActivePattern(0);
+  fill(1);
+  fill();
+  pc.setTrackPocket(0, 1, { swing: 67 });
+  pc.updateStep(0, 8, { fx: 'GRV', fxValue: 0 }, 1);
+  const { kick, hats } = await play(5.5);
+  assert.equal(hats.length, kick.length);
+  for (const [from, late] of [[0, 16], [8, 0], [16, 16], [24, 0]]) assert.deepEqual(off(hats, from), Array(4).fill(late), `step ${from}`);
+  // The next phrase plays its own SWING.
+  pc.setTrackPocket(1, 1, { swing: 58 });
+  const next = (await play(5.5, { at: [[1, (engine) => engine.queuePattern(1)]] })).hats;
+  assert.deepEqual([off(next, 8), off(next, 16), off(next, 24)], [0, 8, 8].map((late) => Array(4).fill(late)));
+  // No SWING saved: the GRV holds, as on the M8.
+  pc.setTrackPocket(0, 1, null);
+  pc.setGrooveRows(2, [7, 5]);
+  pc.updateStep(0, 8, { fx: 'GRV', fxValue: 2 }, 1);
+  const held = (await play(5.5)).hats;
+  assert.deepEqual([off(held, 0), off(held, 8), off(held, 16)], [0, 8, 8].map((late) => Array(4).fill(late)));
+  fill();
+});
+
+test("a phrase's own groove returns after a GGR when the phrase starts again; SWING tracks stay out of a GGR", async () => {
+  const off = (times, from) => [1, 3, 5, 7].map((step) => times[from + step] - (from + step) * 48);
+  fill();
+  pc.setGrooveRows(1, [8, 4]);
+  pc.setPhraseGroove(0, 1);
+  pc.setTrackPocket(0, 1, { swing: 58 });
+  pc.updateStep(0, 8, { fx: 'GGR', fxValue: 0 }, 0);
+  const { kick, hats } = await play(5.5);
+  assert.deepEqual([off(kick, 0), off(kick, 8), off(kick, 16), off(kick, 24)], [16, 0, 16, 0].map((late) => Array(4).fill(late)));
+  for (const from of [0, 8, 16]) assert.deepEqual(off(hats, from), Array(4).fill(8), `SWING ${from}`);
+  pc.setPhraseGroove(0, null);
+  fill();
+});
+
+test('a live hit late in a GRV bar plays back where it was played, though SWING returns next', async () => {
+  for (const tap of [2.55, 2.6, 2.63]) {
+    fill();
+    pc.setTrackPocket(0, 1, { swing: 67, lean: 6 });
+    pc.updateStep(0, 8, { fx: 'GRV', fxValue: 0 }, 1);
+    let taken;
+    await play(tap + 0.4, { at: [[tap + 0.08, (engine) => { taken = engine.recordPosition(START + tap, 1); }]] });
+    for (let step = 0; step < 16; step++) pc.updateStep(0, step, { note: '---', instrumentId: null }, 1);
+    pc.updateStep(0, taken.step, { note: 'C-4', instrumentId: 16, velocity: 100, subTickOffset: taken.subTickOffset }, 1);
+    const { hats } = await play(5.5);
+    assert.ok(hats.some((at) => Math.abs(at - tap / UNIT) <= 0.75), `${tap}: ${JSON.stringify(taken)} ${hats}`);
+  }
   fill();
 });
 

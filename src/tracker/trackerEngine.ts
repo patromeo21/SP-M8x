@@ -125,6 +125,8 @@ interface TrackHistory {
   times: Float64Array;
   durations: Float64Array;
   rows: Int32Array;
+  /** 1 for a row played on the track's own clock (GRV). */
+  own: Uint8Array;
   head: number;
   size: number;
 }
@@ -277,7 +279,7 @@ export class TrackerEngine {
   private currentSegment: PatternSegment | null = null;
   /** The last few rows each track played (time, length, row), for its cursor and its recording. */
   private readonly trackHistory: TrackHistory[] = Array.from({ length: TRACK_COUNT }, () => ({
-    times: new Float64Array(HISTORY_SIZE), durations: new Float64Array(HISTORY_SIZE), rows: new Int32Array(HISTORY_SIZE), head: 0, size: 0,
+    times: new Float64Array(HISTORY_SIZE), durations: new Float64Array(HISTORY_SIZE), rows: new Int32Array(HISTORY_SIZE), own: new Uint8Array(HISTORY_SIZE), head: 0, size: 0,
   }));
   /** Steps scheduled and not fully heard yet, oldest first. */
   private checkpoints: StepCheckpoint[] = [];
@@ -684,14 +686,17 @@ export class TrackerEngine {
     // MTT in fixed 1/8 ticks (groove parity A2): the same time on any groove row.
     const unit = 60 / this.bpm / 4 / MTT_PER_STEP;
     const units = (seconds: number) => Math.round(seconds / unit);
-    if (track !== undefined && this.trackClocks[track] && this.currentSegment) {
+    if (track !== undefined && this.currentSegment) {
+      // Steps are planned ahead: the row being heard decides, even if the track is back on its SWING by now.
       const playing = this.rowAt(track, time);
-      if (playing && playing.duration > 0) {
+      const planned = playing ? this.rowAfter(track, playing.time) : null;
+      if (playing && playing.duration > 0 && (this.trackClocks[track] || playing.own || planned?.own)) {
         const length = this.trackLengths[track] || this.currentSegment.length;
         const late = time - playing.time;
-        const nextRow = late / playing.duration >= 0.5;
-        const anchor = nextRow ? playing.time + playing.duration : playing.time;
-        const step = nextRow ? (playing.row + 1) % length : playing.row;
+        // MTT reaches one row of the step's own length: before a short row, this row holds the hit exactly.
+        const nextRow = late / playing.duration >= 0.5 && !(planned && planned.time - time > planned.duration);
+        const anchor = nextRow ? planned?.time ?? playing.time + playing.duration : playing.time;
+        const step = nextRow ? planned?.row ?? (playing.row + 1) % length : playing.row;
         const here = units(playing.duration);
         return {
           step,
@@ -1161,26 +1166,41 @@ export class TrackerEngine {
     }
   }
 
-  private remember(trackIndex: number, time: number, duration: number, row: number): void {
+  private remember(trackIndex: number, time: number, duration: number, row: number, own = false): void {
     const history = this.trackHistory[trackIndex];
     history.times[history.head] = time;
     history.durations[history.head] = duration;
     history.rows[history.head] = row;
+    history.own[history.head] = own ? 1 : 0;
     history.head = (history.head + 1) % HISTORY_SIZE;
     history.size = Math.min(HISTORY_SIZE, history.size + 1);
   }
 
   /** The row a track was playing at `time` (latest remembered row that started by then), or -1. */
-  private rowAt(trackIndex: number, time: number): { row: number; time: number; duration: number } | null {
+  private rowAt(trackIndex: number, time: number): { row: number; time: number; duration: number; own: boolean } | null {
     const history = this.trackHistory[trackIndex];
-    let best: { row: number; time: number; duration: number } | null = null;
+    let best: { row: number; time: number; duration: number; own: boolean } | null = null;
     for (let index = 0; index < history.size; index++) {
       const at = (history.head - 1 - index + HISTORY_SIZE) % HISTORY_SIZE;
       if (history.times[at] <= time && (!best || history.times[at] > best.time)) {
-        best = { row: history.rows[at], time: history.times[at], duration: history.durations[at] };
+        best = { row: history.rows[at], time: history.times[at], duration: history.durations[at], own: history.own[at] === 1 };
       }
     }
     return best;
+  }
+
+  /** The first row a track plays after `time`, where it is planned already. */
+  private rowAfter(trackIndex: number, time: number): { row: number; time: number; duration: number; own: boolean } | null {
+    const history = this.trackHistory[trackIndex];
+    let next: { row: number; time: number; duration: number; own: boolean } | null = null;
+    for (let index = 0; index < history.size; index++) {
+      const at = (history.head - 1 - index + HISTORY_SIZE) % HISTORY_SIZE;
+      // Rows taken back by a pause or a tempo change have no time.
+      if (Number.isFinite(history.times[at]) && history.times[at] > time && (!next || history.times[at] < next.time)) {
+        next = { row: history.rows[at], time: history.times[at], duration: history.durations[at], own: history.own[at] === 1 };
+      }
+    }
+    return next;
   }
 
   /** The row a track is on as heard now, or where it was paused: its own under LOOP, GRV, HOP and RMX. Null when stopped. */
@@ -1384,7 +1404,7 @@ export class TrackerEngine {
         this.trackPasses[trackIndex], this.trackRows, this.trackPasses, true, pocket ? this.feel : undefined,
       );
     }
-    this.remember(trackIndex, from, lasts, row);
+    this.remember(trackIndex, from, lasts, row, true);
     this.advanceTrack(trackIndex, length);
     this.momentEnds.set(trackIndex, time + duration);
   }
@@ -1442,6 +1462,11 @@ export class TrackerEngine {
       this.currentSegment = segment;
       const localStep = scheduledStep - segment.startStep;
       const pattern = projectController.getState().tracker.patterns[segment.patternIndex];
+      // The same for the band: a phrase with a groove of its own takes it back from a GGR when it starts again.
+      if (localStep > 0 && localStep % segment.length === 0 && this.grooveFromCommand && pattern.groove !== undefined) {
+        this.switchGroove(this.phraseGroove(segment.patternIndex), scheduledStep);
+        duration = this.stepDuration(scheduledStep);
+      }
       const rmx = this.rmx;
       const grabbed = (length: number) => (rmx
         ? rmxStepIndex(localStep, Math.max(0, rmx.anchor - segment.startStep), length, rmxLoopLength(rmx.mode))
@@ -1458,8 +1483,10 @@ export class TrackerEngine {
       let alreadyPlayed = 0;
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
         const steps = trackSteps(pattern.tracks[trackIndex]?.loop, segment.length);
-        // SWING takes the place of a track's groove: one that ran on a GRV comes back to the phrase's beat.
-        const comesBack = this.trackClocks[trackIndex] !== null && pattern.tracks[trackIndex]?.pocket?.swing !== undefined;
+        // A GRV borrows a track from its saved SWING: the SWING returns, on the phrase's beat, when the track's
+        // phrase starts again. A track without SWING keeps its GRV, as on the M8.
+        const comesBack = this.trackClocks[trackIndex] !== null && pattern.tracks[trackIndex]?.pocket?.swing !== undefined
+          && localStep % steps === 0;
         if (comesBack) this.trackClocks[trackIndex] = null;
         if (!restart && !comesBack && steps === this.trackLengths[trackIndex]) continue;
         if (!restart && this.trackClocks[trackIndex]) {
@@ -1532,7 +1559,6 @@ export class TrackerEngine {
         duration = this.stepDuration(scheduledStep);
       }
       for (const [trackIndex, id] of grooves?.tracks ?? []) {
-        if (pattern.tracks[trackIndex]?.pocket?.swing !== undefined) continue;
         // From this row on the track runs groove `id` on its own clock, which plays the row itself.
         this.trackClocks[trackIndex] = this.makeTrackClock(id, stepTime);
         trackMask &= ~(1 << trackIndex);
