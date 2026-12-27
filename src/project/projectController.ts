@@ -14,6 +14,7 @@ import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt, trackSteps } from '../tracker/timingGrid';
 import { cleanPocket, cleanPull, type Pocket } from '../tracker/pocket';
+import { cleanMeter, isPlainMeter, MAX_PHRASE_STEPS, meterLength, type MeterBar } from '../tracker/meter';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -122,7 +123,8 @@ const anyCellCode = (code: unknown): boolean =>
     isSamplerCommand(code) || isSendCommand(code) || isMixerCommand(code) || isFlowCell(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 /** Phrase lengths in steps; 48 (3 bars) added in Stage 4.4e-6d. */
-export type PhraseLength = 16 | 32 | 48 | 64;
+/** Steps in a phrase: its bars added up, 64 at most (METER, owner 2026-12-27). */
+export type PhraseLength = number;
 
 export interface PadProjectData {
   id: string;
@@ -235,6 +237,8 @@ export interface Pattern {
   seed?: number;
   /** This phrase's own groove (owner 2026-12-26). Missing = the song groove. */
   groove?: number;
+  /** METER (owner 2026-12-27): the phrase's bars, adding up to `length`. Missing = bars of 4/4. */
+  meter?: MeterBar[];
 }
 
 export interface PhraseTrack {
@@ -299,6 +303,8 @@ export type ProjectStateListener = (state: ProjectState) => void;
 const STORAGE_KEY = 'SP_M8X_PROJECT_STATE_V1';
 const MIGRATION_BACKUP_KEY = 'SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS';
 const PHRASE_LENGTH = 32;
+/** Rows on a page; a phrase's rows are stored in whole pages. */
+const PAGE_STEPS = 16;
 const TRACK_COUNT = 8;
 const TABLE_PAGE_TICKS = 128;
 const TABLE_PAGES = 4;
@@ -322,7 +328,8 @@ function isMacroFxControls(value: unknown): value is MacroFxControls {
   });
 }
 
-function isPhraseLength(value: number): value is PhraseLength {
+/** A length without a meter, and what the stored rows are padded to: whole pages. */
+function isPhraseLength(value: number): boolean {
   return value === 16 || value === 32 || value === 48 || value === 64;
 }
 
@@ -808,7 +815,17 @@ function migrateProject(state: ProjectState): boolean {
         pattern.length = PHRASE_LENGTH;
         changed = true;
       }
-      if (!isPhraseLength(pattern.length)) throw new Error('Invalid phrase length.');
+      if (pattern.meter !== undefined) {
+        const meter = cleanMeter(pattern.meter);
+        if (meter && !isPlainMeter(meter) && meterLength(meter) === pattern.length) pattern.meter = meter;
+        else {
+          // A meter that does not fit its length: the phrase keeps its steps, in 4/4.
+          delete pattern.meter;
+          if (Number.isInteger(pattern.length) && pattern.length > 0) pattern.length = Math.min(MAX_PHRASE_STEPS, Math.ceil(pattern.length / PAGE_STEPS) * PAGE_STEPS);
+          changed = true;
+        }
+      }
+      if (pattern.meter === undefined && !isPhraseLength(pattern.length)) throw new Error('Invalid phrase length.');
       if (pattern.seed !== undefined && (!Number.isInteger(pattern.seed) || pattern.seed < 0 || pattern.seed > 0xffffffff)) {
         throw new Error('Invalid phrase seed.');
       }
@@ -1874,12 +1891,30 @@ class ProjectController {
     this.assertWritable();
     const pattern = this.state.tracker.patterns[patternIndex];
     if (!pattern || !isPhraseLength(length)) throw new Error('Invalid phrase length or pattern.');
-    if (pattern.length === length) return;
+    if (pattern.length === length && !pattern.meter) return;
+    this.resizePhrase(pattern, length);
+    delete pattern.meter;
+    this.notify();
+  }
+
+  /** METER: the phrase's bars. LEN becomes their total; steps past it stay saved and are not played. */
+  public setPatternMeter(patternIndex: number, bars: readonly MeterBar[]): void {
+    this.assertWritable();
+    const pattern = this.state.tracker.patterns[patternIndex];
+    const meter = cleanMeter(bars);
+    if (!pattern || !meter) throw new Error('Invalid phrase meter or pattern.');
+    this.resizePhrase(pattern, meterLength(meter));
+    if (isPlainMeter(meter)) delete pattern.meter;
+    else pattern.meter = meter;
+    this.notify();
+  }
+
+  private resizePhrase(pattern: Pattern, length: PhraseLength): void {
+    const stored = Math.ceil(length / PAGE_STEPS) * PAGE_STEPS;
     for (const track of pattern.tracks) {
-      while (track.steps.length < length) track.steps.push(emptyStep());
+      while (track.steps.length < stored) track.steps.push(emptyStep());
     }
     pattern.length = length;
-    this.notify();
   }
 
   public updatePadMetadata(padId: string, metadata: Partial<PadProjectData>): void {

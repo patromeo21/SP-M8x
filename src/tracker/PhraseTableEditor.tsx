@@ -21,6 +21,7 @@ import { PocketPanel } from './PocketPanel';
 import { feelOffset, leastPull, pullAt, type Pocket } from './pocket';
 import { LightSelect } from './LightSelect';
 import { NudgeLane, type LaneHit, type LaneMarks, type LaneZoom } from './NudgeLane';
+import { layGroove, oddBars } from './meter';
 import { firstPass, laneHits, laneMarks, lanePass } from './lanePass';
 import { useHeardPass } from './useHeardPass';
 import { trackerBridge } from './trackerBridge';
@@ -339,17 +340,18 @@ export function PhraseTableEditor({
   const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
   const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
   // The groove this phrase plays, and where the track's POCKET puts each step on it.
-  const songGroove = normalizeGrooves(state.settings.grooves)[pattern.groove ?? state.settings.defaultGroove ?? 0];
+  const songGroove = layGroove(normalizeGrooves(state.settings.grooves)[pattern.groove ?? state.settings.defaultGroove ?? 0], pattern);
+  const feelBars = oddBars(pattern);
   const clockScale = state.settings.halfTime ? 2 : 1;
   const { pocket } = pattern.tracks[trackIndex];
-  const feelAt = (step: number) => feelOffset(pocket, step, songGroove, clockScale);
+  const feelAt = (step: number) => feelOffset(pocket, step, songGroove, clockScale, step, feelBars);
   /** How long a step lasts on this track, in MTT units: a nudge reaches that far. */
   const reachAt = (step: number) => (songGroove[step % songGroove.length] ?? 6) * MTT_PER_TICK + feelAt(step + 1) - feelAt(step);
   /** How far back PULL plays a hit of `step` that EUCLID rounded up by `pull`, in MTT units. */
   const pulledAt = (step: number, pull: number | undefined) => {
     if (!pocket?.pull || !pull) return 0;
     const { steps, loop: repeats } = pattern.tracks[trackIndex];
-    const { reach, limit } = pullAt(pocket, step, songGroove, clockScale, leastPull(steps[step === 0 ? trackSteps(repeats, pattern.length) - 1 : step - 1]));
+    const { reach, limit } = pullAt(pocket, step, songGroove, clockScale, leastPull(steps[step === 0 ? trackSteps(repeats, pattern.length) - 1 : step - 1]), step, feelBars);
     return -Math.min(limit, pull * reach);
   };
   const pullable = pattern.tracks[trackIndex].steps.slice(0, pattern.length).some((step) => (step.events?.length ? step.events.some((event) => event.pull !== undefined) : step.pull !== undefined));
@@ -369,7 +371,7 @@ export function PhraseTableEditor({
     const grooves = normalizeGrooves(state.settings.grooves);
     const id = pattern.groove ?? state.settings.defaultGroove ?? 0;
     const view = lanePass({
-      start: playing ?? firstPass(patternIndex, { id, rows: grooves[id] }), trackIndex, pattern, grooves, songGroove: { id, rows: grooves[id] }, scale: clockScale,
+      start: playing ?? firstPass(patternIndex, { id, rows: songGroove }), trackIndex, pattern, grooves, songGroove: { id, rows: songGroove }, scale: clockScale,
       playsTrig: (trig, count) => passesTrig(trig, count, heard.fill), peek: (at, row, count) => trackerBridge.peekRow(patternIndex, at, row, count),
     });
     const rows = track.steps.slice(0, loop).map((step, index) => laneHits(view, index, step));

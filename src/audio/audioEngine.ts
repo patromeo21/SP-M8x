@@ -379,12 +379,14 @@ class AudioEngine {
     gain.gain.setValueAtTime(0, clickTime + 0.02);
   }
 
-  public cancelMetronomeClicks(): void {
+  /** Takes back the clicks from `from` on, or every click still to come. */
+  public cancelMetronomeClicks(from = 0): void {
     const context = this.ctx;
     const gain = this.metronomeGain;
     if (!context || !gain) return;
-    gain.gain.cancelScheduledValues(context.currentTime);
-    gain.gain.setValueAtTime(0, context.currentTime);
+    const time = Math.max(context.currentTime, from);
+    gain.gain.cancelScheduledValues(time);
+    gain.gain.setValueAtTime(0, time);
   }
 
   public connectMasterCapture(node: AudioNode): () => void {

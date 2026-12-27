@@ -6,8 +6,9 @@
  */
 import type { Pattern, TrackerStepItem } from '../project/projectController';
 import type { LaneHit, LaneMarks } from './NudgeLane';
-import { feelOffset, leanPush, leastPull, POCKET_GUARD, pullAt, pullRange, type Pocket } from './pocket';
-import { clampMttToRow, MTT_PER_TICK, STEPS_PER_BAR, trackSteps } from './timingGrid';
+import { feelOffset, leanPush, leastPull, POCKET_GUARD, pullAt, pullRange, rowInBar, type Pocket } from './pocket';
+import { barLineAt, barLineFrom, layGroove, oddBars, phraseBeats } from './meter';
+import { clampMttToRow, MTT_PER_TICK, trackSteps } from './timingGrid';
 import { nthFires } from './variation';
 
 /** A groove clock: its rows in ticks, when its count 0 starts, and the count it plays next. */
@@ -16,7 +17,7 @@ export interface PassClock { id: number; rows: readonly number[]; origin: number
 /** The transport just before a track played the first row of a pass. Time 0 is when song step `step` starts. */
 export interface PassStart {
   patternIndex: number;
-  /** The song step to come, counted from the phrase's start and from PLAY. */
+  /** The song step to come, counted from the phrase's start, and from where its groove counts. */
   step: number;
   grooveStep: number;
   rows: readonly number[];
@@ -103,7 +104,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   trackIndex: number;
   pattern: Pattern;
   grooves: readonly (readonly number[])[];
-  /** The phrase's own groove, which draws the lane's grid. */
+  /** The phrase's own groove as it plays (laid out on its bars), which draws the lane's grid. */
   songGroove: { id: number; rows: readonly number[] };
   /** 2 under HALF. */
   scale: number;
@@ -124,6 +125,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   let grooveStep = start.grooveStep;
   let songTime = 0;
   const pocket: Pocket | undefined = pattern.tracks[trackIndex].pocket;
+  const bars = oddBars(pattern);
   const own = clocks[trackIndex];
   const firstRow = rows[trackIndex];
   const from = own ? clockTime(own) : 0;
@@ -164,7 +166,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
     };
   };
   const useSong = (next: { id: number; sure: boolean }, grooveRow: number) => {
-    groove = { id: next.id, rows: grooves[next.id], fromCommand: true };
+    groove = { id: next.id, rows: layGroove(grooves[next.id], pattern), fromCommand: true };
     grooveStep = grooveRow;
     for (let track = 0; track < TRACKS; track++) {
       const clock = clocks[track];
@@ -228,10 +230,10 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
       if (clocks[track]) continue;
       const row = lasts === 0 ? null : looked.get(track) ?? null;
       if (track === trackIndex && lasts > 0) {
-        const at = songTime + feelOffset(pocket, step, groove.rows, scale, grooveStep);
+        const at = songTime + feelOffset(pocket, step, groove.rows, scale, grooveStep, bars);
         const felt = pocket ? Math.max(Math.min(start.play, songTime), at) : at;
-        const after = songTime + lasts + feelOffset(pocket, step + 1, groove.rows, scale, grooveStep + 1);
-        show(row, felt, pocket ? after - felt : lasts, pullAt(pocket, step, groove.rows, scale, rowBefore(), grooveStep));
+        const after = songTime + lasts + feelOffset(pocket, step + 1, groove.rows, scale, grooveStep + 1, bars);
+        show(row, felt, pocket ? after - felt : lasts, pullAt(pocket, step, groove.rows, scale, rowBefore(), grooveStep, bars));
       }
       const hop = flow(track, row);
       advance(track, hop);
@@ -265,7 +267,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
       }
     }
     if (track === trackIndex) {
-      const late = (at: number) => (pocket ? leanPush(pocket, at) * scale : 0);
+      const late = (at: number) => (pocket ? leanPush(pocket, rowInBar(at, pattern.length, bars)) * scale : 0);
       const at = rows[track];
       const next = time + lasts + late(at + 1);
       const felt = pocket ? Math.max(Math.min(start.play, time), Math.min(time + late(at), next - POCKET_GUARD)) : time;
@@ -313,10 +315,13 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   if (own && (onStep === null || Math.abs(ownUnits - songUnits) > SAME)) {
     const place = start.step + from / songUnits;
     const perStep = songUnits / ownUnits;
+    const beats = phraseBeats(pattern);
+    const [before, after] = [barLineAt(beats, Math.floor(place)), barLineFrom(beats, Math.ceil(place))];
+    const line = place - before < after - place ? before : after;
     return {
       rows: played, lines: closed(lines, lastRow), charge, cut,
       columnAt: (row) => (row - firstRow) * ownUnits, ticksIn: () => ownUnits / MTT_PER_TICK,
-      drift: { shift: (place - STEPS_PER_BAR * Math.round(place / STEPS_PER_BAR)) * perStep - firstRow, perStep },
+      drift: { shift: (place - line) * perStep - firstRow, perStep },
     };
   }
   const base = (onStep ?? start.step) - firstRow;
