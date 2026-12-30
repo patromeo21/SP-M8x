@@ -286,7 +286,7 @@
 .fx-panel .phr-side .row2 .btn { min-height: 34px; }
 .fx-panel .phr-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 46px; gap: 8px; }
 .fx-panel .phr-col { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-.fx-panel .phr-col .btn { min-height: 44px; padding: 2px; font-size: 7.5px; }
+.fx-panel .phr-col .btn { min-height: 36px; padding: 2px; font-size: 7.5px; }
 .fx-panel .phr-col .slider { flex: 1; }
 .fx-panel .phr-side .g8 { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; width: 100%; }
 .fx-panel .phr-side .g8 .btn { min-height: 42px; flex-direction: column; padding: 2px; }

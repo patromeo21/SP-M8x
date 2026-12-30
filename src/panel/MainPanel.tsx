@@ -518,7 +518,7 @@ export function MainPanel(props: PanelControls) {
           style={{ transform: `scale(${scale})`, ['--fit' as string]: scale, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
             <PhraseOverlay body={props.renderPhrase(smallTool)} portrait={portrait} tool={smallTool} onTool={(tool) => setSmallTool((open) => (open === tool ? null : tool))}
-              onClose={togglePhrase} onExpand={() => openFull(smallTool)} />
+              onGroove={props.onOpenGroove} onClose={togglePhrase} onExpand={() => openFull(smallTool)} />
           )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
 
@@ -654,7 +654,7 @@ export function MainPanel(props: PanelControls) {
       {(menuPage || phraseFull) && (
         <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={goToPage}
           onExit={() => { setMenuPage(null); setPhraseFull(false); }}
-          title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false}
+          title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false} onGroove={menuPage ? undefined : props.onOpenGroove}
           needPads={picking || (menuSound && soundPage === 'PAD')}
           body={menuPage ? props.renderMenuPage(menuPage, {
             sound: soundBay, sliOn: sliShown, onSlice: (slice) => sli.handleTriggerPad(pad.id, undefined, 0, undefined, slice, false),

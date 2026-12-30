@@ -14,12 +14,14 @@ const hex = (n: number) => Math.max(0, n).toString(16).toUpperCase().padStart(2,
 interface Box { left: number; top: number; right: number; height: number }
 interface Side { left: number; top: number; width: number; height: number }
 
-export function PhraseOverlay({ body, portrait, tool, onTool, onClose, onExpand }: {
+export function PhraseOverlay({ body, portrait, tool, onTool, onGroove, onClose, onExpand }: {
   body: ReactNode;
   portrait: boolean;
   /** EUCLID's or POCKET's values are up, and their keys. */
   tool: PhraseTool | null;
   onTool: (tool: PhraseTool) => void;
+  /** The GROOVE window, over this view, so CLOSE comes back here (owner 2026-12-30). */
+  onGroove: () => void;
   onClose: () => void;
   onExpand: () => void;
 }) {
@@ -121,6 +123,8 @@ export function PhraseOverlay({ body, portrait, tool, onTool, onClose, onExpand 
           {(['euclid', 'pocket'] as const).map((item) => (
             <button key={item} type="button" className={`btn icy ${tool === item ? 'active' : ''}`} aria-pressed={tool === item} onClick={() => onTool(item)}>{item.toUpperCase()}</button>
           ))}
+          {/* Upright the panel's own GROOVE key stays in view. */}
+          {!portrait && <button type="button" className="btn icy" onClick={onGroove}>GROOVE</button>}
           <div ref={slider} className="slider" role="scrollbar" aria-label="Phrase rows" aria-orientation="vertical" aria-valuetext={thumb.label}
             onPointerDown={(event) => { drag.current = true; setFollow(false); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ } moveTo(event); }}
             onPointerMove={(event) => { if (drag.current) moveTo(event); }}

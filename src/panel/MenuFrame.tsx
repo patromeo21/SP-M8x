@@ -62,6 +62,8 @@ export interface MenuFrameProps {
   canUndo: boolean;
   onUndo: () => void;
   onMenu?: () => void;
+  /** GROOVE beside SOUND (owner 2026-12-30): the window opens over this view, so CLOSE comes back here. */
+  onGroove?: () => void;
   /** Step 4a: the header strip is gone, so these sit in the frame. */
   paused: boolean;
   onPause: () => void;
@@ -139,6 +141,7 @@ export function MenuFrame(props: MenuFrameProps) {
         <button type="button" className="btn icy" onClick={props.onRecQuant}>REC QUANT {props.recQuantLabel}</button>
         <button type="button" className="btn" onClick={props.onVel}>VEL {props.velLabel}</button>
         {!ownParts && <button type="button" className={`btn icy ${props.soundOpen ? 'active' : ''}`} aria-pressed={props.soundOpen} aria-label="Pad sound: volume, envelope, filter, modulation, sample and pad" onClick={props.onSound}>SOUND{perfMode ? (perfMode === 'mute' ? ' · MUTE ON' : ' · SOLO ON') : ''}</button>}
+        {props.onGroove && <button type="button" className="btn icy" onClick={props.onGroove}>GROOVE</button>}
         <span className="sp" />
         <button type="button" className="btn" disabled={!props.canUndo} onClick={props.onUndo}>UNDO</button>
         <button type="button" data-performance-touch className={`btn pink ${props.snapLit ? 'active' : ''}`} aria-label="Snapshot: tap to keep, hold to revert, double-tap to clear"
