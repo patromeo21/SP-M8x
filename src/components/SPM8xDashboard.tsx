@@ -12,11 +12,9 @@ import { useInputRecorder } from '../sampler/useInputRecorder';
 import { audioEngine } from '../audio/audioEngine';
 import { MasterOutput, MasterVolume, StorageStatus } from '../audio/MasterOutput';
 import { trackerEngine, type RecordedPosition } from '../tracker/trackerEngine';
-import { trackSteps } from '../tracker/timingGrid';
 import { NOTICE_MS, noticeStays } from '../lcd/lcdReadout';
 import { GroovePanel } from '../tracker/GroovePanel';
-import { grooveDelayedSteps } from '../tracker/grooves';
-import { MAX_PHRASE_STEPS } from '../tracker/meter';
+import { grooveDelayedSteps, phraseRows } from '../tracker/grooves';
 import { CLOCK_BPM, feelBpm, straightTicks } from '../tracker/halfTime';
 import { trackerBridge } from '../tracker/trackerBridge';
 import { projectController, type Pattern } from '../project/projectController';
@@ -49,7 +47,7 @@ import { NeutralRange } from './NeutralRange';
 import { emptyPadsMessage } from '../sampler/emptyPads';
 import { SamplerPage, type SamplerParts } from '../sampler/SamplerPage';
 import { currentHitVelocity, fixedVelocity, isVelocityMode, setFixedVelocity, setVelocityMode, velocityMode, type VelocityMode } from '../tracker/recordVelocity';
-import { isRecQuant, quantizeLoopPosition, quantizeRecordPosition, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
+import { isRecQuant, quantizeOnRows, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
 export type WorkspaceTab = 'panel' | 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
@@ -120,20 +118,18 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [velFixed, setVelFixed] = useState<number>(() => fixedVelocity());
   /** A recorded position snapped to REC QUANT (hits and let-go OFFs; live erase stays raw). */
   const quantized = useCallback(<T extends RecordedPosition>(position: T): T => {
-    const { step, subTickOffset, rowUnits, loop } = position;
-    if (loop) return { ...position, ...quantizeLoopPosition(step, subTickOffset, loop, recQuantRef.current, rowUnits) };
-    const length = projectController.getState().tracker.patterns[position.patternIndex]?.length ?? 16;
-    return { ...position, ...quantizeRecordPosition(step, subTickOffset, length, recQuantRef.current, rowUnits) };
+    const { subTickOffset, rowUnits, gridStep, near } = position;
+    return { ...position, ...quantizeOnRows(subTickOffset, gridStep, near, recQuantRef.current, rowUnits) };
   }, []);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
   // M8 grooves (step 3b-1): the playing groove's late steps, for the phrase view's swing marks.
-  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(trackerEngine.getGroove().rows, straightTicks(projectController.getState().settings), MAX_PHRASE_STEPS));
+  const [delayedSteps, setDelayedSteps] = useState(() => grooveDelayedSteps(phraseRows(trackerEngine.getGroove().rows), straightTicks(projectController.getState().settings)));
   const [grooveOpen, setGrooveOpen] = useState(false);
   const [grooveId, setGrooveId] = useState(() => trackerEngine.getGroove().id);
   useEffect(() => trackerEngine.subscribeGroove((id, rows) => {
     setGrooveId(id);
-    setDelayedSteps(grooveDelayedSteps(rows, straightTicks(projectController.getState().settings), MAX_PHRASE_STEPS));
+    setDelayedSteps(grooveDelayedSteps(phraseRows(rows), straightTicks(projectController.getState().settings)));
   }), []);
   // A stopped transport shows the song groove of whatever project is loaded.
   useEffect(() => projectController.subscribe(() => { if (!trackerEngine.isPlaying()) trackerEngine.refreshGroove(); }), []);
@@ -329,11 +325,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     if (!playing) return;
     trackerEngine.pause();
     const state = projectController.getState();
-    const phrase = state.tracker.patterns[state.settings.activePatternIndex];
-    const track = projectController.getSelectedTrackIndex();
-    // A looping track (LOOP) pauses on its own step, not the phrase's.
-    const loops = phrase !== undefined && trackSteps(phrase.tracks[track]?.loop, phrase.length) < phrase.length;
-    const snapStep = (loops ? trackerEngine.heardRow(track) : null) ?? (playhead >= 0 ? playhead : 0);
+    // A track pauses on its own row, which a HOP can have moved off the others'.
+    const snapStep = trackerEngine.heardRow(projectController.getSelectedTrackIndex()) ?? (playhead >= 0 ? playhead : 0);
     const resolved = resolvePausedPadTarget(pausedPadTarget, {
       isPlaying: false,
       steps: buildTriggeredInstSteps(snapStep),

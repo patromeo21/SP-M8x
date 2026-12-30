@@ -1,4 +1,4 @@
-// EUCLID's PAGE / PHRASE / LOOP, clean hits and a track's own length (owner 2026-12-26).
+// EUCLID's fill and clean hits (owner 2026-12-26), and a track made shorter with HOP (owner 2026-12-30; was LOOP).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
@@ -14,7 +14,7 @@ const bundle = await build({
   stdin: {
     contents: [
       "export { euclidPlan } from './src/tracker/euclidPattern.ts';",
-      "export { REC_QUANT_OPTIONS, quantizeLoopPosition, quantizeRecordPosition } from './src/tracker/recordQuantize.ts';",
+      "export { REC_QUANT_OPTIONS, quantizeOnRows, quantizeRecordPosition } from './src/tracker/recordQuantize.ts';",
       "export { trackerBridge } from './src/tracker/trackerBridge.ts';",
       "export { TrackerEngine } from './src/tracker/trackerEngine.ts';",
       "export { audioEngine } from './src/audio/audioEngine.ts';",
@@ -37,50 +37,30 @@ const track = (index = 0) => pc.getState().tracker.patterns[0].tracks[index];
 const cells = (step) => Object.fromEntries(Object.entries(step).filter(([, value]) => value !== undefined));
 const EMPTY = { note: '---', instrumentId: null };
 
-function blank(length = 32) {
-  pc.setPatternLength(0, length);
+function blank() {
   for (let index = 0; index < 8; index++) pc.clearTrackSteps(0, index);
 }
 
-test('PAGE fills the 16 steps in view, PHRASE repeats to the end, LOOP writes the pattern once', () => {
-  const row = (plan) => `${plan.start}:${plan.hits.map((hit) => (hit ? 'x' : '.')).join('')}`;
-  assert.equal(row(euclidPlan('page', 16, 4, 0, 1, 32)), '16:x...x...x...x...');
-  assert.equal(row(euclidPlan('page', 6, 1, 0, 0, 32)), '0:x.....x.....x...', 'a short one repeats, and the page cuts it');
-  assert.equal(row(euclidPlan('phrase', 20, 4, 0, 1, 32)), `0:${'x....x....x....x....'}${'x....x....x.'}`);
-  assert.equal(row(euclidPlan('loop', 12, 5, 0, 1, 32)), '0:x..x.x..x.x.');
+test('EUCLID fills the 16 steps: a short pattern repeats and the end cuts it', () => {
+  const row = (plan) => plan.hits.map((hit) => (hit ? 'x' : '.')).join('');
+  assert.equal(row(euclidPlan(16, 4, 0)), 'x...x...x...x...');
+  assert.equal(row(euclidPlan(6, 1, 0)), 'x.....x.....x...');
+  assert.equal(row(euclidPlan(12, 5, 0)), 'x..x.x..x.x.x..x');
 });
 
-test('APPLY on a page leaves the other page alone; the whole APPLY is one UNDO, loop included', () => {
+test('the whole APPLY is one UNDO', () => {
   blank();
   pc.updateStep(0, 3, { note: 'C-4', instrumentId: HAT, velocity: 60 }, 0);
-  const page = euclidPlan('page', 16, 4, 0, 1, 32);
-  assert.deepEqual(pc.applyEuclideanPattern(0, 0, page.hits, HAT, stacker, { start: page.start }), { placed: 4, full: 0 });
-  assert.deepEqual(track().steps.flatMap((step, at) => (step.instrumentId === HAT ? [at] : [])), [3, 16, 20, 24, 28]);
   const before = structuredClone(track());
-  const loop = euclidPlan('loop', 12, 5, 0, 0, 32);
-  pc.applyEuclideanPattern(0, 0, loop.hits, HAT, stacker, { start: loop.start, loop: 12 });
-  assert.equal(track().loop, 12);
+  assert.deepEqual(pc.applyEuclideanPattern(0, 0, euclidPlan(16, 4, 0).hits, HAT, stacker), { placed: 4, full: 0 });
+  assert.deepEqual(track().steps.flatMap((step, at) => (step.instrumentId === HAT ? [at] : [])), [0, 4, 8, 12]);
   pc.undo();
   assert.deepEqual(track(), before);
-});
-
-test('a loop as long as the phrase is no loop; END, CLR and a shorter LEN free the track', () => {
-  blank();
-  pc.setTrackLoop(0, 0, 32);
-  assert.equal('loop' in track(), false);
-  pc.setTrackLoop(0, 0, 12);
-  assert.equal(track().loop, 12);
-  pc.setTrackLoop(0, 0, null);
-  assert.equal('loop' in track(), false);
-  pc.setTrackLoop(0, 0, 12);
-  pc.clearTrackSteps(0, 0);
-  assert.equal('loop' in track(), false);
-  assert.throws(() => pc.setTrackLoop(0, 0, 0));
-  assert.throws(() => pc.setTrackLoop(0, 0, 2.5));
+  assert.throws(() => pc.applyEuclideanPattern(0, 0, Array(17).fill(true), HAT, stacker));
 });
 
 test('clean hits: a new hit takes nothing over from its row, a removed one leaves nothing behind', () => {
-  blank(16);
+  blank();
   const left = { velocity: 40, subTickOffset: 9, fx: 'BND', fxValue: 5, tableRef: { mode: 'free', table: 3 }, trig: { cycleCondition: '1:2' } };
   pc.updateStep(0, 0, { note: '---', instrumentId: null, ...left }, 0);
   pc.updateStep(0, 1, { note: 'D-4', instrumentId: HAT, ...left }, 0);
@@ -90,14 +70,14 @@ test('clean hits: a new hit takes nothing over from its row, a removed one leave
 });
 
 test('commands that steer the track stay, and COND with them while the row still does something', () => {
-  blank(16);
+  blank();
   pc.updateStep(0, 0, { note: 'C-4', instrumentId: HAT, velocity: 90, fx: 'HOP', fxValue: 4, fx2: 'RET', fx2Value: 3, fx3: 'CHA', fx3Value: 8, trig: { cycleCondition: '1:2' } }, 0);
   pc.applyEuclideanPattern(0, 0, [false], HAT, stacker);
   assert.deepEqual(cells(track().steps[0]), { ...EMPTY, trig: { cycleCondition: '1:2' }, fx: 'HOP', fxValue: 4, fx3: 'CHA', fx3Value: 8 });
 });
 
 test('a hit already there keeps its VOL, MTT and FX; another pad gets a stack, a full step is left', () => {
-  blank(16);
+  blank();
   pc.updateStep(0, 0, { note: 'C-4', instrumentId: HAT, velocity: 55, subTickOffset: -7, fx: 'RET', fxValue: 3 }, 0);
   pc.updateStep(0, 1, { note: 'C-4', instrumentId: KICK, velocity: 100 }, 0);
   pc.updateStep(0, 2, { note: 'C-4', instrumentId: KICK, velocity: 100, events: [event(KICK), event(17)] }, 0);
@@ -110,7 +90,7 @@ test('a hit already there keeps its VOL, MTT and FX; another pad gets a stack, a
 });
 
 test('when the first pad of a stack goes, the next one names the row; old saves with the wrong name are put right', () => {
-  blank(16);
+  blank();
   const stack = { note: 'C-4', instrumentId: HAT, velocity: 60, subTickOffset: 4, fx: 'BND', fxValue: 5, events: [event(HAT, { velocity: 60, subTickOffset: 4, fx: 'BND', fxValue: 5 }), event(KICK, { velocity: 101, subTickOffset: -3 })] };
   pc.updateStep(0, 0, structuredClone(stack), 0);
   pc.updateStep(0, 1, structuredClone(stack), 0);
@@ -123,14 +103,14 @@ test('when the first pad of a stack goes, the next one names the row; old saves 
   assert.deepEqual(named(track().steps[1]), [KICK, 101, -3, 1]);
   const old = structuredClone(pc.getState());
   Object.assign(old.tracker.patterns[0].tracks[0].steps[0], { instrumentId: HAT, velocity: 60 });
-  old.tracker.patterns[0].tracks[1].loop = 'x';
+  old.tracker.patterns[0].tracks[1].loop = 5;
   pc.importProjectJson(old);
   assert.deepEqual(named(track().steps[0]), [KICK, 101, -3, 1]);
-  assert.equal('loop' in track(1), false);
+  assert.equal('loop' in track(1), false, 'a phrase of 16 rows has no LOOP');
 });
 
 test('a drag in the nudge lane moves the hits it holds, in one UNDO', () => {
-  blank(16);
+  blank();
   pc.updateStep(0, 4, { note: 'C-4', instrumentId: HAT, velocity: 90, events: [event(HAT), event(KICK)] }, 0);
   pc.setHitMtt(0, 4, 0, [1], 12);
   assert.deepEqual([track().steps[4].subTickOffset ?? 0, ...track().steps[4].events.map((item) => item.subTickOffset)], [0, 0, 12]);
@@ -175,63 +155,67 @@ async function heard(steps, events = []) {
 const every = (count, until) => Array.from({ length: until }, (_, at) => at).filter((at) => at % count === 0);
 const put = (at) => pc.updateStep(0, at, { note: 'C-4', instrumentId: HAT, velocity: 100 }, 0);
 
-test('LOOP: the track repeats at its own length against the phrase; hits past it are silent', async () => {
+const hop = (at, value = 0, extra = {}) => pc.updateStep(0, at, { fx: 'HOP', fxValue: value, ...extra }, 0);
+
+test('HOP makes a track shorter: it goes round against the phrase, and the rows from the HOP on are silent', async () => {
   blank();
   put(0);
-  put(20);
-  pc.setTrackLoop(0, 0, 12);
-  assert.deepEqual(await heard(50), every(12, 48));
-  pc.setTrackLoop(0, 0, null);
-  assert.deepEqual(await heard(50), [0, 20, 32]);
+  put(12);
+  put(14);
+  hop(12);
+  assert.deepEqual(await heard(50), every(12, 48), 'the HOP row takes no time and plays nothing');
+  pc.updateStep(0, 12, { fx: '', fxValue: 0 }, 0);
+  assert.deepEqual(await heard(50), [0, 12, 14, 16, 28, 30, 32, 44, 46]);
 });
 
-test('END while it plays puts the track back in line with the phrase, and UNDO brings the loop back', async () => {
+test('HOP taken away while it plays: the track runs on from its own row; UNDO brings the HOP back', async () => {
   blank();
   put(0);
-  put(30);
-  pc.setTrackLoop(0, 0, 12);
-  assert.deepEqual(await heard(50, [[20.4, () => pc.setTrackLoop(0, 0, null)]]), [0, 12, 30, 32]);
-  assert.deepEqual(await heard(50, [[13.4, () => pc.undo()]]), [0, 24, 36], 'from there on as if it had always looped');
+  hop(12);
+  // Row 0 on steps 0 and 12; without the HOP the pass from 12 lasts 16 steps.
+  assert.deepEqual(await heard(50, [[20.4, () => pc.updateStep(0, 12, { fx: '', fxValue: 0 }, 0)]]), [0, 12, 28, 44]);
+  assert.deepEqual(await heard(50, [[20.4, () => pc.undo()]]), [0, 16, 28, 40]);
 });
 
-test('pause and resume keep the loop where it was', async () => {
+test('pause and resume keep a shorter track where it was', async () => {
   blank();
   put(0);
-  pc.setTrackLoop(0, 0, 12);
+  hop(12);
   assert.deepEqual(await heard(50, [[15.5, (engine) => engine.pause()], [19.5, (engine) => engine.resume()]]), [0, 12, 28, 40]);
 });
 
-test('DJFX LOOPER repeats what a looping track was playing', async () => {
+test('DJFX LOOPER repeats what a shorter track was playing', async () => {
   blank();
   put(0);
-  pc.setTrackLoop(0, 0, 5);
-  // Grabbed on steps 20-21 (rows 0 and 1 of the loop), let go at 27.
+  hop(5);
+  // Grabbed on steps 20-21 (rows 0 and 1), let go at 27.
   const during = await heard(34, [[20.2, (engine) => engine.startRmx('A', 2)], [27.2, (engine) => engine.stopRmx()]]);
   assert.deepEqual(during.filter((at) => at < 20), [0, 5, 10, 15]);
   assert.ok([22, 24, 26].every((at) => during.includes(at)), `${during}`);
 });
 
-test('a hit recorded on a looping track lands on the row that was playing, on the grid of the phrase', async () => {
+test('a hit recorded on a shorter track lands on the row that was playing, on the grid of the song', async () => {
   blank();
-  pc.setTrackLoop(0, 0, 7);
+  hop(7);
   const taps = [];
   await heard(40, [3.1, 9.4, 17.8, 25.3].map((at) => [at + 0.3, (engine) => taps.push([at, engine.recordPosition(10.08 + at * 0.125, 0), engine.recordPosition(10.08 + at * 0.125, 1)])]));
   assert.equal(taps.length, 4);
-  for (const [at, looped, plain] of taps) {
+  for (const [at, short, plain] of taps) {
     const song = Math.round(at);
-    assert.deepEqual([looped.step, looped.loop], [song % 7, { songStep: song, length: 7 }]);
-    assert.deepEqual([plain.step, plain.loop], [song % 32, undefined]);
-    assert.equal(looped.subTickOffset, plain.subTickOffset);
+    assert.deepEqual([short.step, short.gridStep, plain.step, plain.gridStep], [song % 7, song, song % 16, song]);
+    assert.equal(short.subTickOffset, plain.subTickOffset);
     for (const grid of m.REC_QUANT_OPTIONS) {
-      const onLoop = m.quantizeLoopPosition(looped.step, looped.subTickOffset, looped.loop, grid, looped.rowUnits);
+      const onTrack = m.quantizeOnRows(short.subTickOffset, short.gridStep, short.near, grid, short.rowUnits);
       const onPhrase = m.quantizeRecordPosition(song + 64, plain.subTickOffset, 256, grid, plain.rowUnits);
-      assert.deepEqual([onLoop.step, onLoop.subTickOffset], [(onPhrase.step - 64 + 70) % 7, onPhrase.subTickOffset], `${grid} at ${at}`);
+      assert.deepEqual([onTrack.step, onTrack.subTickOffset], [(onPhrase.step - 64 + 70) % 7, onPhrase.subTickOffset], `${grid} at ${at}`);
+      const onPlain = m.quantizeOnRows(plain.subTickOffset, plain.gridStep, plain.near, grid, plain.rowUnits);
+      assert.deepEqual([onPlain.step, onPlain.subTickOffset], [(onPhrase.step - 64 + 16) % 16, onPhrase.subTickOffset], `${grid} at ${at}, 16 rows`);
     }
   }
 });
 
 test('X on a stack and CLR HITS take the removed hit\'s FX along; the hit that stays keeps its own', () => {
-  blank(16);
+  blank();
   const both = () => ({ note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, events: [event(HAT, { velocity: 60, fx: 'BND', fxValue: 5 }), event(KICK, { velocity: 101, fx: 'RET', fxValue: 3 })] });
   pc.updateStep(0, 0, both(), 0);
   pc.updateStep(0, 1, both(), 0);
@@ -247,7 +231,7 @@ test('X on a stack and CLR HITS take the removed hit\'s FX along; the hit that s
 });
 
 test('live ERASE takes the hit\'s own FX along, on a plain step and on a stack', () => {
-  blank(16);
+  blank();
   pc.updateStep(0, 0, { note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, fx2: 'HOP', fx2Value: 0 }, 0);
   pc.updateStep(0, 1, { note: 'C-4', instrumentId: HAT, velocity: 60, fx: 'BND', fxValue: 5, events: [event(HAT, { fx: 'BND', fxValue: 5 }), event(KICK, { velocity: 101, fx: 'RET', fxValue: 3 })] }, 0);
   pc.updateStep(0, 2, structuredClone(track().steps[1]), 0);

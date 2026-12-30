@@ -35,13 +35,11 @@ const BPM = 120;
 const UNIT = 60 / BPM / 4 / 48;
 
 const clear = () => {
-  pc.setPatternLength(0, 16);
   pc.setDefaultGroove(0);
   pc.setPhraseGroove(0, null);
   [[6, 6], [8, 4], [6, 5], [9, 3]].forEach((rows, id) => pc.setGrooveRows(id, rows));
   for (let track = 0; track < 8; track++) {
     pc.setTrackPocket(0, track, null);
-    pc.setTrackLoop(0, track, null);
     for (let step = 0; step < 16; step++) {
       pc.updateStep(0, step, { note: track === 0 ? 'C-4' : '---', instrumentId: track === 0 ? 0 : null, velocity: 100, events: undefined, trig: undefined, subTickOffset: 0,
         fx: '', fxValue: 0, fx2: '', fx2Value: 0, fx3: '', fx3Value: 0 }, track);
@@ -56,7 +54,7 @@ const view = (start, fill = false) => {
   const pass = lanePass({ start: start ?? firstPass(0, { id, rows: settings.grooves[id] }), trackIndex: 0, pattern, grooves: settings.grooves, songGroove: { id, rows: settings.grooves[id] },
     scale: 1, playsTrig: (trig, count) => passesTrig(trig, count, fill), peek: (track, row, count) => trackerBridge.peekRow(0, track, row, count) });
   const rows = pattern.tracks[0].steps.slice(0, 16).map((step, index) => ({ step: index, at: pass.columnAt(index), ...laneHits(pass, index, step) }));
-  return { pass, rows, marks: laneMarks(pass, pattern.tracks[0].steps, 16, Boolean(start), new Map()),
+  return { pass, rows, marks: laneMarks(pass, pattern.tracks[0].steps, Boolean(start), new Map()),
     times: rows.flatMap(({ at, hits: blocks, repeats }) => [...blocks.filter(({ silent }) => !silent).map(({ feel, offset }) => at + feel + offset), ...repeats.map((repeat) => at + repeat)]).sort((a, b) => a - b) };
 };
 /** Plays, and returns the hits and each pass of track 1 as the engine noted it. */
@@ -80,9 +78,9 @@ test('the first pass: GRV, RET, DEL and HOP put the hits where they are heard', 
   pc.updateStep(0, 9, { fx2: 'DEL', fx2Value: 3 }, 0);
   pc.updateStep(0, 13, { fx: 'HOP', fxValue: 0 }, 0);
   const { times, marks, pass, rows } = view();
-  assert.deepEqual(times.map((at) => Math.round(at)), [0, 56, 96, 152, 192, 256, 288, 304, 320, 336, 352, 384, 472, 480, 544, 576, 640]);
-  assert.deepEqual([...marks.silent], [14, 15]);
-  assert.deepEqual(marks.lines, [{ from: 4, to: 14, sure: true }]);
+  assert.deepEqual(times.map((at) => Math.round(at)), [0, 56, 96, 152, 192, 256, 288, 304, 320, 336, 352, 384, 472, 480, 544, 576]);
+  assert.deepEqual([...marks.silent], [13, 14, 15], 'the HOP row plays nothing itself');
+  assert.deepEqual(marks.lines, [{ from: 4, to: 13, sure: true }]);
   assert.deepEqual([...marks.commands].map(([row, { tone }]) => `${row} ${tone}`), ['4 flow', '6 note', '9 note', '13 flow']);
   assert.deepEqual([pass.charge.code, pass.charge.id, rows[9].hits[0].delayed], ['GRV', 1, true]);
   const { heard } = await play(1.6);
@@ -134,7 +132,7 @@ test('a row heard just before its SWING comes back is not played again by a GRV 
   clear();
   pc.setDefaultGroove(1);
   pc.setTrackPocket(0, 0, { swing: 67, push: -6 });
-  pc.setTrackLoop(0, 0, 5);
+  pc.updateStep(0, 5, { fx: 'HOP', fxValue: 0 }, 0);
   pc.updateStep(0, 0, { fx: 'GRV', fxValue: 0 }, 0);
   const { heard } = await play(9);
   assert.ok(heard.length > 60);

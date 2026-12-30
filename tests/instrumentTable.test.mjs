@@ -687,16 +687,14 @@ test('table RNL (was RND) wobbles the cell to its left on each visit; no rolls, 
   assert.deepEqual(still, [0, 0, 0]);
 });
 
-test('phrases can be 48 steps (3 bars) (Stage 4.4e-6d)', () => {
-  const before = projectController.getState().tracker.patterns[0].length;
-  projectController.setPatternLength(0, 48);
+test('a phrase is 16 rows on every track (owner 2026-12-30; was up to 64 steps)', () => {
   const pattern = projectController.getState().tracker.patterns[0];
-  assert.equal(pattern.length, 48);
-  assert.ok(pattern.tracks.every((track) => track.steps.length >= 48), 'every track has room for 48 steps');
-  projectController.updateStep(0, 47, { note: 'C-4', instrumentId: 0 }, 0);
-  assert.equal(projectController.getState().tracker.patterns[0].tracks[0].steps[47].note, 'C-4', 'the last step is editable');
-  assert.throws(() => projectController.setPatternLength(0, 40), /phrase length/);
-  projectController.setPatternLength(0, before);
+  assert.equal(pattern.length, 16);
+  assert.ok(pattern.tracks.every((track) => track.steps.length === 16));
+  projectController.updateStep(0, 15, { note: 'C-4', instrumentId: 0 }, 0);
+  assert.equal(pattern.tracks[0].steps[15].note, 'C-4', 'the last step is editable');
+  assert.throws(() => projectController.updateStep(0, 16, {}, 0), /step index/);
+  projectController.clearTrackSteps(0, 0);
 });
 
 test('SLICE NOTES in phrases: notes pick slices at their own pitch; past the last slice is silent (Stage 4.5b)', () => {

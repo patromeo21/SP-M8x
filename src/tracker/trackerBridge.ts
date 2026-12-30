@@ -62,7 +62,7 @@ export interface RmxScope {
   stepIndex: number;
   firstTrack: number;
   lastTrack: number;
-  /** Each track's own grabbed row, given when a track in the range loops at its own length (LOOP). */
+  /** Each track's own grabbed row (HOP and RMX move a track off the others' rows). */
   trackSteps?: readonly number[];
   /** T2c tick modes: ticks (0-7) where the grabbed step re-fires in this step; unset = once on the step. */
   hitTicks?: readonly number[];
@@ -664,16 +664,6 @@ export class TrackerBridge {
   /** TBX held per track (M8 alignment): the free table id each track's hits run beside their own. */
   private heldTbx = new Map<number, number>();
 
-  /** Phrase HOPs that played on the latest step, by track, until the transport takes them. */
-  private hops = new Map<number, number>();
-
-  /** The HOP value a track's latest step played (FF = stop), once; undefined = no HOP. */
-  takeHop(trackId: number): number | undefined {
-    const hop = this.hops.get(trackId);
-    this.hops.delete(trackId);
-    return hop;
-  }
-
   /**
    * Groove parity A (owner 2026-12-18): the length of a straight (06) step at the transport's tempo.
    * Every tick value (DEL, KIL, OFF, RET, PSL, table ticks) uses this fixed tick, so a swung 07 row
@@ -705,6 +695,11 @@ export class TrackerBridge {
 
   /** RMX played on the latest step(s), left to right, until the transport takes them (step 3b-2). */
   private remixes: { track: number; x: number; y: number }[] = [];
+
+  /** The RMX of this moment that have not taken effect yet. */
+  waitingRemixes(): readonly { track: number; x: number; y: number }[] {
+    return this.remixes;
+  }
 
   takeRemixes(): { track: number; x: number; y: number }[] {
     const taken = this.remixes;
@@ -753,10 +748,9 @@ export class TrackerBridge {
     this.heldTbx = new Map(memory.tables);
   }
 
-  /** Forgets what RND would re-play, pending HOPs and held TBX tables; the transport calls this on PLAY. */
+  /** Forgets what RND would re-play and held TBX tables; the transport calls this on PLAY. */
   resetVariationMemory(): void {
     this.laneMemories.clear();
-    this.hops.clear();
     this.heldTbx.clear();
     this.remixes = [];
   }
@@ -853,6 +847,20 @@ export class TrackerBridge {
     return found;
   }
 
+  /** The HOP a track is about to come to on pass `pass` (FF = stop), when CHA / NTH let it through; it changes nothing. */
+  readHop(patternIndex: number, trackIndex: number, row: number, pass: number): number | undefined {
+    const pattern = projectController.getState().tracker.patterns[patternIndex];
+    const track = pattern?.tracks[trackIndex];
+    const cells = track?.steps[row];
+    if (!pattern || !track || !cells) return undefined;
+    const lane = ([cells.fx, cells.fx2, cells.fx3] as unknown[]).indexOf('HOP');
+    if (lane < 0) return undefined;
+    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(track.id) ?? [])] as LaneMemory);
+    if (!played?.lanes[lane]) return undefined;
+    const raw = [cells.fxValue, cells.fx2Value, cells.fx3Value][lane];
+    return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0;
+  }
+
   /** A row as it plays on pass `pass`, for the nudge lane; it changes nothing the transport uses. */
   peekRow(patternIndex: number, trackIndex: number, row: number, pass: number): { hit: boolean; lanes: readonly boolean[]; step: TrackerStepItem } | null {
     const pattern = projectController.getState().tracker.patterns[patternIndex];
@@ -907,14 +915,6 @@ export class TrackerBridge {
       if (!played) continue;
       const { stored, hit, lanes, random } = played;
       let { step, events } = played;
-      // Phrase HOP (M8 alignment): tell the transport where this track goes next, if its lane played.
-      if (!inRmxRange) {
-        const hopLane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('HOP');
-        if (hopLane >= 0 && lanes[hopLane]) {
-          const raw = [stored.fxValue, stored.fx2Value, stored.fx3Value][hopLane];
-          this.hops.set(track.id, typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0);
-        }
-      }
       // TBX (M8 alignment): an aux table is held on the track from its step until TBX 00 (table id 0)
       // or another TBX; every hit on the track runs it. PLAY starts with none.
       if (hit && !inRmxRange && typeof stored.tableId === 'number') {

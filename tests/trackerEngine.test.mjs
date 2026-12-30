@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
-import { GRID_URL, GROOVES_URL, HALF_TIME_URL, METER_URL, POCKET_URL } from './helpers/timingGridModule.mjs';
+import { GRID_URL, GROOVES_URL, HALF_TIME_URL, POCKET_URL } from './helpers/timingGridModule.mjs';
 import { withGrid } from './helpers/timingGridModule.mjs';
 
 const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
@@ -37,7 +37,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     getState: () => ({
       settings: { activePatternIndex: 0 },
       tracker: {
-        patterns: [2, 16].map((length) => ({
+        patterns: [16, 16].map((length) => ({
           length,
           tracks: Array.from({ length: 8 }, (_, id) => ({
             id,
@@ -76,7 +76,6 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
       .replace("'./grooves'", `'${GROOVES_URL}'`)
       .replace("'./halfTime'", `'${HALF_TIME_URL}'`)
       .replace("'./pocket'", `'${POCKET_URL}'`)
-      .replace("'./meter'", `'${METER_URL}'`)
       .replace("'./timingGrid'", `'${GRID_URL}'`)
       .replace("'./trigEvaluator'", `'${moduleUrl(trigSource)}'`)
       .replace("'../audio/audioEngine'", `'${moduleUrl('export const audioEngine = globalThis.trackerTestAudio;')}'`)
@@ -95,18 +94,18 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     assert.equal(calls[0][2], 0.125);
     assert.deepEqual(metronomeCalls, [[12.58, 0.15, true]]);
     assert.equal(tracker.recordPosition(12.55), null);
-    assert.deepEqual(tracker.recordPosition(12.58 + 0.125 * 0.7), { step: 1, subTickOffset: -14, patternIndex: 0, rowUnits: [48, 48, 48] }); // MTT since 3c (was -2 eighths): -0.3 step; 1/8 ticks since groove parity A2 (same on a straight row)
+    assert.deepEqual(tracker.recordPosition(12.58 + 0.125 * 0.7), { step: 1, subTickOffset: -14, patternIndex: 0, rowUnits: [48, 48, 48], gridStep: 1, near: [14, 15, 0, 1, 2, 3, 4] }); // MTT since 3c (was -2 eighths): -0.3 step; 1/8 ticks since groove parity A2 (same on a straight row)
     context.currentTime = 12.56;
     interval.callback();
     assert.deepEqual(calls.map(([step]) => step), [0, 1]);
     context.currentTime = 12.71;
     interval.callback();
     assert.equal(steps.at(-1), 1);
-    assert.deepEqual(calls.map(([step]) => step), [0, 1, 0]);
+    assert.deepEqual(calls.map(([step]) => step), [0, 1, 2]);
     assert.equal(tracker.startRmx('B', 1), true);
     context.currentTime = 12.84;
     interval.callback();
-    assert.deepEqual(calls.at(-1)[3], { stepIndex: 1, firstTrack: 4, lastTrack: 7 });
+    assert.deepEqual(calls.at(-1)[3], { stepIndex: 1, firstTrack: 4, lastTrack: 7, trackSteps: [3, 3, 3, 3, 1, 1, 1, 1] }, 'tracks 5-8 repeat step 1');
     tracker.stopRmx();
     context.currentTime = 12.96;
     interval.callback();
@@ -122,7 +121,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
     context.currentTime = 14.581;
     interval.callback();
     assert.deepEqual(patterns, [1]);
-    assert.deepEqual(tracker.recordPosition(14.581), { step: 0, subTickOffset: 0, patternIndex: 1, rowUnits: [48, 48, 48] });
+    assert.deepEqual(tracker.recordPosition(14.581), { step: 0, subTickOffset: 0, patternIndex: 1, rowUnits: [48, 48, 48], gridStep: 0, near: [13, 14, 15, 0, 1, 2, 3] });
     const beforeJump = calls.length;
     context.currentTime = 20;
     interval.callback();
@@ -147,7 +146,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
       grooveTracker.recordPosition(grooveTracker.startTime + longStepDuration * 0.7),
       // Groove parity A2 (owner 2026-12-18): MTT counts fixed 1/8 ticks, so 2.1 ticks early is -17 (2.1 x 8) on
       // any row (was -20, 48ths of the 5-tick step). Row lengths: the 07 row before, this 05 row, the next 07.
-      { step: 1, subTickOffset: -17, patternIndex: 0, rowUnits: [56, 40, 56] },
+      { step: 1, subTickOffset: -17, patternIndex: 0, rowUnits: [56, 40, 56], gridStep: 1, near: [14, 15, 0, 1, 2, 3, 4] },
     );
     grooveTracker.setMetronome(true);
     context.currentTime = grooveTracker.startTime + 0.36;
@@ -157,8 +156,8 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
 
     globalThis.trackerTestProject.getState = () => ({
       settings: { activePatternIndex: 0 },
-      tracker: { patterns: [{ length: 64, tracks: Array.from({ length: 8 }, (_, id) => ({
-        id, steps: Array.from({ length: 64 }, () => ({})),
+      tracker: { patterns: [{ length: 16, tracks: Array.from({ length: 8 }, (_, id) => ({
+        id, steps: Array.from({ length: 16 }, () => ({})),
       })) }] },
     });
     const longState = globalThis.trackerTestProject.getState;
@@ -179,7 +178,7 @@ test('lookahead schedules on the audio clock, records microtiming and cancels fu
         const duration = rows[step % rows.length] / 24 * 0.5;
         context.currentTime = start + elapsed + duration * 0.3;
         clock.tick();
-        assert.deepEqual(positions.at(-1), [step, 2], `${preset} step ${step}`);
+        assert.deepEqual(positions.at(-1), [step % 16, 2], `${preset} step ${step}`);
         if (step % 16 === 0) assert.ok(Math.abs(elapsed - step / 16 * 2) < 1e-8);
         elapsed += duration;
       }

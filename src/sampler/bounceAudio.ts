@@ -30,7 +30,7 @@ export function releaseBounceCapture(
   silence.disconnect();
 }
 
-/** `steps`: how long those bars are, when a phrase's METER makes them odd. */
+/** `steps`: how long those bars are, when a groove with rows of 00 makes them shorter. */
 export function bounceFrameCount(sampleRate: number, bpm: number, bars: BounceBars, steps = bars * 16): number {
   if (!Number.isSafeInteger(sampleRate) || sampleRate <= 0) throw new RangeError('Invalid sample rate.');
   if (!Number.isFinite(bpm) || bpm <= 0) throw new RangeError('Invalid tempo.');

@@ -6,7 +6,7 @@
  * (M8, owner 2026-12-18). No presets.
  */
 
-import { M8_TICKS_PER_STEP } from './timingGrid';
+import { M8_TICKS_PER_STEP, PHRASE_STEPS } from './timingGrid';
 
 export const GROOVE_COUNT = 32;
 export const MAX_GROOVE_ROWS = 16;
@@ -25,6 +25,27 @@ export function normalizeGrooves(raw: unknown): number[][] {
   const list = Array.isArray(raw) ? raw : [];
   return Array.from({ length: GROOVE_COUNT }, (_, index) =>
     isValidGroove(list[index]) ? [...(list[index] as number[])] : [...STRAIGHT_GROOVE]);
+}
+
+/** A groove as a phrase plays it: its rows from the top, once per row, so it starts over in every phrase (owner 2026-12-30). */
+export function phraseRows(rows: readonly number[]): readonly number[] {
+  return Array.from({ length: PHRASE_STEPS }, (_, row) => rows[row % rows.length]);
+}
+
+/**
+ * One pass of a phrase on the groove `rows`, in steps of `straight` ticks, and where its beats fall. Rows of 00 make
+ * the bar shorter (06 x 14, 00 00 is 7/8). A groove of equal rows only changes the speed: its bar stays 16 steps.
+ */
+export function grooveBar(rows: readonly number[], straight: number): { steps: number; beats: number[] } {
+  const laid = phraseRows(rows);
+  const even = laid.every((ticks) => ticks === laid[0]) ? laid[0] : straight;
+  const beats: number[] = [];
+  let ticks = 0;
+  laid.forEach((length, row) => {
+    if (row % 4 === 0 && length > 0) beats.push(ticks / even);
+    ticks += length;
+  });
+  return { steps: ticks / even, beats };
 }
 
 /** Ticks from the groove's start to the start of step `step` (rows repeat). */

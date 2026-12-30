@@ -13,6 +13,10 @@
  */
 
 export const STEPS_PER_BAR = 16;
+/** A phrase is 16 rows, as on the M8 (owner 2026-12-29). Longer parts are chains of phrases. */
+export const PHRASE_STEPS = 16;
+/** How many rows either way REC QUANT can move a hit: 1/4 is two steps, and rounding one more. */
+export const NEAR_ROWS = 3;
 /** Engine positions per step (6 M8 ticks x 8 micro-ticks). */
 export const POSITIONS_PER_STEP = 48;
 export const POSITIONS_PER_BAR = STEPS_PER_BAR * POSITIONS_PER_STEP;
@@ -45,14 +49,6 @@ export const MTT_LATEST = 127;
 /** The MTT range before part 2 (48ths of a step), kept for converting older saves. */
 const OLD_MTT_EARLIEST = -48;
 const OLD_MTT_LATEST = 47;
-
-/**
- * LOOP (owner 2026-12-26): how many steps a track plays before it repeats. Its own length while that is shorter
- * than the phrase, else the phrase's (so a phrase shortened under a loop just plays through).
- */
-export function trackSteps(loop: number | undefined, phraseLength: number): number {
-  return loop !== undefined && Number.isInteger(loop) && loop >= 1 && loop < phraseLength ? loop : phraseLength;
-}
 
 /** A saved MTT value, whole and in range (anything else is 00). */
 export function clampMtt(raw: unknown): number {

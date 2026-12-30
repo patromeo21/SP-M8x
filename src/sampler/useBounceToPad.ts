@@ -12,7 +12,7 @@ import type { ResampleSource } from './resampleTargets';
 export interface ResampleCapture {
   buffer: AudioBuffer;
   bars: BounceBars;
-  /** Its length in steps, and the steps its bars and beats start on: they follow the phrase's METER. */
+  /** Its length in steps, and the steps its bars and beats start on: rows of 00 in the groove make a bar shorter. */
   steps: number;
   barsAt: readonly number[];
   beatsAt: readonly number[];

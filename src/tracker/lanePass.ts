@@ -6,20 +6,19 @@
  */
 import type { Pattern, TrackerStepItem } from '../project/projectController';
 import type { LaneHit, LaneMarks } from './NudgeLane';
-import { feelOffset, leanPush, leastPull, POCKET_GUARD, pullAt, pullRange, rowInBar, type Pocket } from './pocket';
-import { barLineAt, barLineFrom, layGroove, oddBars, phraseBeats } from './meter';
-import { clampMttToRow, MTT_PER_TICK, trackSteps } from './timingGrid';
+import { feelOffset, leanPush, leastPull, POCKET_GUARD, pullAt, pullRange, type Pocket } from './pocket';
+import { phraseRows } from './grooves';
+import { clampMttToRow, MTT_PER_TICK, PHRASE_STEPS } from './timingGrid';
 import { nthFires } from './variation';
 
-/** A groove clock: its rows in ticks, when its count 0 starts, and the count it plays next. */
-export interface PassClock { id: number; rows: readonly number[]; origin: number; count: number }
+/** A groove clock: its rows in ticks, when its count 0 starts, and the count it plays next. `follows` = the song's groove on the track's own rows. */
+export interface PassClock { id: number; follows: boolean; rows: readonly number[]; origin: number; count: number }
 
 /** The transport just before a track played the first row of a pass. Time 0 is when song step `step` starts. */
 export interface PassStart {
   patternIndex: number;
-  /** The song step to come, counted from the phrase's start, and from where its groove counts. */
+  /** The song step to come, counted from the phrase's start. */
   step: number;
-  grooveStep: number;
   rows: readonly number[];
   passes: readonly number[];
   stopped: readonly boolean[];
@@ -27,6 +26,8 @@ export interface PassStart {
   clocks: readonly (PassClock | null)[];
   /** When PLAY was: nothing sounds before it. */
   play: number;
+  /** An RMX played at this very moment, before this track: it takes effect at `at`. */
+  remixes: readonly { track: number; x: number; y: number; at: number }[];
   /** The first row was heard already: the track's own clock ran just ahead when its SWING came back. */
   firstPlayed: boolean;
 }
@@ -57,6 +58,8 @@ export interface LanePass {
   lines: readonly { from: number; to: number; sure: boolean }[];
   /** The command in charge at the end of the pass, for the SWING box. */
   charge: { code: 'GRV' | 'GGR'; id: number; from: number } | null;
+  /** The row whose HOP ended the pass; it plays nothing itself. */
+  hop: number | null;
   /** The row an RMX on another track cut the pass at, and that track. */
   cut: { row: number; track: number } | null;
   /** A drifting track: how many of its columns the pass starts after the nearest bar line, and columns to a song step. */
@@ -77,6 +80,8 @@ const clockTime = (clock: PassClock, count = clock.count) => clock.origin + tick
 /** Closer than this is the same moment. */
 const SAME = 0.01;
 const TRACKS = 8;
+/** As many rows without time as the engine lets a track go through before it stops. */
+const MOST_IDLE = 256;
 const LANES = [['fx', 'fxValue'], ['fx2', 'fx2Value'], ['fx3', 'fx3Value']] as const;
 
 type Cells = { readonly fx?: string; readonly fxValue?: number; readonly fx2?: string; readonly fx2Value?: number; readonly fx3?: string; readonly fx3Value?: number };
@@ -96,7 +101,7 @@ export function isSometimes(step: TrackerStepItem, lane: number): boolean {
 /** The first pass from PLAY, for a stopped transport. */
 export function firstPass(patternIndex: number, groove: { id: number; rows: readonly number[] }): PassStart {
   const all = <T,>(value: T): T[] => Array.from({ length: TRACKS }, () => value);
-  return { patternIndex, step: 0, grooveStep: 0, rows: all(0), passes: all(0), stopped: all(false), clocks: all(null), groove: { ...groove, fromCommand: false }, play: -Infinity, firstPlayed: false };
+  return { patternIndex, step: 0, rows: all(0), passes: all(0), stopped: all(false), clocks: all(null), groove: { ...groove, fromCommand: false }, play: -Infinity, remixes: [], firstPlayed: false };
 }
 
 export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scale, playsTrig, peek }: {
@@ -104,57 +109,88 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   trackIndex: number;
   pattern: Pattern;
   grooves: readonly (readonly number[])[];
-  /** The phrase's own groove as it plays (laid out on its bars), which draws the lane's grid. */
+  /** The phrase's own groove, which draws the lane's grid. */
   songGroove: { id: number; rows: readonly number[] };
   /** 2 under HALF. */
   scale: number;
   playsTrig: (trig: TrackerStepItem['trig'], pass: number) => boolean;
   peek: PeekRow;
 }): LanePass {
-  const steps = pattern.tracks.map((track) => trackSteps(track.loop, pattern.length));
+  const grid = phraseRows(songGroove.rows);
   // Other tracks matter only where a GGR or an RMX of theirs reaches this one.
   const watched = pattern.tracks.map((track, index) => index === trackIndex
-    || track.steps.slice(0, steps[index]).some((step) => laneOf(step, 'GGR') >= 0 || (index > trackIndex && laneOf(step, 'RMX') >= 0)
+    || track.steps.some((step) => laneOf(step, 'GGR') >= 0 || (index > trackIndex && laneOf(step, 'RMX') >= 0)
       || cellsOf(step).some(({ code }) => code === 'RND' || code === 'RNL')));
   const rows = [...start.rows];
   const passes = [...start.passes];
   const stopped = [...start.stopped];
   const clocks = start.clocks.map((clock) => (clock ? { ...clock } : null));
-  let groove = start.groove;
+  let groove = { ...start.groove, rows: phraseRows(start.groove.rows) };
   let step = start.step;
-  let grooveStep = start.grooveStep;
   let songTime = 0;
+  let done = false;
+  let hop: number | null = null;
   const pocket: Pocket | undefined = pattern.tracks[trackIndex].pocket;
-  const bars = oddBars(pattern);
+  const look = (track: number) => (playsTrig(pattern.tracks[track].steps[rows[track]]?.trig, passes[track]) ? peek(track, rows[track], passes[track]) : null);
+  /** HOP on the row a track is about to play: it is at once on the row HOP names, in its next pass. True when it moved. */
+  const followHops = (track: number): boolean => {
+    let moved = false;
+    for (let jumps = 0; watched[track] && !stopped[track]; jumps++) {
+      const stored = pattern.tracks[track].steps[rows[track]];
+      const lane = laneOf(stored, 'HOP');
+      if (lane < 0 || !look(track)?.lanes[lane]) break;
+      const to = Math.max(0, Math.min(255, Math.round(cellsOf(stored)[lane].value)));
+      if (track === trackIndex && !done && !fresh) { hop = rows[track]; done = true; }
+      if (to === 0xff || jumps >= MOST_IDLE) { stopped[track] = true; break; }
+      rows[track] = to % PHRASE_STEPS;
+      passes[track]++;
+      moved = true;
+      // On a row of 00 in the track's groove it only passes by.
+      const lengths = clocks[track]?.rows ?? (pattern.tracks[track].pocket?.swing === undefined ? groove.rows : undefined);
+      if (lengths && ticksAt(lengths, rows[track]) === 0) break;
+    }
+    return moved;
+  };
+  /** Puts a clock on phrase row `row` at `time`: a groove starts over with its phrase. */
+  const place = (clock: PassClock, time: number, row: number): PassClock => ({ ...clock, count: row, origin: time - ticksBefore(clock.rows, row) * MTT_PER_TICK });
+  // A HOP on the very first row: the pass shown is the one it leads to.
+  let fresh = true;
+  if (!clocks[trackIndex]) followHops(trackIndex);
+  fresh = false;
   const own = clocks[trackIndex];
   const firstRow = rows[trackIndex];
   const from = own ? clockTime(own) : 0;
-  const pass = passes[trackIndex];
-  const length = steps[trackIndex];
-  const played: (LaneRow | undefined)[] = Array.from({ length: pattern.length }, () => undefined);
+  const played: (LaneRow | undefined)[] = Array.from({ length: PHRASE_STEPS }, () => undefined);
   let lastRow = firstRow;
   let cut: LanePass['cut'] = null;
-  let done = stopped[trackIndex];
-  let charge: LanePass['charge'] = own ? { code: 'GRV', id: own.id, from: firstRow }
+  done = stopped[trackIndex];
+  let charge: LanePass['charge'] = own && !own.follows ? { code: 'GRV', id: own.id, from: firstRow }
     : groove.fromCommand && pocket?.swing === undefined ? { code: 'GGR', id: groove.id, from: firstRow } : null;
-  const lines: { from: number; to: number; sure: boolean }[] = charge ? [{ from: firstRow, to: length, sure: true }] : [];
+  const lines: { from: number; to: number; sure: boolean }[] = charge ? [{ from: firstRow, to: PHRASE_STEPS, sure: true }] : [];
   const command = (code: 'GRV' | 'GGR', id: number, sure: boolean) => {
     charge = { code, id, from: rows[trackIndex] };
-    lines.push({ from: rows[trackIndex], to: length, sure });
+    lines.push({ from: rows[trackIndex], to: PHRASE_STEPS, sure });
   };
   const id = (value: number) => Math.max(0, Math.min(grooves.length - 1, Math.round(value)));
   /** Per track that played at this moment: when its step ends, for RMX. */
-  let ends = new Map<number, number>();
-  let remixes: { track: number; x: number; y: number }[] = [];
+  let ends = new Map(start.remixes.map(({ track, at }) => [track, at]));
+  let remixes: { track: number; x: number; y: number }[] = [...start.remixes];
 
-  const advance = (track: number, hop: number | undefined) => {
+  const advance = (track: number) => {
     if (stopped[track]) return;
-    if (hop === 0xff) stopped[track] = true;
-    else if (hop !== undefined || rows[track] + 1 >= steps[track]) { rows[track] = (hop ?? 0) % steps[track]; passes[track]++; }
+    if (rows[track] + 1 >= PHRASE_STEPS) { rows[track] = 0; passes[track]++; if (track === trackIndex) done = true; }
     else rows[track]++;
-    if (track === trackIndex && (stopped[track] || passes[track] !== pass)) done = true;
   };
-  const look = (track: number) => (playsTrig(pattern.tracks[track].steps[rows[track]]?.trig, passes[track]) ? peek(track, rows[track], passes[track]) : null);
+  /** As the engine decides it: a track stays on a song step that is its own row, or where every row is as long. */
+  const fits = (track: number) => {
+    const feel = pattern.tracks[track].pocket;
+    return feel?.swing !== undefined || rows[track] === around(step, PHRASE_STEPS) || (groove.rows.every((ticks) => ticks === groove.rows[0]) && !feel?.lean && !feel?.push);
+  };
+  const settle = (track: number) => {
+    if (clocks[track] || stopped[track]) return;
+    followHops(track);
+    if (!stopped[track] && !fits(track)) clocks[track] = place({ id: groove.id, follows: true, rows: groove.rows, origin: 0, count: 0 }, songTime, rows[track]);
+  };
   /** GRV and GGR of a row about to play. GRV is read after RND and RNL, GGR as stored. */
   const readGrooves = (track: number, row: NonNullable<ReturnType<PeekRow>>) => {
     const stored = pattern.tracks[track].steps[rows[track]];
@@ -165,22 +201,17 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
       own: alone >= 0 ? { id: id(cellsOf(row.step)[alone].value), sure: !isSometimes(stored, alone) } : undefined,
     };
   };
-  const useSong = (next: { id: number; sure: boolean }, grooveRow: number) => {
-    groove = { id: next.id, rows: layGroove(grooves[next.id], pattern), fromCommand: true };
-    grooveStep = grooveRow;
+  const useSong = (next: { id: number; sure: boolean }) => {
+    groove = { id: next.id, rows: phraseRows(grooves[next.id]), fromCommand: true };
     for (let track = 0; track < TRACKS; track++) {
       const clock = clocks[track];
-      if (clock) clocks[track] = { id: next.id, rows: grooves[next.id], origin: clockTime(clock), count: 0 };
+      if (clock) clocks[track] = place({ ...clock, id: next.id, follows: true, rows: groove.rows }, clockTime(clock), rows[track]);
     }
     if (!done && (clocks[trackIndex] || pocket?.swing === undefined)) command('GGR', next.id, next.sure);
   };
-  const flow = (track: number, row: ReturnType<PeekRow>): number | undefined => {
-    if (!row) return undefined;
-    const stored = pattern.tracks[track].steps[rows[track]];
-    const remix = laneOf(row.step, 'RMX');
-    if (remix >= 0) { const value = Math.max(0, Math.min(255, Math.round(cellsOf(row.step)[remix].value))); remixes.push({ track, x: value >> 4, y: value & 15 }); }
-    const hop = laneOf(stored, 'HOP');
-    return hop >= 0 && row.lanes[hop] ? Math.max(0, Math.min(255, Math.round(cellsOf(stored)[hop].value))) : undefined;
+  const flow = (track: number, row: ReturnType<PeekRow>) => {
+    const remix = row ? laneOf(row.step, 'RMX') : -1;
+    if (row && remix >= 0) { const value = Math.max(0, Math.min(255, Math.round(cellsOf(row.step)[remix].value))); remixes.push({ track, x: value >> 4, y: value & 15 }); }
   };
   const show = (row: ReturnType<PeekRow>, felt: number, lasts: number, pull: { reach: number; limit: number }) => {
     if (done) return;
@@ -191,91 +222,140 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
       plays: Boolean(row?.hit) && !(start.firstPlayed && at0), step: row?.step ?? pattern.tracks[trackIndex].steps[lastRow],
     };
   };
-  const rowBefore = () => leastPull(pattern.tracks[trackIndex].steps[rows[trackIndex] === 0 ? length - 1 : rows[trackIndex] - 1]);
+  /** The hits of the row before the one that plays, for PULL: before the first row comes the one above the first HOP. */
+  const rowBefore = () => {
+    const { steps } = pattern.tracks[trackIndex];
+    const end = steps.findIndex((item, index) => index > 0 && laneOf(item, 'HOP') >= 0);
+    const lengths = clocks[trackIndex]?.rows ?? groove.rows;
+    let at = rows[trackIndex];
+    for (let back = 0; back < PHRASE_STEPS; back++) {
+      at = at > 0 ? at - 1 : (end < 0 ? PHRASE_STEPS : end) - 1;
+      if (ticksAt(lengths, at) > 0) break;
+    }
+    return leastPull(steps[at]);
+  };
 
   const songStep = (first: boolean) => {
-    if (ticksAt(groove.rows, grooveStep) === 0) {
-      for (let track = 0; track < TRACKS; track++) if (!clocks[track]) advance(track, undefined);
-      step++; grooveStep++;
-      return;
-    }
+    const goOn = () => { for (let track = 0; track < TRACKS; track++) if (!clocks[track]) advance(track); };
     if (!first) {
-      if (step > 0 && step % pattern.length === 0 && groove.fromCommand && pattern.groove !== undefined) groove = { ...songGroove, fromCommand: false };
+      if (step > 0 && step % PHRASE_STEPS === 0 && groove.fromCommand && pattern.groove !== undefined) {
+        groove = { id: songGroove.id, rows: grid, fromCommand: false };
+        for (let track = 0; track < TRACKS; track++) {
+          const clock = clocks[track];
+          if (clock?.follows) clocks[track] = place({ ...clock, id: groove.id, rows: groove.rows }, clockTime(clock), rows[track]);
+        }
+      }
       for (let track = 0; track < TRACKS; track++) {
-        if (!clocks[track] || pattern.tracks[track].pocket?.swing === undefined || step % steps[track] !== 0) continue;
-        clocks[track] = null;
-        rows[track] = 0;
-        passes[track] = Math.floor(step / steps[track]);
-        if (track === trackIndex) done = true;
+        const clock = clocks[track];
+        if (!clock) continue;
+        if (pattern.tracks[track].pocket?.swing !== undefined) {
+          if (step % PHRASE_STEPS !== 0) continue;
+          clocks[track] = null;
+          rows[track] = 0;
+          passes[track] = Math.floor(step / PHRASE_STEPS);
+          if (track === trackIndex) done = true;
+        } else if (clock.follows && Math.abs(clockTime(clock) - songTime) < SAME && fits(track)) clocks[track] = null;
       }
     }
+    if (ticksAt(groove.rows, step) === 0) {
+      goOn();
+      step++;
+      return;
+    }
+    for (let track = 0; track < TRACKS; track++) settle(track);
+    if (done) return;
     const song = pattern.tracks.map((_, track) => track).filter((track) => !clocks[track] && !stopped[track]);
     const looked = new Map(song.filter((track) => watched[track]).map((track) => [track, look(track)]));
     const found = [...looked].flatMap(([track, row]) => (row ? [{ track, ...readGrooves(track, row) }] : []));
     const next = found.find((item) => item.song)?.song;
-    if (next) useSong(next, grooveStep);
+    if (next) {
+      useSong(next);
+      if (ticksAt(groove.rows, step) > 0) for (const track of song) settle(track);
+    }
     for (const { track, own: alone } of found) {
       if (!alone) continue;
-      clocks[track] = { id: alone.id, rows: grooves[alone.id], origin: songTime, count: 0 };
-      looked.delete(track);
+      clocks[track] = { id: alone.id, follows: false, rows: grooves[alone.id], origin: songTime, count: 0 };
       if (first && start.firstPlayed && track === trackIndex) {
         command('GRV', alone.id, alone.sure);
         show(null, songTime, ticksAt(grooves[alone.id], 0) * MTT_PER_TICK, { reach: 0, limit: 0 });
-        clocks[track] = { id: alone.id, rows: grooves[alone.id], origin: songTime, count: 1 };
-        advance(track, undefined);
+        clocks[track] = { id: alone.id, follows: false, rows: grooves[alone.id], origin: songTime, count: 1 };
+        advance(track);
       }
     }
-    const lasts = ticksAt(groove.rows, grooveStep) * MTT_PER_TICK;
+    const lasts = ticksAt(groove.rows, step) * MTT_PER_TICK;
     for (const track of song) {
       if (clocks[track]) continue;
       const row = lasts === 0 ? null : looked.get(track) ?? null;
       if (track === trackIndex && lasts > 0) {
-        const at = songTime + feelOffset(pocket, step, groove.rows, scale, grooveStep, bars);
+        let after = step + 1;
+        while (ticksAt(groove.rows, after) === 0) after++;
+        const at = songTime + feelOffset(pocket, step, groove.rows, scale);
         const felt = pocket ? Math.max(Math.min(start.play, songTime), at) : at;
-        const after = songTime + lasts + feelOffset(pocket, step + 1, groove.rows, scale, grooveStep + 1, bars);
-        show(row, felt, pocket ? after - felt : lasts, pullAt(pocket, step, groove.rows, scale, rowBefore(), grooveStep, bars));
+        const end = songTime + lasts + feelOffset(pocket, after, groove.rows, scale);
+        show(row, felt, pocket ? end - felt : lasts, pullAt(pocket, step, groove.rows, scale, rowBefore()));
       }
-      const hop = flow(track, row);
-      advance(track, hop);
+      flow(track, row);
       ends.set(track, songTime + lasts);
     }
+    goOn();
     songTime += lasts;
-    step++; grooveStep++;
+    step++;
   };
 
+  /** The first row before (-1) or after (1) the one a clock plays that takes time, and its length. */
+  const neighbour = (clock: PassClock, row: number, way: 1 | -1) => {
+    for (let away = way; Math.abs(away) < PHRASE_STEPS; away += way) {
+      const at = row + away;
+      const index = at >= 0 && at < PHRASE_STEPS ? clock.count + away : around(at, PHRASE_STEPS);
+      const units = index < 0 ? 0 : ticksAt(clock.rows, index) * MTT_PER_TICK;
+      if (units > 0) return { row: around(at, PHRASE_STEPS), units };
+    }
+    return { row, units: ticksAt(clock.rows, clock.count) * MTT_PER_TICK };
+  };
+
+  const idle = Array.from({ length: TRACKS }, () => 0);
   const trackStep = (track: number) => {
     let clock = clocks[track];
     if (!clock) return;
+    if (stopped[track]) { clock.count++; return; }
     const time = clockTime(clock);
-    let lasts = ticksAt(clock.rows, clock.count) * MTT_PER_TICK;
-    const before = clock.count > 0 ? ticksAt(clock.rows, clock.count - 1) * MTT_PER_TICK : null;
-    clock.count++;
-    if (stopped[track]) return;
-    if (lasts === 0) { advance(track, undefined); return; }
-    let count = clock.count - 1;
+    const goOn = (left: PassClock) => {
+      const end = clockTime(left, left.count + 1);
+      advance(track);
+      clocks[track] = rows[track] === 0 ? place(left, end, 0) : { ...left, count: left.count + 1 };
+    };
+    if (ticksAt(clock.rows, clock.count) > 0 && followHops(track)) clock = place(clock, time, rows[track]);
+    clocks[track] = clock;
+    if (stopped[track] || (track === trackIndex && done)) return;
+    const passBy = (by: PassClock) => {
+      if (++idle[track] >= MOST_IDLE) stopped[track] = true;
+      else goOn(by);
+    };
+    if (ticksAt(clock.rows, clock.count) === 0) { passBy(clock); return; }
     const row = watched[track] ? look(track) : null;
     if (row) {
       const next = readGrooves(track, row);
-      if (next.song) useSong(next.song, grooveStep);
-      const alone = next.own ?? next.song;
-      if (alone) {
-        clock = { id: alone.id, rows: grooves[alone.id], origin: time, count: 1 };
-        count = 0;
-        clocks[track] = clock;
-        lasts = ticksAt(clock.rows, 0) * MTT_PER_TICK;
-        if (track === trackIndex && next.own && !done) command('GRV', next.own.id, next.own.sure);
+      if (next.song) useSong(next.song);
+      if (next.own) {
+        clocks[track] = { id: next.own.id, follows: false, rows: grooves[next.own.id], origin: time, count: 0 };
+        if (track === trackIndex && !done) command('GRV', next.own.id, next.own.sure);
       }
+      clock = clocks[track] ?? clock;
+      if (ticksAt(clock.rows, clock.count) === 0) { passBy(clock); return; }
     }
+    idle[track] = 0;
+    const lasts = ticksAt(clock.rows, clock.count) * MTT_PER_TICK;
     if (track === trackIndex) {
-      const late = (at: number) => (pocket ? leanPush(pocket, rowInBar(at, pattern.length, bars)) * scale : 0);
+      const late = (at: number) => (pocket ? leanPush(pocket, at) * scale : 0);
       const at = rows[track];
-      const next = time + lasts + late(at + 1);
+      const next = time + lasts + late(neighbour(clock, at, 1).row);
       const felt = pocket ? Math.max(Math.min(start.play, time), Math.min(time + late(at), next - POCKET_GUARD)) : time;
-      const back = count > 0 ? before ?? lasts : lasts;
+      const back = neighbour(clock, at, -1);
       show(row, felt, pocket ? Math.max(POCKET_GUARD, next - felt) : lasts,
-        pocket?.pull ? pullRange(pocket, back, back + late(at) - late(at - 1), rowBefore(), POCKET_GUARD) : { reach: 0, limit: 0 });
+        pocket?.pull ? pullRange(pocket, back.units, back.units + late(at) - late(back.row), rowBefore(), POCKET_GUARD) : { reach: 0, limit: 0 });
     }
-    advance(track, flow(track, row));
+    flow(track, row);
+    goOn(clock);
     ends.set(track, time + lasts);
   };
 
@@ -289,7 +369,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
     for (let track = 0; track < TRACKS; track++) {
       for (let more = 0; more < 16; more++) {
         const clock = clocks[track];
-        if (!clock || clockTime(clock) > moment + SAME) break;
+        if (!clock || clockTime(clock) > moment + SAME || done) break;
         trackStep(track);
       }
     }
@@ -298,37 +378,42 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
       if (again === undefined) continue;
       for (let target = 0; target <= (x === 0 ? track - 1 : Math.min(track - 1, x - 1)); target++) {
         if (target === trackIndex && !done) { cut = { row: rows[target], track }; done = true; }
-        rows[target] = y % steps[target];
+        rows[target] = y % PHRASE_STEPS;
         const clock = clocks[target];
-        if (clock) clocks[target] = { ...clock, origin: again, count: 0 };
+        if (clock) clocks[target] = place(clock, again, rows[target]);
       }
     }
     remixes = [];
     ends = new Map();
   }
 
-  // The grid: the phrase's own steps, or, on a track that drifts against them, its own even steps.
-  const songUnits = (sum(start.groove.rows) / start.groove.rows.length) * MTT_PER_TICK;
-  const ownUnits = own ? (sum(own.rows) / own.rows.length) * MTT_PER_TICK : songUnits;
-  const lastLength = ticksAt(start.groove.rows, start.grooveStep - 1) * MTT_PER_TICK;
+  // The grid: the phrase's own steps, or, on a track that drifts against them, its own steps.
+  const songRows = phraseRows(start.groove.rows);
+  const evenUnits = (ticks: readonly number[]) => (sum(ticks) / ticks.filter((row) => row > 0).length) * MTT_PER_TICK;
+  const songUnits = evenUnits(songRows);
+  const ownUnits = own ? evenUnits(own.rows) : songUnits;
+  const lastLength = ticksAt(songRows, start.step - 1) * MTT_PER_TICK;
   const onStep = Math.abs(from) < SAME ? start.step : Math.abs(from + lastLength) < SAME ? start.step - 1 : null;
-  if (own && (onStep === null || Math.abs(ownUnits - songUnits) > SAME)) {
-    const place = start.step + from / songUnits;
+  if (own && (own.follows || onStep === null || Math.abs(ownUnits - songUnits) > SAME)) {
+    // How many steps after the nearest bar line the pass begins.
+    const bar = sum(songRows) * MTT_PER_TICK;
+    const begins = ticksBefore(songRows, start.step) * MTT_PER_TICK + from;
     const perStep = songUnits / ownUnits;
-    const beats = phraseBeats(pattern);
-    const [before, after] = [barLineAt(beats, Math.floor(place)), barLineFrom(beats, Math.ceil(place))];
-    const line = place - before < after - place ? before : after;
+    // On the song's groove, or one with rows of 00, the columns are the groove's own rows; else even steps.
+    const laid = phraseRows(own.rows);
+    const plain = !own.follows && !laid.includes(0);
     return {
-      rows: played, lines: closed(lines, lastRow), charge, cut,
-      columnAt: (row) => (row - firstRow) * ownUnits, ticksIn: () => ownUnits / MTT_PER_TICK,
-      drift: { shift: (place - line) * perStep - firstRow, perStep },
+      rows: played, lines: closed(lines, lastRow), charge, hop, cut,
+      columnAt: (row) => (plain ? (row - firstRow) * ownUnits : (ticksBefore(laid, row) - ticksBefore(laid, firstRow)) * MTT_PER_TICK),
+      ticksIn: (row) => (plain ? ownUnits / MTT_PER_TICK : ticksAt(laid, row)),
+      drift: { shift: ((begins - Math.round(begins / bar) * bar) / songUnits) * perStep - firstRow, perStep },
     };
   }
   const base = (onStep ?? start.step) - firstRow;
-  const zero = ticksBefore(songGroove.rows, base + firstRow);
+  const zero = ticksBefore(grid, base + firstRow);
   return {
-    rows: played, lines: closed(lines, lastRow), charge, cut, drift: null,
-    columnAt: (row) => (ticksBefore(songGroove.rows, base + row) - zero) * MTT_PER_TICK, ticksIn: (row) => ticksAt(songGroove.rows, base + row),
+    rows: played, lines: closed(lines, lastRow), charge, hop, cut, drift: null,
+    columnAt: (row) => (ticksBefore(grid, base + row) - zero) * MTT_PER_TICK, ticksIn: (row) => ticksAt(grid, base + row),
   };
 }
 
@@ -338,20 +423,24 @@ function closed(lines: readonly { from: number; to: number; sure: boolean }[], l
 }
 
 /** What the commands of a pass do, as the lane marks them. While stopped (`playing` false) one that only plays on some passes is marked too, as such. */
-export function laneMarks(pass: LanePass, steps: readonly TrackerStepItem[], loop: number, playing: boolean, repeats: LaneMarks['repeats']): LaneMarks {
+export function laneMarks(pass: LanePass, steps: readonly TrackerStepItem[], playing: boolean, repeats: LaneMarks['repeats']): LaneMarks {
   const silent = new Set<number>();
   const commands = new Map<number, { tone: 'flow' | 'note'; sure: boolean }>();
   const lines = [...pass.lines];
-  for (let row = 0; row < loop; row++) {
+  for (let row = 0; row < PHRASE_STEPS; row++) {
     const played = pass.rows[row];
-    if (!played) { silent.add(row); continue; }
     const stored = steps[row];
+    if (!played) {
+      silent.add(row);
+      if (row === pass.hop) commands.set(row, { tone: 'flow', sure: playing || !isSometimes(stored, laneOf(stored, 'HOP')) });
+      continue;
+    }
     cellsOf(stored).forEach(({ code }, lane) => {
       if (code !== 'GRV' && code !== 'GGR' && code !== 'HOP' && code !== 'RMX' && code !== 'DEL' && code !== 'RET') return;
       const now = played.plays && cellsOf(played.step)[lane].code === code;
       const sure = playing || !isSometimes(stored, lane);
       if (playing && !now) return;
-      if (code === 'GRV' && !now) lines.push({ from: row, to: loop, sure: false });
+      if (code === 'GRV' && !now) lines.push({ from: row, to: PHRASE_STEPS, sure: false });
       const tone = code === 'DEL' || code === 'RET' ? 'note' : 'flow';
       if (commands.get(row)?.tone !== 'flow') commands.set(row, { tone, sure });
     });

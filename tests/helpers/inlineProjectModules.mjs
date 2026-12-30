@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { buildSync } from 'esbuild';
 import ts from 'typescript';
 import { withGrid } from './timingGridModule.mjs';
 
@@ -30,6 +31,11 @@ const instruments = withGrid(compile('instruments.ts'))
   .replace("'../audio/ahdsr'", `'${dataUrl(ahdsr)}'`)
   .replace("'../audio/modulation'", `'${dataUrl(modulation)}'`);
 
+// 16-step phrases (2026-12-30): the conversion, with what it imports.
+const phraseMigration = buildSync({
+  entryPoints: [new URL('../../src/project/phraseMigration.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm', logLevel: 'error',
+}).outputFiles[0].text;
+
 // Controller tests import projectController.ts as a data: URL, so its relative
 // imports must be rewritten to inlined data: URLs before loading.
 export function inlineProjectModules(controllerSource) {
@@ -46,5 +52,7 @@ export function inlineProjectModules(controllerSource) {
     .replace("'../fx/sendDelay'", `'${dataUrl(compileSrc('fx/sendDelay.ts'))}'`)
     .replace("'../fx/sidechain'", `'${dataUrl(withGrid(compileSrc('fx/sidechain.ts')))}'`)
     .replace("'./m8CommandMigration'", `'${dataUrl(withGrid(compile('m8CommandMigration.ts')))}'`)
+    .replace("'./savedMeter'", `'${dataUrl(compile('savedMeter.ts'))}'`)
+    .replace("'./phraseMigration'", `'${dataUrl(phraseMigration)}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

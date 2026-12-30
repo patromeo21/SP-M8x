@@ -29,15 +29,15 @@ test('legacy 64-step phrases split without losing notes, tables, or active selec
     const { projectController } = await import(url);
     const state = projectController.getState();
     assert.equal(state.settings.activePatternIndex, 1);
-    assert.deepEqual(state.tracker.patterns.map((pattern) => pattern.id), [2, 8, 9, 10]);
-    assert.ok(state.tracker.patterns.every((pattern) => pattern.tracks.length === 8 && pattern.tracks.every((track) => track.steps.length === 32)));
+    assert.deepEqual(state.tracker.patterns.map((pattern) => pattern.id), [2, 8, 9, 10, 11, 12, 13, 14]);
+    assert.ok(state.tracker.patterns.every((pattern) => pattern.tracks.length === 8 && pattern.tracks.every((track) => track.steps.length === 16)));
     const last = { note: 'D-4', instrumentId: 63, fx: 'P12', fxValue: 0, subTickOffset: -3, velocity: 37, tableId: 7 };
-    assert.deepEqual(state.tracker.patterns[2].tracks[0].steps[31], last);
-    assert.deepEqual(state.tracker.patterns[3].tracks[0].steps[31], last);
+    assert.deepEqual(state.tracker.patterns[4].tracks[0].steps[15], last);
+    assert.deepEqual(state.tracker.patterns[7].tracks[0].steps[15], last);
     assert.deepEqual(state.tracker.patterns[0].tracks[0].steps[4], { note: '---', instrumentId: null, fx: 'OFF', fxValue: 9, tableId: 5 });
     assert.equal(state.tracker.tables[0].id, 7);
     assert.equal(store.get('SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS'), initial);
-    assert.equal(JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1')).tracker.patterns.length, 4);
+    assert.equal(JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1')).tracker.patterns.length, 8);
     const { projectController: restored } = await import(`data:text/javascript;base64,${Buffer.from(`${source}\n// reload`).toString('base64')}`);
     assert.deepEqual(restored.getState(), state);
     assert.deepEqual(state.settings.trackVolumes, Array(8).fill(1));
@@ -171,7 +171,7 @@ test('a failed migration backup prevents overwriting the original project and re
     assert.equal(projectController.hasSaveError(), false);
     assert.equal(store.get('SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS'), 'earlier');
     assert.equal(store.get('SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS_1'), original);
-    assert.equal(JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1')).tracker.patterns.length, 2);
+    assert.equal(JSON.parse(store.get('SP_M8X_PROJECT_STATE_V1')).tracker.patterns.length, 4);
   } finally {
     console.error = log;
     delete globalThis.window;

@@ -57,7 +57,6 @@ test('a recorded hit lands where it was heard, and a first-beat hit still record
     initialize: async () => context, getContext: () => context, stopAllVoices() {},
     scheduleMetronomeClick() {}, cancelMetronomeClicks() {},
   });
-  projectController.setPatternLength(projectController.getState().settings.activePatternIndex, 16);
   const engine = new TrackerEngine(120);
   await engine.start(120);
   const start = 10.08;

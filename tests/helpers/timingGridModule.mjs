@@ -38,17 +38,8 @@ const pocket = ts.transpileModule(
 ).outputText.replace("'./timingGrid'", `'${GRID_URL}'`);
 export const POCKET_URL = `data:text/javascript;base64,${Buffer.from(pocket).toString('base64')}`;
 
-// METER (2026-12-27): a phrase's bars (it imports the grid).
-const meter = ts.transpileModule(
-  readFileSync(new URL('../../src/tracker/meter.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-).outputText.replace("'./timingGrid'", `'${GRID_URL}'`);
-export const METER_URL = `data:text/javascript;base64,${Buffer.from(meter).toString('base64')}`;
-
 export function withGrid(compiled) {
   return compiled
-    .replace("'../tracker/meter'", `'${METER_URL}'`)
-    .replace("'./meter'", `'${METER_URL}'`)
     .replace("'../tracker/pocket'", `'${POCKET_URL}'`)
     .replace("'./pocket'", `'${POCKET_URL}'`)
     .replace("'../fx/echoTimes'", `'${ECHO_TIMES_URL}'`)

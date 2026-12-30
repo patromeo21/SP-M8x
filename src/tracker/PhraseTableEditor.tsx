@@ -3,7 +3,6 @@ import { sliceTag, toHex } from '../components/hex';
 import {
   projectController,
   type Pattern,
-  type PhraseLength,
   type PunchInSlotFxCode,
   type NoteCommandCode,
   type TrackerStepItem,
@@ -14,15 +13,14 @@ import {
 } from '../project/projectController';
 import type { PadSlot } from '../sampler/usePadBank';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
-import { euclidPattern, euclidPlan, type EuclidTarget } from './euclidPattern';
+import { euclidPlan } from './euclidPattern';
 import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { EuclidPanel } from './EuclidPanel';
 import { PocketPanel } from './PocketPanel';
-import { feelOffset, leastPull, pullAt, rowInBar, type Pocket } from './pocket';
+import { feelOffset, leastPull, pullAt, type Pocket } from './pocket';
 import { LightSelect } from './LightSelect';
 import { NudgeLane, type LaneHit, type LaneMarks, type LaneZoom } from './NudgeLane';
-import { beatAt, layGroove, meterLabel, oddBars, phraseBars, phraseBeats, phrasePages } from './meter';
-import { MeterPicker } from './MeterPicker';
+import { rowsPlayed } from './phraseFlow';
 import { firstPass, laneHits, laneMarks, lanePass } from './lanePass';
 import { useHeardPass } from './useHeardPass';
 import { trackerBridge } from './trackerBridge';
@@ -35,8 +33,8 @@ import { NudgeValue } from '../components/NudgeValue';
 import { DragPick, type DragPickProps } from '../components/DragPick';
 import type { PickGroup } from '../components/LcdPicker';
 import { passesTrig, trackerEngine } from './trackerEngine';
-import { clampMtt, clampMttToRow, MTT_EARLIEST, MTT_LATEST, MTT_PER_STEP, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt, trackSteps } from './timingGrid';
-import { normalizeGrooves } from './grooves';
+import { clampMtt, clampMttToRow, MTT_EARLIEST, MTT_LATEST, MTT_PER_STEP, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
+import { normalizeGrooves, phraseRows } from './grooves';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, commandsFor, showCommandHelp, showHelpMessage, type CommandColumn } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { FREE_TABLE_BASE } from '../project/instruments';
@@ -116,8 +114,8 @@ export interface EditorProps {
   onAuditionPad?: (padId: string) => void;
   /**
    * 'lcd': the main panel's small PHRASE overlay (CSS step 3b): LCD look, every step in one scroll.
-   * 'lcd-full': the full ⤢ phrase view (CSS step 3c): LCD header line (phrase, track, LEN, PAGE,
-   * FOLLOW), the step ticks and track keys, then all 11 columns, 16 rows a page.
+   * 'lcd-full': the full ⤢ phrase view (CSS step 3c): LCD header line (phrase, track and
+   * the track keys), the nudge lane, then all 11 columns and 16 rows.
    */
   look?: 'default' | 'lcd' | 'lcd-full';
   /** The LCD views: the values opened by the small phrase's own keys (EUCLID, step 4f; POCKET, 2026-12-26). */
@@ -252,19 +250,8 @@ export function PhraseTableEditor({
   const [trackRow, setTrackRow] = useState(-1);
   useEffect(() => trackerEngine.subscribeTrackRows((rows) => setTrackRow(rows[trackIndex] ?? -1)), [trackIndex]);
   const cursorStep = transportPlaying && trackRow >= 0 ? trackRow : activeStep;
-  // Full view (3c): the editor owns the page so the LCD header can show and change it; FOLLOW
-  // pages along with the playing step (M8 style) until a page is picked by hand.
   const full = look === 'lcd-full';
-  const [fullPage, setFullPage] = useState(0);
-  const [follow, setFollow] = useState(true);
-  const pageCountNow = pattern ? phrasePages(pattern.length) : 1;
-  const followPage = Math.min(pageCountNow - 1, Math.max(0, Math.floor(cursorStep / 16)));
-  useEffect(() => {
-    if (full && follow && transportPlaying && cursorStep >= 0) setFullPage(followPage);
-  }, [full, follow, transportPlaying, cursorStep, followPage]);
-  const shownPage = Math.min(fullPage, pageCountNow - 1);
-  const pickPage = (next: number) => { setFollow(false); setFullPage(Math.max(0, Math.min(pageCountNow - 1, next))); };
-  // The small phrase opens EUCLID and POCKET from its own keys (owner 2026-12-26); it has no pages and no tool line.
+  // The small phrase opens EUCLID and POCKET from its own keys (owner 2026-12-26); it has no tool line.
   const small = look === 'lcd';
   // Full view bottom line (3d): a bank in both orientations (owner 2026-12-25, landscape 2026-12-26). EDIT, EUCLID
   // and POCKET stay on it, and EUCLID's own settings (per pad, its own pad pick, separate from CLR ONLY; owner 2026-12-21) sit
@@ -280,7 +267,6 @@ export function PhraseTableEditor({
   const [euclidSteps, setEuclidSteps] = useState(16);
   const [euclidHits, setEuclidHits] = useState(4);
   const [euclidRot, setEuclidRot] = useState(0);
-  const [euclidTarget, setEuclidTarget] = useState<EuclidTarget>('phrase');
   const [euclidLoading, setEuclidLoading] = useState(false);
   // The nudge lane's zoom (owner 2026-12-26). Zoomed in it shows the focused step, so lane and rows stay on the same one.
   const [laneZoom, setLaneZoom] = useState<LaneZoom>('bar');
@@ -340,27 +326,25 @@ export function PhraseTableEditor({
   const euclidStepsNow = Math.min(euclidSteps, pattern.length);
   const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
   const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
+  const track = pattern.tracks[trackIndex];
+  /** How many rows the track plays before a HOP sends it round. */
+  const loop = rowsPlayed(track.steps);
   // The groove this phrase plays, and where the track's POCKET puts each step on it.
-  const songGroove = layGroove(normalizeGrooves(state.settings.grooves)[pattern.groove ?? state.settings.defaultGroove ?? 0], pattern);
-  const feelBars = oddBars(pattern);
+  const songGroove = phraseRows(normalizeGrooves(state.settings.grooves)[pattern.groove ?? state.settings.defaultGroove ?? 0]);
   const clockScale = state.settings.halfTime ? 2 : 1;
   const { pocket } = pattern.tracks[trackIndex];
-  const feelAt = (step: number) => feelOffset(pocket, step, songGroove, clockScale, step, feelBars);
+  const feelAt = (step: number) => feelOffset(pocket, step, songGroove, clockScale);
   /** How long a step lasts on this track, in MTT units: a nudge reaches that far. */
   const reachAt = (step: number) => (songGroove[step % songGroove.length] ?? 6) * MTT_PER_TICK + feelAt(step + 1) - feelAt(step);
   /** How far back PULL plays a hit of `step` that EUCLID rounded up by `pull`, in MTT units. */
   const pulledAt = (step: number, pull: number | undefined) => {
     if (!pocket?.pull || !pull) return 0;
-    const { steps, loop: repeats } = pattern.tracks[trackIndex];
-    const { reach, limit } = pullAt(pocket, step, songGroove, clockScale, leastPull(steps[step === 0 ? trackSteps(repeats, pattern.length) - 1 : step - 1]), step, feelBars);
+    const { reach, limit } = pullAt(pocket, step, songGroove, clockScale, leastPull(track.steps[(step === 0 ? loop : step) - 1]));
     return -Math.min(limit, pull * reach);
   };
-  const pullable = pattern.tracks[trackIndex].steps.slice(0, pattern.length).some((step) => (step.events?.length ? step.events.some((event) => event.pull !== undefined) : step.pull !== undefined));
-  const plan = euclidPlan(euclidTarget, euclidStepsNow, euclidHitsNow, euclidRotNow, shownPage, pattern.length);
-  const euclidPreview = Array.from({ length: pattern.length }, (_, step) => (plan.hits[step - plan.start] ? feelAt(step) + pulledAt(step, plan.pulls[step - plan.start]) : null));
-  const track = pattern.tracks[trackIndex];
-  // LOOP: this track's own length, or the phrase's.
-  const loop = trackSteps(track.loop, pattern.length);
+  const pullable = track.steps.some((step) => (step.events?.length ? step.events.some((event) => event.pull !== undefined) : step.pull !== undefined));
+  const plan = euclidPlan(euclidStepsNow, euclidHitsNow, euclidRotNow);
+  const euclidPreview = Array.from({ length: pattern.length }, (_, step) => (plan.hits[step] ? feelAt(step) + pulledAt(step, plan.pulls[step]) : null));
   // POCKET and EUCLID show the hits where the commands put them: on the pass heard now, or on the first one.
   const [laneHeld, setLaneHeld] = useState(false);
   const passShown = (full || small) && (pocketOpen || euclidOpen);
@@ -375,16 +359,16 @@ export function PhraseTableEditor({
       start: playing ?? firstPass(patternIndex, { id, rows: songGroove }), trackIndex, pattern, grooves, songGroove: { id, rows: songGroove }, scale: clockScale,
       playsTrig: (trig, count) => passesTrig(trig, count, heard.fill), peek: (at, row, count) => trackerBridge.peekRow(patternIndex, at, row, count),
     });
-    const rows = track.steps.slice(0, loop).map((step, index) => laneHits(view, index, step));
+    const rows = track.steps.map((step, index) => laneHits(view, index, step));
     const repeats = new Map(rows.flatMap(({ repeats: at }, index) => (at.length > 0 ? [[index, at] as const] : [])));
-    return { view, hits: rows.flatMap(({ hits }) => hits), marks: laneMarks(view, track.steps, loop, playing !== null, repeats) };
+    return { view, hits: rows.flatMap(({ hits }) => hits), marks: laneMarks(view, track.steps, playing !== null, repeats) };
   })();
   /** How long a step lasts on this pass, and where EUCLID's hits would play on it. */
   const passReach = (step: number) => pass?.view.rows[step]?.length ?? reachAt(step);
   const passPreview = euclidOpen && pass ? euclidPreview.map((at, step) => {
     const row = pass.view.rows[step];
     if (at === null || !row) return at;
-    return row.at - pass.view.columnAt(step) - Math.min(row.limit, (plan.pulls[step - plan.start] ?? 0) * row.reach);
+    return row.at - pass.view.columnAt(step) - Math.min(row.limit, (plan.pulls[step] ?? 0) * row.reach);
   }) : undefined;
 
   /** A change to EUCLID's settings takes the last APPLY's message away. */
@@ -395,7 +379,7 @@ export function PhraseTableEditor({
     const instrumentId = euclidPadId === null ? null : padIdToInstrumentId(euclidPadId);
     if (euclidPadId === null || instrumentId === null) return;
     // A stack is stamped from both its pads, so the pads already on the wanted steps have to be loaded too.
-    const beside = plan.hits.flatMap((wanted, at) => (wanted ? getStackedPadIds(track.steps[plan.start + at]) : [])).filter((id) => id !== euclidPadId);
+    const beside = plan.hits.flatMap((wanted, at) => (wanted ? getStackedPadIds(track.steps[at]) : [])).filter((id) => id !== euclidPadId);
     const waiting = beside.length === 0 ? [] : [...new Set([euclidPadId, ...beside])].filter((id) => slots[id]?.sampleKey && !slots[id].buffer);
     let pads = slots;
     if (waiting.length > 0 && onReadyPads) {
@@ -425,42 +409,27 @@ export function PhraseTableEditor({
   const writeHits = (pads: Record<string, PadSlot>, padId: string, instrumentId: number): string => {
     if (projectController.isTakeOpen()) return `${padId}: NOT WRITTEN, A TAKE IS RECORDING`;
     const skipped: string[] = [];
-    const { placed, full } = projectController.applyEuclideanPattern(patternIndex, trackIndex, plan.hits, instrumentId, euclidStacker(pads, padId, instrumentId, skipped), {
-      start: plan.start, pulls: plan.pulls, loop: euclidTarget === 'page' ? undefined : euclidTarget === 'loop' ? euclidStepsNow : null,
-    });
-    const looped = euclidTarget === 'loop' && euclidStepsNow < pattern.length;
+    const { placed, full } = projectController.applyEuclideanPattern(patternIndex, trackIndex, plan.hits, instrumentId, euclidStacker(pads, padId, instrumentId, skipped), { pulls: plan.pulls });
     return [
       `${padId}: ${placed} NEW`,
-      euclidTarget === 'page' ? `PAGE ${toHex(plan.start)}` : euclidTarget === 'phrase' ? 'WHOLE PHRASE'
-        : looped ? `T${trackIndex + 1} LOOPS EVERY ${euclidStepsNow} STEPS` : `${euclidStepsNow} STEPS IS THE WHOLE PHRASE`,
-      euclidTarget === 'phrase' && loop < pattern.length ? 'LOOP OFF' : '',
-      euclidTarget === 'page' && plan.start + plan.hits.length > loop ? `SILENT PAST LOOP ${loop}` : '',
       full > skipped.length ? `${full - skipped.length} STEP FULL` : '',
       skipped.length > 0 ? `${skipped.length} SKIPPED: ${[...new Set(skipped)].join(', ')}` : '',
     ].filter(Boolean).join(' · ');
   };
 
-  // The lane shows the focused step when zoomed in; from BAR it zooms onto the page in view.
-  const laneStep = Math.min(pattern.length - 1, focusedPhraseStepIndex !== null && (laneZoom !== 'bar' || Math.floor(focusedPhraseStepIndex / 16) === shownPage)
-    ? focusedPhraseStepIndex : shownPage * 16);
+  // The lane shows the focused step when zoomed in.
+  const laneStep = Math.min(pattern.length - 1, focusedPhraseStepIndex ?? 0);
   const showLaneStep = (step: number, zoom: LaneZoom) => {
-    const next = Math.max(0, Math.min(pattern.length - 1, step));
     setLaneZoom(zoom);
     setPickedInLane(true);
-    setFocusedPhraseStepIndex(next);
-    // The rows turn to its page, unless they are following the song.
-    if (!(follow && transportPlaying)) setFullPage(Math.floor(next / 16));
-  };
-  const turnPage = (next: number) => {
-    pickPage(next);
-    if (laneZoom !== 'bar') showLaneStep(next * 16 + (laneStep % 16), laneZoom);
+    setFocusedPhraseStepIndex(Math.max(0, Math.min(pattern.length - 1, step)));
   };
   /** An MTT unit is 1/8 tick of the clock, whatever the groove. */
   const mttMs = 60000 / state.settings.bpm / 4 / MTT_PER_STEP;
   const nudgeHit = (hit: LaneHit, offset: number) => {
     projectController.setHitMtt(patternIndex, hit.step, trackIndex, hit.events, offset);
     // The rows' cursor goes along, unless that would move the lane from under the finger.
-    if (laneZoom === 'beat' && beatAt(feelBars, hit.step).start === beatAt(feelBars, laneStep).start) showLaneStep(hit.step, 'beat');
+    if (laneZoom === 'beat' && Math.floor(hit.step / 4) === Math.floor(laneStep / 4)) showLaneStep(hit.step, 'beat');
     setClearStatus(offset === 0 ? `STEP ${toHex(hit.step)} IS ON TIME`
       : `STEP ${toHex(hit.step)}: MTT ${mttHex(offset)} · ${Math.round(Math.abs(offset) * mttMs)} MS ${offset < 0 ? 'EARLY' : 'LATE'}`);
   };
@@ -488,10 +457,6 @@ export function PhraseTableEditor({
       : laneZoom === 'beat' ? 'DRAG A HIT TO NUDGE IT · TAP A STEP TO GO CLOSER' : laneZoom === 'step' ? 'DRAG THE HIT TO NUDGE IT · DOUBLE-TAP IT FOR 00' : null;
 
   const footMessage = <span className={`phr-foot-msg ${euclidOpen && emptyPad ? 'is-alert' : ''}`}>{euclidOpen && emptyPad ? <span role="alert">{emptyPad} IS EMPTY · EUCLID STAYS ON {euclidPadId}</span> : clearStatus && !(euclidOpen && recording) ? <span role="status">{clearStatus}</span> : footHint ?? <CommandHelpLine />}</span>;
-  const loopKey = loop < pattern.length && (
-    <button type="button" className="phr-loop" aria-label={`Track ${trackIndex + 1} loops every ${loop} steps. End the loop`}
-      onClick={() => { projectController.setTrackLoop(patternIndex, trackIndex, null); setClearStatus(`T${trackIndex + 1} PLAYS THE WHOLE PHRASE`); }}>T{trackIndex + 1} LOOP {loop} · END</button>
-  );
 
   return (
     // Touching the rows takes the bottom line's last message away, so the help for that cell can show.
@@ -529,10 +494,6 @@ export function PhraseTableEditor({
             </select></label>
             {queuedPatternIndex !== null && <span role="status" className="text-cyan-300">QUEUED</span>}
             <button type="button" className={buttonClass} aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>＋</button>
-            <label className="control-block">LEN <select aria-label="Phrase length" className={fieldClass} value={pattern.length} disabled={transportBusy}
-              onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
-              <LengthOptions pattern={pattern} />
-            </select></label>
             <button type="button" className={rerollFlash ? `${toolButton} border-amber-400 bg-amber-900/60 text-amber-200` : buttonClass}
               aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`}
               title={pattern.seed === undefined ? 'Seed: default' : `Seed ${pattern.seed.toString(16).toUpperCase().padStart(8, '0')}`}
@@ -614,7 +575,7 @@ export function PhraseTableEditor({
       {full && mode === 'phrase' && (
         <FullHead pattern={pattern} patternIndex={patternIndex} queuedPatternIndex={queuedPatternIndex}
           patterns={state.tracker.patterns} onSelectPattern={onSelectPattern} trackIndex={trackIndex} slots={slots}
-          transportBusy={transportBusy} page={shownPage} onPage={turnPage} follow={follow} onFollow={() => setFollow((on) => !on)}
+          transportBusy={transportBusy}
           cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
           recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }}
           songGroove={songGroove} feelAt={feelAt} pulledAt={pulledAt} reachAt={passReach} preview={passPreview} passHits={pass?.hits} marks={pass?.marks} ticksIn={pass?.view.ticksIn} onHold={setLaneHeld} loop={loop} playing={transportPlaying}
@@ -628,8 +589,8 @@ export function PhraseTableEditor({
           reachAt={reachAt}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
-          focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} follow={follow} allSteps={look === 'lcd'}
-          page={full ? shownPage : undefined} loop={loop} toolOpen={full && (euclidOpen || pocketOpen)} pickedInLane={pickedInLane} onReadyPads={onReadyPads}
+          focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} small={small}
+          full={full} loop={loop} toolOpen={full && (euclidOpen || pocketOpen)} pickedInLane={pickedInLane} onReadyPads={onReadyPads}
         />
       ) : tableView === 'sound' ? (
         effectiveLinkedPad ? (
@@ -647,15 +608,15 @@ export function PhraseTableEditor({
       )}
       {(full || small) && mode === 'phrase' && euclidOpen && euclidPadId && (
         <EuclidPanel padId={euclidPadId} padName={slots[euclidPadId]?.name ?? ''} trackIndex={trackIndex} length={pattern.length}
-          steps={euclidStepsNow} hits={euclidHitsNow} rot={euclidRotNow} target={euclidTarget} pages={full} busy={recording || euclidLoading}
+          steps={euclidStepsNow} hits={euclidHitsNow} rot={euclidRotNow} busy={recording || euclidLoading}
           onPad={euclidSet((direction: 1 | -1) => setEuclidPad(loadedIds[(loadedIds.indexOf(euclidPadId) + direction + loadedIds.length) % loadedIds.length] ?? euclidPadId))}
           onSteps={euclidSet((next: number) => { setEuclidSteps(next); setEuclidHits((hitsNow) => Math.min(hitsNow, next)); })}
-          onHits={euclidSet(setEuclidHits)} onRot={euclidSet(setEuclidRot)} onTarget={euclidSet(setEuclidTarget)} onApply={() => { void applyEuclid(); }} />
+          onHits={euclidSet(setEuclidHits)} onRot={euclidSet(setEuclidRot)} onApply={() => { void applyEuclid(); }} />
       )}
       {(full || small) && mode === 'phrase' && pocketOpen && (
         <PocketPanel trackIndex={trackIndex} sound={trackSound(pattern, trackIndex, slots)} pocket={pocket ?? {}} pullable={pullable} unitMs={mttMs * clockScale} onTrack={turnTrack} onPocket={setPocket} charge={pass?.view.charge ?? null} />
       )}
-      {small && mode === 'phrase' && openTool && <div className="phr-foot" aria-label={`${openTool.toUpperCase()} message`}>{pocketOpen && swingKeys}{loopKey}{footMessage}</div>}
+      {small && mode === 'phrase' && openTool && <div className="phr-foot" aria-label={`${openTool.toUpperCase()} message`}>{pocketOpen && swingKeys}{footMessage}</div>}
       {full && mode === 'phrase' && (
         <div className="phr-foot" aria-label="Phrase tools">
           <span className="phr-bank" role="group" aria-label="Phrase tool bank">
@@ -687,7 +648,6 @@ export function PhraseTableEditor({
                   <button type="button" aria-expanded={false} onClick={() => setFootPanel('clr')}>CLR ONLY: <b>{selectedClearPadIds.length ? selectedClearPadIds.join('+') : 'ALL'}</b></button>
                 </span>
               )}
-              {loopKey}
               {footMessage}
             </>
           )}
@@ -700,7 +660,7 @@ export function PhraseTableEditor({
 
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, reachAt, activeStep, playing, delayedSteps,
-  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, allSteps = false, page: controlledPage, follow = false,
+  transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, small = false, full = false,
   loop, toolOpen = false, pickedInLane = false, onReadyPads,
 }: {
   pattern: Pattern; patternIndex: number; trackIndex: number; slots: Record<string, PadSlot>;
@@ -710,13 +670,11 @@ function PhraseRows({
   activeStep: number; playing: boolean; delayedSteps: readonly boolean[];
   transportBusy: boolean; focusedStepIndex: number | null; focusedPadId: string | null;
   onFocusStepPad: (stepIndex: number, padId: string | null) => void;
-  /** Every step in one scroll (the panel's PHRASE overlay) instead of 16-step pages. */
-  allSteps?: boolean;
-  /** The full view's page (3c), set from its LCD header; otherwise the rows keep their own. */
-  page?: number;
-  /** The full view's FOLLOW: the playing row is kept in sight. */
-  follow?: boolean;
-  /** Steps this track plays before it repeats (LOOP); the rows past it are silent and dim. */
+  /** The panel's PHRASE overlay, which scrolls. */
+  small?: boolean;
+  /** The full ⤢ view. */
+  full?: boolean;
+  /** Rows this track plays before a HOP sends it round; the ones past that HOP are silent and dim. */
   loop: number;
   /** EUCLID's or POCKET's controls are up (full view); in landscape they lie over the last rows. */
   toolOpen?: boolean;
@@ -724,8 +682,6 @@ function PhraseRows({
   pickedInLane?: boolean;
   onReadyPads?: EditorProps['onReadyPads'];
 }) {
-  const [ownPage, setPage] = useState(0);
-  const page = controlledPage ?? ownPage;
   /** Stack editing (Stage 4.6c): the stacked step whose pads are open for editing. */
   const [openStack, setOpenStack] = useState<number | null>(null);
   const [euclideanOpen, setEuclideanOpen] = useState(false);
@@ -734,20 +690,18 @@ function PhraseRows({
   const [euclideanRotation, setEuclideanRotation] = useState(0);
   const steps = pattern.tracks[trackIndex].steps;
   // The LCD views draw list cells as short text with hold-and-drag; the small one scrolls, so its drags start with a hold.
-  const lcd = allSteps || controlledPage !== undefined;
+  const lcd = small || full;
   // The cell touched last: > and < stand around it (step 4f).
   const [touched, setTouched] = useState<string | null>(null);
-  const cursor = usePhraseCursor(lcd, focusedStepIndex, `${page} ${openStack ?? ''}`, pickedInLane ? MTT_COLUMN : undefined);
+  const cursor = usePhraseCursor(lcd, focusedStepIndex, `${openStack ?? ''}`, pickedInLane ? MTT_COLUMN : undefined);
   // Full view: the row being edited stays clear of the SOUND and pads popups. While the song plays the grid holds
   // still (owner 2026-12-26: it slid a row a step); the step lane shows the playing step.
-  const spare = useRowClear(cursor.grid, controlledPage !== undefined, playing ? null : cursor.row, page,
+  const spare = useRowClear(cursor.grid, full, playing ? null : cursor.row, 0,
     `${toolOpen ? 'tool' : ''}${pickedInLane ? ' lane' : ''}`);
   const cell = (id: string, select: React.ReactElement<React.SelectHTMLAttributes<HTMLSelectElement>>, pick: Omit<DragPickProps, 'children' | 'hold' | 'marked' | 'onTouch'>) =>
-    (lcd ? <DragPick {...pick} hold={allSteps} marked={touched === id} onTouch={() => setTouched(id)}><LightSelect value={String(select.props.value ?? '')}>{select}</LightSelect></DragPick> : select);
+    (lcd ? <DragPick {...pick} hold={small} marked={touched === id} onTouch={() => setTouched(id)}><LightSelect value={String(select.props.value ?? '')}>{select}</LightSelect></DragPick> : select);
   const firstLoadedPad = Object.values(slots).find((slot) => slot.sampleKey)?.id;
   const pads = Object.values(slots).filter((slot) => slot.sampleKey);
-  const pageCount = phrasePages(pattern.length);
-  const bars = oddBars(pattern);
   const soundTables = listSoundTables();
   const freeTables = projectController.getTables();
   // INST's drop-down: the loaded pads by bank, with their sample names.
@@ -793,8 +747,7 @@ function PhraseRows({
         <span>STEP</span><span title="MTT: 1/8 ticks (30 = a straight step). 01-7F late, FF-80 early, up to one step of the row. Red: past the row, or more than half a row early.">MTT</span><span>TBL</span><span>TBX</span><span>NOTE</span><span>INST / POLY</span>
         <span>VOL</span><span>FX1</span><span>FX2</span><span>FX3</span><span>COND</span>
       </div>
-      {(allSteps ? steps.slice(0, pattern.length) : steps.slice(page * 16, Math.min(pattern.length, page * 16 + 16))).map((step, row) => {
-        const index = allSteps ? row : page * 16 + row;
+      {steps.map((step, index) => {
         const stackedPadIds = getStackedPadIds(step);
         const padId = stackedPadIds[0] ?? null;
         const isPolyStacked = (step.events?.length ?? 0) > 1 || stackedPadIds.length > 1;
@@ -802,7 +755,7 @@ function PhraseRows({
         const occupied = Boolean(step.instrumentId !== null || (step.note && step.note !== '---'));
         const isCurrent = activeStep === index;
         const isFocusedRow = focusedStepIndex === index;
-        const isGrooveSubAccent = playing && isCurrent && Boolean(delayedSteps[rowInBar(index, pattern.length, bars)]);
+        const isGrooveSubAccent = playing && isCurrent && Boolean(delayedSteps[index]);
         const fx1 = normalizeVoiceFx(step.fx);
         const fx2 = normalizeVoiceFx(step.fx2);
         const fx3 = normalizePunchFx3(step.fx3);
@@ -902,7 +855,7 @@ function PhraseRows({
         return (
           <React.Fragment key={index}>
           <div
-            className={`phrase-row phrase-sequencer-grid ${index >= loop ? 'is-past-loop' : ''} ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${playing && isCurrent && delayedSteps[rowInBar(index, pattern.length, bars)] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
+            className={`phrase-row phrase-sequencer-grid ${index > loop ? 'is-past-loop' : ''} ${isFocusedRow ? 'is-focused ring-1 ring-emerald-400/60' : ''} ${isCurrent ? 'is-playing' : ''} ${playing && isCurrent && delayedSteps[index] ? 'is-groove-pulse' : ''} ${isGrooveSubAccent ? 'is-groove-subaccent border-rose-500/80 bg-rose-950/20' : ''}`}
             style={PHRASE_GRID_TEMPLATE} data-row={index} data-step={index + 1} data-poly-count={step.events?.length ?? stackedPadIds.length}
             data-poly-stack={isPolyStacked ? stackSummary : undefined}
             onClick={() => { if (padId) onFocusStepPad(index, padId); }}
@@ -913,7 +866,7 @@ function PhraseRows({
               <button type="button" aria-label={`Phrase step ${index + 1}`} aria-pressed={active}
                 disabled={transportBusy && !occupied}
                 onClick={(e) => { e.stopPropagation(); toggleStep(index); }}
-                className={`phrase-step-toggle shrink-0 ${(bars ? bars.beats[index] : index % 4 === 0) ? 'is-beat' : ''} ${active ? 'is-active' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
+                className={`phrase-step-toggle shrink-0 ${index % 4 === 0 ? 'is-beat' : ''} ${active ? 'is-active' : ''} ${isGrooveSubAccent ? 'text-rose-300 border-rose-500' : ''}`}>
                 {lcd ? toHex(index % 16, 1) : stepNumber(index)}
               </button>
               {slice !== undefined && (slice === null ? (
@@ -1164,7 +1117,7 @@ function PhraseRows({
           e.preventDefault();
           const currentPadId = instrumentIdToPadId(steps.find((step) => step.instrumentId !== null)?.instrumentId ?? null) ?? firstLoadedPad;
           if (!currentPadId) return;
-          const { hits, pulls } = euclidPlan('loop', euclideanSteps, euclideanHits, euclideanRotation, 0, pattern.length);
+          const { hits, pulls } = euclidPlan(euclideanSteps, euclideanHits, euclideanRotation);
           const instrumentId = padIdToInstrumentId(currentPadId);
           if (instrumentId === null) return;
           projectController.applyEuclideanPattern(patternIndex, trackIndex, hits, instrumentId, euclidStacker(slots, currentPadId, instrumentId), { pulls });
@@ -1178,21 +1131,11 @@ function PhraseRows({
             onChange={(e) => setEuclideanRotation(Number(e.target.value) || 0)} /></label>
           <button type="submit" className={buttonClass}>APPLY</button>
         </form>}
-        {Array.from({ length: pageCount }, (_, index) => <button key={index} type="button"
-          className={`${page === index ? `${toolButton} border-cyan-400 text-cyan-300` : buttonClass}`}
-          aria-label={`Phrase page ${index + 1}${activeStep >= index * 16 && activeStep < (index + 1) * 16 ? ', playing' : ''}`}
-          onClick={() => setPage(index)}>{stepNumber(index * 16)}-{stepNumber(Math.min(pattern.length, index * 16 + 16) - 1)}</button>)}
         {transportBusy && <span className="text-amber-300">Stop to change instrument assignments.</span>}
       </div>
       {spare > 0 && <div aria-hidden="true" style={{ height: spare }} />}
     </div>
   );
-}
-
-/** LEN's choices: whole bars of 4/4, and the length an odd METER gives. */
-function LengthOptions({ pattern }: { pattern: Pattern }) {
-  const lengths = [...new Set([pattern.length, 16, 32, 48, 64])].sort((a, b) => a - b);
-  return <>{lengths.map((length) => <option key={length} value={length}>{length}</option>)}</>;
 }
 
 /** A track's sound: the first pad it plays (the M8 shows an instrument name the same way). */
@@ -1201,16 +1144,16 @@ function trackSound(pattern: Pattern, trackIndex: number, slots: Record<string, 
   return firstPad ? (slots[firstPad].name || firstPad).toUpperCase().slice(0, 12) : '';
 }
 
-/** The full ⤢ view's LCD header (step 3c; finished in 4f): phrase, track and its sound, LEN, the pages, the
- * track keys and FOLLOW in the phrase's own type, then the nudge lane. */
+/** The full ⤢ view's LCD header (step 3c; finished in 4f): phrase, track and its sound, and the
+ * track keys in the phrase's own type, then the nudge lane. */
 function FullHead({
   pattern, patternIndex, queuedPatternIndex, patterns, onSelectPattern, trackIndex, slots, transportBusy,
-  page, onPage, follow, onFollow, cursorStep, recordedTakeTracks, onTrack, songGroove, feelAt, pulledAt, reachAt, preview, passHits, marks, ticksIn, onHold,
+  cursorStep, recordedTakeTracks, onTrack, songGroove, feelAt, pulledAt, reachAt, preview, passHits, marks, ticksIn, onHold,
   loop, playing, zoom, laneStep, mttMs, onLaneZoom, onLaneStep, onNudge,
 }: {
   pattern: Pattern; patternIndex: number; queuedPatternIndex: number | null; patterns: readonly Pattern[];
   onSelectPattern: (index: number) => void; trackIndex: number; slots: Record<string, PadSlot>; transportBusy: boolean;
-  page: number; onPage: (page: number) => void; follow: boolean; onFollow: () => void; cursorStep: number;
+  cursorStep: number;
   recordedTakeTracks?: ReadonlySet<number>; onTrack: (trackIndex: number) => void;
   songGroove: readonly number[];
   /** Where the track's POCKET puts a step, and how long the step then lasts, in MTT units. */
@@ -1221,7 +1164,7 @@ function FullHead({
   preview?: readonly (number | null)[];
   /** With POCKET or EUCLID open: the hits on the pass in view, what its commands do, and the ticks in its columns. */
   passHits?: readonly LaneHit[]; marks?: LaneMarks; ticksIn?: (step: number) => number; onHold: (held: boolean) => void;
-  /** Steps this track plays before it repeats (LOOP). */
+  /** Rows this track plays before a HOP sends it round. */
   loop: number;
   playing: boolean;
   /** The nudge lane: how close it looks, at which step, and what a drag does. */
@@ -1230,14 +1173,8 @@ function FullHead({
   onNudge: (hit: LaneHit, offset: number) => void;
 }) {
   const steps = pattern.tracks[trackIndex].steps;
-  const pageCount = phrasePages(pattern.length);
   const number = (index: number) => String(index + 1).padStart(2, '0');
-  // The lane starts on the page shown; < and > move it a beat at a time until the page changes.
   const portrait = usePortrait();
-  const [shift, setShift] = useState(0);
-  const [meterOpen, setMeterOpen] = useState(false);
-  useEffect(() => setShift(0), [page, pattern.length]);
-  const laneStart = Math.max(0, Math.min(pattern.length - 16, page * 16 + shift));
   const rowTicks = ticksIn ?? ((step: number) => songGroove[step % songGroove.length] ?? 6);
   const hits: readonly LaneHit[] = passHits ?? steps.slice(0, pattern.length).flatMap((step, index) => {
     if (step.instrumentId === null || step.note === '---' || step.note === 'OFF') return [];
@@ -1261,35 +1198,17 @@ function FullHead({
         </select></label>
         {queuedPatternIndex !== null && <span role="status" className="phr-field">QUEUED</span>}
         <span className="phr-field phr-sound"><b>T{trackIndex + 1}</b> <em>{sound}</em></span>
-        <label className="phr-field">LEN <select aria-label="Phrase length" value={pattern.length} disabled={transportBusy}
-          onChange={(event) => projectController.setPatternLength(patternIndex, Number(event.target.value) as PhraseLength)}>
-          <LengthOptions pattern={pattern} />
-        </select></label>
-        <span className="phr-field phr-meter">METER <button type="button" aria-haspopup="dialog" aria-label={`Meter: ${meterLabel(phraseBars(pattern))}`} disabled={transportBusy}
-          onClick={() => setMeterOpen(true)}>{meterLabel(phraseBars(pattern))}</button></span>
-        <span className="phr-field phr-pages">PAGE
-          {Array.from({ length: 4 }, (_, index) => (
-            <button key={index} type="button" className={index === page ? 'on' : ''} disabled={index >= pageCount} aria-pressed={index === page}
-              aria-label={`Phrase page ${index + 1}${cursorStep >= index * 16 && cursorStep < index * 16 + 16 ? ', playing' : ''}`}
-              onClick={() => onPage(index)}>{toHex(index * 16)}</button>
-          ))}
-        </span>
         {!portrait && <span className="phr-field phr-tracks">
           {Array.from({ length: 8 }, (_, index) => (
             <button key={index} type="button" aria-pressed={index === trackIndex} aria-label={`Track ${index + 1}${recordedTakeTracks?.has(index) ? ', new recorded hits' : ''}`}
               className={`${index === trackIndex ? 'on' : ''} ${recordedTakeTracks?.has(index) ? 'rec' : ''}`} onClick={() => onTrack(index)}>T{index + 1}</button>
           ))}
         </span>}
-        <button type="button" className={`phr-follow ${follow ? 'on' : ''}`} aria-pressed={follow} onClick={onFollow}>FOLLOW</button>
       </div>
-      {meterOpen && !transportBusy && <MeterPicker pattern={pattern} patternIndex={patternIndex} onClose={() => setMeterOpen(false)} />}
       {portrait && <MixStrip inline recorded={recordedTakeTracks} onTrack={onTrack} />}
-      <NudgeLane bars={oddBars(pattern)} start={laneStart} length={pattern.length} loop={loop} hits={hits} rowTicks={rowTicks} reachAt={reachAt} cursorStep={cursorStep} playing={playing} preview={preview} marks={marks} onHold={onHold}
+      <NudgeLane length={pattern.length} loop={loop} hits={hits} rowTicks={rowTicks} reachAt={reachAt} cursorStep={cursorStep} playing={playing} preview={preview} marks={marks} onHold={onHold}
         zoom={zoom} at={laneStep} unitMs={mttMs} onZoom={onLaneZoom} onPick={onLaneStep} onNudge={onNudge}
-        onMove={(by) => {
-          if (zoom === 'bar') setShift(Math.max(0, Math.min(pattern.length - 16, laneStart + by)) - page * 16);
-          else onLaneStep(laneStep + by, zoom);
-        }} />
+        onMove={(by) => onLaneStep(laneStep + by, zoom)} />
     </div>
   );
 }

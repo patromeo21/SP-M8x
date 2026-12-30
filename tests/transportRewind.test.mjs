@@ -56,7 +56,6 @@ Object.assign(audioEngine, {
 });
 trackerBridge.setPadSettingsProvider(() => ({}));
 const index = projectController.getState().settings.activePatternIndex;
-projectController.setPatternLength(index, 16);
 projectController.setGrooveRows(1, [8, 4]);
 
 function write(tracks) {

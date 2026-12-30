@@ -39,7 +39,6 @@ const STEP = 0.125; // 120 BPM, a straight step
 const START = 10.08;
 const HATS = 2;
 const index = projectController.getState().settings.activePatternIndex;
-projectController.setPatternLength(index, 16);
 projectController.setGrooveRows(1, [5, 5, 5, 5, 4]); // Chris Dave: five steps in one beat
 
 const clear = () => {

@@ -120,7 +120,6 @@ test('groove 00 is editable and is what PLAY uses as the song groove (M8)', asyn
   fakeTransport();
   try {
     clear();
-    projectController.setPatternLength(index, 16);
     projectController.setGrooveRows(0, [7, 5]);
     projectController.setDefaultGroove(0);
     const times = (await play(new TrackerEngine(120), 0.6)).filter(([track]) => track === 0).map(([, , time]) => time);
@@ -136,7 +135,6 @@ test('GGR reaches a track on its own GRV clock, from that track\'s own next step
   fakeTransport();
   try {
     clear();
-    projectController.setPatternLength(index, 16);
     projectController.setGrooveRows(1, [5, 5, 5, 5, 4]);
     projectController.setGrooveRows(3, [8, 4]);
     const HATS = 2;

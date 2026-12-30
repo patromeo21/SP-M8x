@@ -33,19 +33,6 @@ const around = (step: number, count: number) => ((step % count) + count) % count
 /** A step never lands closer than this to the next one, in units. */
 export const POCKET_GUARD = 6;
 
-/** The phrase steps its bars start on (METER). */
-interface Bars { starts: readonly number[] }
-function barAt({ starts }: Bars, step: number, length: number): { start: number; end: number } {
-  const next = starts.findIndex((start) => start > step);
-  return next < 0 ? { start: starts[starts.length - 1], end: length } : { start: starts[next - 1], end: starts[next] };
-}
-/** A row's place in its bar, for LEAN; without a meter the row itself. */
-export function rowInBar(row: number, length: number, bars: Bars | undefined): number {
-  if (!bars) return row;
-  const at = around(row, length);
-  return at - barAt(bars, at, length).start;
-}
-
 /** How far SWING moves phrase step `step` from an even grid, in units; `stepUnits` = an even step's length. */
 function swingOffset(pocket: Pocket, step: number, stepUnits: number): number {
   if (pocket.swing === undefined) return 0;
@@ -60,37 +47,38 @@ export function leanPush(pocket: Pocket, step: number): number {
   return (around(step, pocket.eighths ? 4 : 2) === 0 ? pocket.lean ?? 0 : 0) + (pocket.push ?? 0);
 }
 
-/** How far a groove itself puts step `step` from an even grid of the same tempo, in units. */
-function grooveOffset(rows: readonly number[], step: number): number {
-  const at = around(step, rows.length);
-  let before = 0;
-  let cycle = 0;
-  rows.forEach((ticks, row) => { if (row < at) before += ticks; cycle += ticks; });
-  return (before - (at * cycle) / rows.length) * MTT_PER_TICK;
+/** The next row after `row` that takes time, going round; `way` -1 looks back. */
+function playedRow(rows: readonly number[], row: number, way: 1 | -1): number {
+  for (let away = 1; away < rows.length; away++) {
+    const at = around(row + away * way, rows.length);
+    if (rows[at] > 0) return at;
+  }
+  return around(row, rows.length);
 }
 
 /**
- * Where a track with `pocket` plays phrase step `step`, in units from where the groove `rows` (ticks) puts it. SWING
- * stands on the even grid in the groove's place; LEAN and PUSH go on top. `scale` is 2 under HALF, whose clock runs
- * twice as fast. `grooveStep` is the groove's own count, when it did not start with the phrase. With `bars` (a phrase
- * with a METER, its groove laid out for the whole phrase) the feel starts again on every bar, as the groove does.
+ * Where a track with `pocket` plays phrase row `step`, in units from where the groove `rows` (ticks, laid out for the
+ * whole phrase: phraseRows) puts it. SWING stands on the even grid in the groove's place, counted on the rows that take
+ * time; LEAN and PUSH go on top. The feel starts over in every phrase, as the groove does. `scale` is 2 under HALF,
+ * whose clock runs twice as fast.
  */
-export function feelOffset(pocket: Pocket | undefined, step: number, rows: readonly number[], scale: number, grooveStep = step, bars?: Bars): number {
+export function feelOffset(pocket: Pocket | undefined, step: number, rows: readonly number[], scale: number): number {
   if (!pocket) return 0;
-  if (bars) {
-    const at = around(step, rows.length);
-    const { start, end } = barAt(bars, at, rows.length);
-    const own = rows.slice(start, end);
-    const even = own.reduce((sum, ticks) => sum + ticks, 0) / own.length;
-    const place = (from: number) => leanPush(pocket, from) * scale + (pocket.swing === undefined ? 0
-      : swingOffset(pocket, from, even * MTT_PER_TICK) - grooveOffset(own, from));
-    return Math.min(place(at - start), rows[at] * MTT_PER_TICK + place(at + 1 === end ? 0 : at + 1 - start) - POCKET_GUARD);
-  }
-  const even = rows.reduce((sum, ticks) => sum + ticks, 0) / rows.length;
-  const at = (ahead: number) => leanPush(pocket, step + ahead) * scale + (pocket.swing === undefined ? 0
-    : swingOffset(pocket, step + ahead, even * MTT_PER_TICK) - grooveOffset(rows, grooveStep + ahead));
+  const row = around(step, rows.length);
+  const taking = rows.filter((ticks) => ticks > 0).length;
+  const even = rows.reduce((sum, ticks) => sum + ticks, 0) / taking;
+  const place = (at: number) => {
+    let count = 0;
+    let before = 0;
+    for (let index = 0; index < at; index++) {
+      if (rows[index] > 0) count++;
+      before += rows[index];
+    }
+    return leanPush(pocket, at) * scale + (pocket.swing === undefined ? 0
+      : swingOffset(pocket, count, even * MTT_PER_TICK) - (before - count * even) * MTT_PER_TICK);
+  };
   // On a groove with very short rows the feel stops just before the next step.
-  return Math.min(at(0), rows[around(grooveStep, rows.length)] * MTT_PER_TICK + at(1) - POCKET_GUARD);
+  return Math.min(place(row), rows[row] * MTT_PER_TICK + place(playedRow(rows, row, 1)) - POCKET_GUARD);
 }
 
 /** A row as far as PULL needs it: whether it plays a hit, and how far EUCLID rounded each one up (0 to 1 step). */
@@ -120,11 +108,12 @@ export function pullRange(pocket: Pocket, rowBefore: number, gap: number, before
   return { reach, limit: before === null ? Infinity : Math.max(0, gap + before * reach - guard) };
 }
 
-/** pullRange for phrase step `step` on the groove `rows`, in units (see feelOffset). */
-export function pullAt(pocket: Pocket | undefined, step: number, rows: readonly number[], scale: number, before: number | null, grooveStep = step, bars?: Bars): { reach: number; limit: number } {
+/** pullRange for phrase row `step` on the groove `rows`, in units (see feelOffset). */
+export function pullAt(pocket: Pocket | undefined, step: number, rows: readonly number[], scale: number, before: number | null): { reach: number; limit: number } {
   if (!pocket?.pull) return { reach: 0, limit: 0 };
-  const straight = rows[around(grooveStep - 1, rows.length)] * MTT_PER_TICK;
-  const from = (feel: Pocket) => straight + feelOffset(feel, step, rows, scale, grooveStep, bars) - feelOffset(feel, step - 1, rows, scale, grooveStep - 1, bars);
+  const last = playedRow(rows, step, -1);
+  const straight = rows[last] * MTT_PER_TICK;
+  const from = (feel: Pocket) => straight + feelOffset(feel, step, rows, scale) - feelOffset(feel, last, rows, scale);
   return pullRange(pocket, Math.max(0, from({ swing: pocket.swing, eighths: pocket.eighths })), from(pocket), before, POCKET_GUARD);
 }
 

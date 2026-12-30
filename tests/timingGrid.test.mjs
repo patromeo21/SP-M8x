@@ -76,7 +76,6 @@ test('one grid: 48 positions per step, 8 per M8 tick; tick values in M8 ticks, S
 test('every groove plays its steps exactly on its tick lengths, across the loop wrap', async () => {
   // Since step 3b-1 the grooves are the M8's, typed in M8 ticks (they replaced the 8-eighths presets).
   const state = projectController.getState();
-  projectController.setPatternLength(state.settings.activePatternIndex, 16);
   for (const bpm of [83.4, 120, 174]) {
     for (const rows of [[6, 6], [7, 5], [8, 4], [7, 7, 5, 5], [5, 5, 5, 5, 4]]) {
       projectController.setGrooveRows(1, rows);
@@ -90,7 +89,8 @@ test('every groove plays its steps exactly on its tick lengths, across the loop 
         const [step, time] = times[index];
         assert.equal(step, index % 16, `${preset} @ ${bpm}: steps run in order and wrap after 0F`);
         assert.ok(Math.abs(time - expected) < 1e-9, `${preset} @ ${bpm}: step ${index} at ${time}, expected ${expected}`);
-        expected += (rows[index % rows.length] * 60) / bpm / 4 / 6;
+        // The groove starts over in every phrase (owner 2026-12-30).
+        expected += (rows[(index % 16) % rows.length] * 60) / bpm / 4 / 6;
       }
       assert.ok(times.length > 32, 'more than two bars scheduled, so the loop wrap is covered');
     }

@@ -98,7 +98,6 @@ test('the song keeps its grooves: 00-1F editable (groove 00 too, M8), a song gro
 
 test('the song groove times every step; 00 rows are skipped; the click stays on every 4th step', async () => {
   const index = projectController.getState().settings.activePatternIndex;
-  projectController.setPatternLength(index, 16);
   projectController.setGrooveRows(2, [8, 8, 8, 0]);
   projectController.setDefaultGroove(2);
   const engine = new TrackerEngine(120);

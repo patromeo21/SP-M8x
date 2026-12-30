@@ -504,14 +504,10 @@
   color: inherit; font: inherit; text-shadow: inherit; min-height: 0; cursor: pointer; }
 .fx-panel .phr-head select option { color: #0f3235; text-shadow: none; }
 .fx-panel .phr-head :is(button, select):disabled { opacity: .35; cursor: default; }
-.fx-panel .phr-pages button:not(.on) { opacity: .6; }
-.fx-panel .phr-pages button:disabled { opacity: .2; }
-.fx-panel .phr-follow:not(.on) i { opacity: .25; }
 .fx-panel .phr-tracks { display: flex; gap: 4px; align-items: center; }
 .fx-panel .phr-tracks button.rec { color: #ffd08a; }
 .fx-panel .phr-full .phrase-grid-header > * { text-align: left; }
 .fx-panel .phr-full :is(.phrase-row, .phrase-stack-row) > :nth-child(1) { justify-content: flex-start; }
-.fx-panel .phr-pages button { margin: 0 3px; }
 /* ===== CSS step 3d: the full view's bottom line (phrase tools), LCD text like its header line. ===== */
 .fx-panel .phr-foot { flex: none; height: 26px; font-size: 12.5px; padding: 0 8px; align-items: center; gap: 12px; border-top: 1px solid rgba(110,255,232,.25); }
 .fx-panel .phr-foot :is(button, .nudge-value) { appearance: none; -webkit-appearance: none; background: transparent; border: 0; border-radius: 0; padding: 0 2px;

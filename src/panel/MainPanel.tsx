@@ -9,8 +9,7 @@
  * The panel is drawn at 1080 x 740 and scaled to fit, so every v5 size stays exact.
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { projectController, type PhraseLength } from '../project/projectController';
-import { MAX_PHRASE_STEPS, meterLength } from '../tracker/meter';
+import { projectController } from '../project/projectController';
 import { audioEngine } from '../audio/audioEngine';
 import { MainLcd } from '../lcd/MainLcd';
 import { PixelReadout } from './PixelReadout';
@@ -45,7 +44,6 @@ const PANEL_H = 740;
 const PORTRAIT_W = 760;
 const PORTRAIT_H = 1000;
 
-const PHRASE_LENGTHS: readonly PhraseLength[] = [16, 32, 48, 64];
 /** CHOP counts the jog picks from (even slices, up to every pad). */
 const CHOP_COUNTS = EVEN_SLICE_COUNTS.filter((count) => count <= 64);
 /** SNAP: holding this long reverts instead of taking a snapshot. */
@@ -113,7 +111,7 @@ function ledBpm(bpm: number): string {
 
 /**
  * JOG / VALUE turns whatever the LED shows (owner 2026-12-20): BPM by default (drag up = 1 BPM,
- * sideways = 0.1), or one step through a list while LENGTH is held or CHOP is picking a count.
+ * sideways = 0.1), or one step through a list while CHOP is picking a count.
  * Calibrated so a whole range needs no more than a turn or so: a few px per step, and faster drags
  * move further (drag-velocity acceleration, owner 2026-12-15).
  */
@@ -210,8 +208,8 @@ export function MainPanel(props: PanelControls) {
   const [scale, setScale] = useState(1);
   const [portrait, setPortrait] = useState(false);
   const [tapLit, setTapLit] = useState(false);
-  // What the LED and jog are on: BPM, the phrase length (LENGTH held), or a CHOP count being picked.
-  const [mode, setMode] = useState<'bpm' | 'length' | 'chop'>('bpm');
+  // What the LED and jog are on: BPM, or a CHOP count being picked.
+  const [mode, setMode] = useState<'bpm' | 'chop'>('bpm');
   const [chopIndex, setChopIndex] = useState(() => CHOP_COUNTS.indexOf(16));
   const [message, setMessage] = useState('');
   // MENU (step 3a): the page open in the full-screen MENU frame, or null when the panel shows.
@@ -328,28 +326,10 @@ export function MainPanel(props: PanelControls) {
   const toggleMulti = (padId: string) => setMulti((list) => (list ? (list.includes(padId) ? list.filter((id) => id !== padId) : [...list, padId]) : list));
   const holdTimer = useRef<number | null>(null);
   const patternIndex = projectController.getState().settings.activePatternIndex;
-  const phraseLength = projectController.getState().tracker.patterns[patternIndex]?.length ?? 16;
   const pad = padBank.selectedPad;
   const padSli = Boolean(projectController.getState().sampler.pads[pad.id]?.sliActive);
 
   const jog = useJog((steps, fine, accel) => {
-    if (mode === 'length') {
-      if (props.playing) { setMessage('STOP FIRST'); return; }
-      // Read the length live: several jog steps can land before the panel redraws.
-      const index = projectController.getState().settings.activePatternIndex;
-      const length = projectController.getState().tracker.patterns[index]?.length ?? 16;
-      const at = PHRASE_LENGTHS.indexOf(length as PhraseLength);
-      // An odd phrase grows and shrinks by whole bars: its last bar again, or one less.
-      const meter = projectController.getState().tracker.patterns[index]?.meter;
-      if (meter) {
-        const bars = steps > 0 ? [...meter, { ...meter[meter.length - 1] }] : meter.slice(0, -1);
-        if (steps !== 0 && bars.length > 0 && meterLength(bars) <= MAX_PHRASE_STEPS) projectController.setPatternMeter(index, bars);
-        return;
-      }
-      const next = PHRASE_LENGTHS[Math.max(0, Math.min(PHRASE_LENGTHS.length - 1, at + Math.sign(steps)))];
-      if (next !== length) projectController.setPatternLength(index, next);
-      return;
-    }
     if (mode === 'chop') {
       setChopIndex((at) => Math.max(0, Math.min(CHOP_COUNTS.length - 1, at + Math.sign(steps))));
       return;
@@ -373,11 +353,11 @@ export function MainPanel(props: PanelControls) {
     return () => observer.disconnect();
   }, []);
 
-  const ledValue = mode === 'length' ? String(phraseLength) : mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
+  const ledValue = mode === 'chop' ? String(CHOP_COUNTS[chopIndex]) : ledBpm(bpm);
   // HALF on (owner 2026-12-25): the LED shows the clock, and under it the tempo the beat is felt at.
   const { settings } = projectController.getState();
   const halfFeel = settings.halfTime ? `½ = ${ledBpm(feelBpm(settings))} BPM` : null;
-  const ledSub = mode === 'length' ? 'LENGTH' : mode === 'chop' ? 'CHOP · TAP CHOP' : halfFeel ?? 'BPM / VALUE';
+  const ledSub = mode === 'chop' ? 'CHOP · TAP CHOP' : halfFeel ?? 'BPM / VALUE';
   // Words on the LED (2e fix, owner 2026-12-20): a short message, or ERASE while ERASE is held, shows
   // in the big readout itself (SP-404 style), not in the small label under it.
   const audioOff = props.audioState !== 'running';
@@ -584,11 +564,11 @@ export function MainPanel(props: PanelControls) {
             <div className="top-right">
               <div className="brand-row"><span className="brand-main">SP-M8x</span>{!portrait && moreKey}</div>
               <div className="bay">
-                <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')} · LEN {phraseLength}</span></div>
+                <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')}</span></div>
                 <div className="g3">
                   <button type="button" className="btn icy" aria-label="Full phrase view" onClick={() => openFull(null)}>PHRASE</button>
-                  <button type="button" data-performance-touch className={`btn ${mode === 'length' ? 'active' : ''}`} title="Hold and turn the jog"
-                    onPointerDown={() => setMode('length')} onPointerUp={() => setMode('bpm')} onPointerCancel={() => setMode('bpm')} onPointerLeave={() => { if (mode === 'length') setMode('bpm'); }}>LENGTH</button>
+                  {/* LENGTH's place: phrases are 16 steps now (owner 2026-12-30). */}
+                  <span aria-hidden="true" />
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
                 </div>
               </div>

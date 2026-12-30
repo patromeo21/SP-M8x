@@ -75,9 +75,9 @@ test('old ECH values convert to the nearest time and feedback, in phrases, stack
   assert.equal(state.tracker.patterns[0].tracks[0].steps[2].fxValue, 128, 'other commands are left alone');
 });
 
-test('a saved project converts ECH once on load; new projects start on m8-v5', () => {
+test('a saved project converts ECH once on load; new projects start on m8-v6', () => {
   const { projectController } = m;
-  assert.equal(projectController.getState().settings.commandSet, 'm8-v5');
+  assert.equal(projectController.getState().settings.commandSet, 'm8-v6');
   const old = structuredClone(projectController.getState());
   old.settings.commandSet = 'm8-v4';
   old.settings.bpm = 120;
@@ -85,7 +85,7 @@ test('a saved project converts ECH once on load; new projects start on m8-v5', (
   old.tracker.patterns[index].tracks[0].steps[2] = { note: 'C-4', instrumentId: 0, fx: 'ECH', fxValue: 128 };
   projectController.importProjectJson(old);
   const now = projectController.getState();
-  assert.equal(now.settings.commandSet, 'm8-v5');
+  assert.equal(now.settings.commandSet, 'm8-v6');
   assert.equal(now.tracker.patterns[index].tracks[0].steps[2].fxValue, 0x99);
   projectController.importProjectJson(structuredClone(now));
   assert.equal(projectController.getState().tracker.patterns[index].tracks[0].steps[2].fxValue, 0x99, 'converted once');

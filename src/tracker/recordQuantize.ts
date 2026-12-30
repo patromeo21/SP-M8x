@@ -10,7 +10,7 @@
  *
  * Prior-art check: the same snapping math as Koala / MPC record quantize; nothing worth importing.
  */
-import { clampMtt, MTT_PER_STEP } from './timingGrid';
+import { clampMtt, MTT_PER_STEP, NEAR_ROWS } from './timingGrid';
 
 const STRAIGHT_ROWS: readonly [number, number, number] = [MTT_PER_STEP, MTT_PER_STEP, MTT_PER_STEP];
 
@@ -89,17 +89,18 @@ export function quantizeRecordPosition(
 const CLEAR = 64;
 
 /**
- * A hit on a looping track (LOOP, owner 2026-12-26): it snaps to the grid of the phrase, the one you hear, and the
- * loop's own row moves with it. A loop of 7 meets a different beat each time round, so its rows are no grid.
+ * A hit while a track plays: it snaps to the grid you hear, counted from `gridStep`, and lands on the row the track
+ * plays there. `near` = the rows it plays around the hit, in order, the hit's own in the middle; a HOP or a groove row
+ * of 00 makes that another row than the next one down.
  */
-export function quantizeLoopPosition(
-  row: number, mtt: number, loop: { songStep: number; length: number }, grid: RecQuant,
+export function quantizeOnRows(
+  mtt: number, gridStep: number, near: readonly number[], grid: RecQuant,
   rowUnits: readonly [number, number, number] = STRAIGHT_ROWS,
 ): { step: number; subTickOffset: number } {
-  const from = (loop.songStep % CLEAR) + CLEAR;
+  const from = (gridStep % CLEAR) + CLEAR;
   const snapped = quantizeRecordPosition(from, mtt, CLEAR * 4, grid, rowUnits);
-  const step = row + snapped.step - from;
-  return { step: ((step % loop.length) + loop.length) % loop.length, subTickOffset: snapped.subTickOffset };
+  const away = Math.max(-NEAR_ROWS, Math.min(NEAR_ROWS, snapped.step - from));
+  return { step: near[NEAR_ROWS + away], subTickOffset: snapped.subTickOffset };
 }
 
 /**

@@ -12,9 +12,10 @@ import { condPercentToCha } from './condToCha';
 import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/grooves';
 import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
-import { clampMtt, trackSteps } from '../tracker/timingGrid';
+import { clampMtt, PHRASE_STEPS } from '../tracker/timingGrid';
 import { cleanPocket, cleanPull, type Pocket } from '../tracker/pocket';
-import { cleanMeter, isPlainMeter, MAX_PHRASE_STEPS, meterLength, PAGE_STEPS, type MeterBar } from '../tracker/meter';
+import { cleanSavedMeter } from './savedMeter';
+import { splitPhrases } from './phraseMigration';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -100,7 +101,7 @@ const modCommandRange = (code: ModCommandCode): readonly [number, number] => (co
 export type VariationCommandCode = 'CHA' | 'NTH' | 'RND' | 'RNL' | 'SED';
 const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
-/** Phrase HOP (M8 alignment): after its step the track jumps to row XX of the next loop; FF stops it. */
+/** Phrase HOP (M8): its row takes no time and plays nothing; the track goes on from row XX of its next pass. FF stops it. */
 /** Phrase flow cells: HOP, GGR (song groove, step 3b-1), GRV (a track's groove) and RMX (M8 re-sync, step 3b-2). */
 export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX';
 const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX';
@@ -123,7 +124,7 @@ const anyCellCode = (code: unknown): boolean =>
     isSamplerCommand(code) || isSendCommand(code) || isMixerCommand(code) || isFlowCell(code));
 export type StepFxCode = VoiceSlotFxCode | PunchInSlotFxCode | '00' | string;
 /** Phrase lengths in steps; 48 (3 bars) added in Stage 4.4e-6d. */
-/** Steps in a phrase: its bars added up, 64 at most (METER, owner 2026-12-27). */
+/** Rows in a phrase. */
 export type PhraseLength = number;
 
 export interface PadProjectData {
@@ -231,24 +232,24 @@ export const freeTableLabel = poolFreeTableLabel;
 export interface Pattern {
   id: number;
   name: string;
+  /** Always 16 (owner 2026-12-30). */
   length: PhraseLength;
   tracks: PhraseTrack[];
   /** Random seed for CHA / NTH / RND (Stage 4.4e-6c); absent = the phrase's default seed. */
   seed?: number;
   /** This phrase's own groove (owner 2026-12-26). Missing = the song groove. */
   groove?: number;
-  /** METER (owner 2026-12-27): the phrase's bars, adding up to `length`. Missing = bars of 4/4. */
-  meter?: MeterBar[];
 }
 
 export interface PhraseTrack {
   id: number;
   steps: TrackerStepItem[];
-  /** LOOP (owner 2026-12-26): the track repeats its first `loop` steps whatever LEN is. Missing = the whole phrase. */
-  loop?: number;
   /** POCKET (owner 2026-12-26): the track's feel in this phrase. Missing = none. */
   pocket?: Pocket;
 }
+
+/** What a save's commands and phrases have been through, oldest first. */
+const COMMAND_SETS = ['m8-v1', 'm8-v2', 'm8-v3', 'm8-v4', 'm8-v5', 'm8-v6'] as const;
 
 export interface ProjectSettings {
   bpm: number;
@@ -258,9 +259,9 @@ export interface ProjectSettings {
   padTrackDefaults?: 'bank-pairs-v1';
   /**
    * Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load.
-   * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them).
+   * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them); 'm8-v6' is 16-step phrases.
    */
-  commandSet?: 'm8-v1' | 'm8-v2' | 'm8-v3' | 'm8-v4' | 'm8-v5';
+  commandSet?: (typeof COMMAND_SETS)[number];
   /** Groove parity part 2: phrase MTT counts fixed 1/8 ticks. Absent = 48ths of a step, converted once on load. */
   mttUnits?: 'ticks-v1';
   fxControls?: MacroFxControls;
@@ -302,7 +303,7 @@ export type ProjectStateListener = (state: ProjectState) => void;
 
 const STORAGE_KEY = 'SP_M8X_PROJECT_STATE_V1';
 const MIGRATION_BACKUP_KEY = 'SP_M8X_PROJECT_STATE_BEFORE_8_TRACKS';
-const PHRASE_LENGTH = 32;
+const PHRASE_LENGTH = PHRASE_STEPS;
 const TRACK_COUNT = 8;
 const TABLE_PAGE_TICKS = 128;
 const TABLE_PAGES = 4;
@@ -326,7 +327,7 @@ function isMacroFxControls(value: unknown): value is MacroFxControls {
   });
 }
 
-/** A length without a meter, and what the stored rows are padded to: whole pages. */
+/** The lengths a phrase could have before 16-step phrases, and what its stored rows were padded to. */
 function isPhraseLength(value: number): boolean {
   return value === 16 || value === 32 || value === 48 || value === 64;
 }
@@ -384,13 +385,6 @@ function rowForNext(step: TrackerStepItem, left: StepEvent[]): TrackerStepItem {
   const row: TrackerStepItem = { ...rowWithoutHit(step, true), ...rowOfHit(first), events: left };
   for (const { code, value } of FX_LANES) if (!row[code] && first[code]) Object.assign(row, { [code]: first[code], [value]: first[value] });
   return row;
-}
-
-/** Sets or ends a track's loop; one as long as the phrase is no loop. */
-function writeLoop(track: PhraseTrack, steps: number | null, phraseLength: number): void {
-  if (steps !== null && (!Number.isInteger(steps) || steps < 1)) throw new Error('A loop must be a whole number of steps.');
-  if (steps === null || trackSteps(steps, phraseLength) === phraseLength) delete track.loop;
-  else track.loop = steps;
 }
 
 function createTracks(): PhraseTrack[] {
@@ -609,16 +603,17 @@ function migrateProject(state: ProjectState): boolean {
   let changed = false;
   // Stage 6 step 3a: tick values move to M8 ticks once ('m8-v3'). Done first, before the sidechain
   // is clamped to its new one-step OFFSET range, so an old OFFSET of 8 becomes 6, not 5.
-  const commandSet = state.settings.commandSet;
-  if (commandSet !== 'm8-v3' && commandSet !== 'm8-v4' && commandSet !== 'm8-v5') {
+  const { commandSet } = state.settings;
+  const before = (marker: (typeof COMMAND_SETS)[number]) => commandSet === undefined || COMMAND_SETS.indexOf(commandSet) < COMMAND_SETS.indexOf(marker);
+  if (before('m8-v3')) {
     if (migrateToM8Ticks(state)) changed = true;
   }
   // Stage 6 step 3c: phrase SUB eighths become MTT 48ths once ('m8-v4').
-  if (commandSet !== 'm8-v4' && commandSet !== 'm8-v5') {
+  if (before('m8-v4')) {
     if (migrateToMtt(state)) changed = true;
   }
   // Stage 6 step 3d: ECH becomes ECH XY once ('m8-v5').
-  if (commandSet !== 'm8-v5') {
+  if (before('m8-v5')) {
     if (migrateToEchXy(state)) changed = true;
   }
   const sidechain = state.settings.sidechain;
@@ -813,17 +808,10 @@ function migrateProject(state: ProjectState): boolean {
         pattern.length = PHRASE_LENGTH;
         changed = true;
       }
-      if (pattern.meter !== undefined) {
-        const meter = cleanMeter(pattern.meter);
-        if (meter && !isPlainMeter(meter) && meterLength(meter) === pattern.length) pattern.meter = meter;
-        else {
-          // A meter that does not fit its length: the phrase keeps its steps, in 4/4.
-          delete pattern.meter;
-          if (Number.isInteger(pattern.length) && pattern.length > 0) pattern.length = Math.min(MAX_PHRASE_STEPS, Math.ceil(pattern.length / PAGE_STEPS) * PAGE_STEPS);
-          changed = true;
-        }
-      }
-      if (pattern.meter === undefined && !isPhraseLength(pattern.length)) throw new Error('Invalid phrase length.');
+      const saved: Omit<Pattern, 'length'> & { length: number; meter?: unknown } = pattern;
+      if (saved.meter !== undefined && !cleanSavedMeter(saved)) changed = true;
+      if (saved.meter === undefined && !isPhraseLength(pattern.length)) throw new Error('Invalid phrase length.');
+      if (!before('m8-v6') && (saved.meter !== undefined || pattern.length !== PHRASE_LENGTH)) throw new Error('Invalid phrase length.');
       if (pattern.seed !== undefined && (!Number.isInteger(pattern.seed) || pattern.seed < 0 || pattern.seed > 0xffffffff)) {
         throw new Error('Invalid phrase seed.');
       }
@@ -839,8 +827,9 @@ function migrateProject(state: ProjectState): boolean {
         if (!track || track.id !== index || !Array.isArray(track.steps) || track.steps.length !== storedLength) {
           throw new Error('Invalid phrase track.');
         }
-        if (track.loop !== undefined && (!Number.isInteger(track.loop) || track.loop < 1 || track.loop > 63)) {
-          delete track.loop;
+        const saved: PhraseTrack & { loop?: unknown } = track;
+        if (saved.loop !== undefined && (!before('m8-v6') || typeof saved.loop !== 'number' || !Number.isInteger(saved.loop) || saved.loop < 1 || saved.loop > 63)) {
+          delete saved.loop;
           changed = true;
         }
         if (track.pocket !== undefined) {
@@ -888,7 +877,12 @@ function migrateProject(state: ProjectState): boolean {
     // ECH was converted to ECH XY at the start of this migration.
     state.settings.commandSet = 'm8-v5';
     changed = true;
-  } else if (state.settings.commandSet !== 'm8-v5') {
+  }
+  if (state.settings.commandSet === 'm8-v5') {
+    splitPhrases(state);
+    state.settings.commandSet = 'm8-v6';
+    changed = true;
+  } else if (state.settings.commandSet !== 'm8-v6') {
     throw new Error('Invalid command set marker.');
   }
   return tablesChanged || changed;
@@ -1158,7 +1152,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
-        commandSet: 'm8-v5',
+        commandSet: 'm8-v6',
         mttUnits: 'ticks-v1',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
@@ -1885,36 +1879,6 @@ class ProjectController {
     return seed;
   }
 
-  public setPatternLength(patternIndex: number, length: PhraseLength): void {
-    this.assertWritable();
-    const pattern = this.state.tracker.patterns[patternIndex];
-    if (!pattern || !isPhraseLength(length)) throw new Error('Invalid phrase length or pattern.');
-    if (pattern.length === length && !pattern.meter) return;
-    this.resizePhrase(pattern, length);
-    delete pattern.meter;
-    this.notify();
-  }
-
-  /** METER: the phrase's bars. LEN becomes their total; steps past it stay saved and are not played. */
-  public setPatternMeter(patternIndex: number, bars: readonly MeterBar[]): void {
-    this.assertWritable();
-    const pattern = this.state.tracker.patterns[patternIndex];
-    const meter = cleanMeter(bars);
-    if (!pattern || !meter) throw new Error('Invalid phrase meter or pattern.');
-    this.resizePhrase(pattern, meterLength(meter));
-    if (isPlainMeter(meter)) delete pattern.meter;
-    else pattern.meter = meter;
-    this.notify();
-  }
-
-  private resizePhrase(pattern: Pattern, length: PhraseLength): void {
-    const stored = Math.ceil(length / PAGE_STEPS) * PAGE_STEPS;
-    for (const track of pattern.tracks) {
-      while (track.steps.length < stored) track.steps.push(emptyStep());
-    }
-    pattern.length = length;
-  }
-
   public updatePadMetadata(padId: string, metadata: Partial<PadProjectData>): void {
     this.assertWritable();
     if (!this.state.sampler.pads[padId]) return;
@@ -2282,10 +2246,8 @@ class ProjectController {
       events: step.events,
     }));
     const result = clearTrackScope(records, trackIndex);
-    if (result.clearedCount > 0 || track.loop !== undefined) {
+    if (result.clearedCount > 0) {
       track.steps = track.steps.map(() => emptyStep());
-      // An empty track starts over at the phrase's length: a loop left on would catch the next take.
-      delete track.loop;
       this.notify();
     }
     return result.clearedCount;
@@ -2623,11 +2585,11 @@ class ProjectController {
   }
 
   /**
-   * EUCLID's APPLY: one pad's hits on the steps from `start` on, as one undo step. Per pad (owner 2026-12-21): a
+   * EUCLID's APPLY: one pad's hits on the phrase's steps, as one undo step. Per pad (owner 2026-12-21): a
    * wanted step that plays the pad already keeps its hit (VOL, MTT, flam); another pad's step becomes a stack when
    * there is room, else it is left alone and counted in `full`; an unwanted step loses only this pad's hits.
    * Clean hits (owner 2026-12-26): a new hit is C-4 at 7F with nothing left over from its row, and a removed hit
-   * takes its own FX along. `loop`: steps to repeat the track at, null to end its loop, or leave it out to keep it.
+   * takes its own FX along.
    */
   public applyEuclideanPattern(
     patternIndex: number,
@@ -2635,12 +2597,11 @@ class ProjectController {
     hits: readonly boolean[],
     instrumentId: number,
     stackFor?: (stepIndex: number, step: TrackerStepItem) => { added: StepEvent; seed?: StepEvent } | null,
-    { start = 0, loop, pulls }: { start?: number; loop?: number | null; pulls?: readonly number[] } = {},
+    { pulls }: { pulls?: readonly number[] } = {},
   ): { placed: number; full: number } {
     this.assertWritable();
     const track = this.getTrack(patternIndex, trackIndex);
-    const pattern = this.state.tracker.patterns[patternIndex];
-    if (!Number.isInteger(start) || start < 0 || start + hits.length > pattern.length || hits.some((hit) => typeof hit !== 'boolean')) {
+    if (hits.length > PHRASE_LENGTH || hits.some((hit) => typeof hit !== 'boolean')) {
       throw new Error('Euclidean pattern must contain no more steps than the active phrase.');
     }
     if (!Number.isInteger(instrumentId) || instrumentId < 0 || instrumentId > 63) {
@@ -2650,18 +2611,16 @@ class ProjectController {
     const playsPad = (step: TrackerStepItem) => (step.events?.length
       ? step.events.some((event) => event.padId === instrumentId)
       : step.instrumentId === instrumentId && playable(step.note));
-    if (loop !== undefined) writeLoop(track, loop, pattern.length);
     let placed = 0;
     let full = 0;
-    hits.forEach((wanted, at) => {
-      const index = start + at;
+    hits.forEach((wanted, index) => {
       const step = track.steps[index];
       if (!wanted) {
         track.steps[index] = withoutPad(step, instrumentId);
         return;
       }
       // PULL's distance goes on every hit of the pad the pattern wants, the ones that were there too.
-      const pull = pulls ? { pull: cleanPull(pulls[at]) } : {};
+      const pull = pulls ? { pull: cleanPull(pulls[index]) } : {};
       if (playsPad(step)) {
         const mine = !step.events?.length || step.events[0].padId === instrumentId;
         track.steps[index] = {
@@ -2685,14 +2644,6 @@ class ProjectController {
     });
     this.notify();
     return { placed, full };
-  }
-
-  /** LOOP: the track repeats its first `steps` steps, or plays the whole phrase again with null (the END key). */
-  public setTrackLoop(patternIndex: number, trackIndex: number, steps: number | null): void {
-    this.assertWritable();
-    const track = this.getTrack(patternIndex, trackIndex);
-    writeLoop(track, steps, this.state.tracker.patterns[patternIndex].length);
-    this.notify();
   }
 
   /**

@@ -4,7 +4,7 @@
  * step of rotation brings that hit round to the start.
  */
 import { generateEuclideanSteps } from './euclideanGenerator';
-import { PAGE_STEPS, phrasePages } from './meter';
+import { PHRASE_STEPS } from './timingGrid';
 
 export function euclidPattern(steps: number, hits: number, rotation: number): boolean[] {
   return generateEuclideanSteps(steps, hits, rotation + 1);
@@ -21,29 +21,17 @@ export function euclidPulls(steps: number, hits: number, rotation: number): numb
   });
 }
 
-/** Where APPLY writes (owner 2026-12-26): the page in view (16 steps, or what is left of an odd phrase), the whole phrase, or a loop as long as STEPS. */
-export type EuclidTarget = 'page' | 'phrase' | 'loop';
-export const EUCLID_TARGETS: readonly EuclidTarget[] = ['page', 'phrase', 'loop'];
-
-/** The steps APPLY fills: from phrase step `start` on, true where a hit goes. */
+/** The steps APPLY fills, true where a hit goes. */
 export interface EuclidPlan {
-  start: number;
   hits: boolean[];
   /** How far each hit was rounded up from perfectly even spacing, 0 to 1 step (POCKET's PULL); 0 without a hit. */
   pulls: number[];
 }
 
-/**
- * PAGE and PHRASE repeat the pattern from their first step and cut it at their end, so a short pattern fills the
- * bar. LOOP writes it once: the track itself then repeats at that length.
- */
-export function euclidPlan(
-  target: EuclidTarget, steps: number, hits: number, rotation: number, page: number, phraseLength: number,
-): EuclidPlan {
+/** The pattern repeats from the phrase's first step and is cut at its end, so a short pattern fills the 16 steps. */
+export function euclidPlan(steps: number, hits: number, rotation: number): EuclidPlan {
   const pattern = euclidPattern(steps, hits, rotation);
-  const start = target === 'page' ? Math.min(phrasePages(phraseLength) - 1, page) * PAGE_STEPS : 0;
-  const end = target === 'page' ? Math.min(phraseLength, start + PAGE_STEPS) : target === 'phrase' ? phraseLength : steps;
   const pulls = euclidPulls(steps, hits, rotation);
-  const filled = Array.from({ length: end - start }, (_, at) => at % steps);
-  return { start, hits: filled.map((at) => pattern[at]), pulls: filled.map((at) => pulls[at]) };
+  const filled = Array.from({ length: PHRASE_STEPS }, (_, at) => at % steps);
+  return { hits: filled.map((at) => pattern[at]), pulls: filled.map((at) => pulls[at]) };
 }

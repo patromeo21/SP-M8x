@@ -11,7 +11,6 @@ import { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { usePerformanceMutes } from '../components/MuteSolo';
 import { heardTime } from '../tracker/timingGrid';
-import { evenCuts } from '../tracker/meter';
 import { trackerEngine } from '../tracker/trackerEngine';
 import type { BankId } from '../project/projectController';
 import { assignBounceToPad, encodeBounceWav, type BounceBars } from './bounceAudio';
@@ -26,11 +25,17 @@ const SLICE_GRID = [['OFF', 'off'], ['PER BAR', 'bar'], ['PER BEAT', 'beat'], ['
 type SliceGrid = (typeof SLICE_GRID)[number][1];
 /** SEND SLICES TO BANK: past 16 slices the chop carries on into the next banks, up to every pad (64). */
 const MAX_BANK_SLICES = 64;
+/** How many equal cuts fall on `marks` in `steps` steps; 0 when they are not evenly spaced. */
+function evenCuts(marks: readonly number[], steps: number): number {
+  return marks.every((mark, index) => Math.abs(mark * marks.length - index * steps) < 1e-6) ? marks.length : 0;
+}
+
 function slicesOf(capture: ResampleCapture, grid: SliceGrid): number {
   if (grid === 'off') return 0;
   if (grid === 'bar') return evenCuts(capture.barsAt, capture.steps);
   if (grid === 'beat') return evenCuts(capture.beatsAt, capture.steps);
-  return grid === '8th' ? capture.steps / 2 : capture.steps;
+  const cuts = grid === '8th' ? capture.steps / 2 : capture.steps;
+  return Number.isInteger(cuts) ? cuts : 0;
 }
 const sourceLabel = (source: ResampleSource) => (source === 'MST' ? 'MST' : `BUS ${source}`);
 const sameTarget = (a: ResampleTarget, b: ResampleTarget) =>
@@ -285,7 +290,7 @@ export function ResamplePanel({ selectedPadId, getPadSettings, onLoadSample, onC
               ))}
             </div>
             {capture && slicesOf(capture, 'beat') === 0 && (
-              <span className="text-zinc-500 text-[10px]">the beats of this meter are uneven · cut it by 8TH or 16TH</span>
+              <span className="text-zinc-500 text-[10px]">the beats of this groove are uneven{slicesOf(capture, '16th') > 0 ? ' · cut it by 8TH or 16TH' : ''}</span>
             )}
             <span className="text-zinc-400">SEND SLICES TO BANK</span>
             <div className="grid grid-cols-5 gap-1" role="group" aria-label="Send slices to a bank">

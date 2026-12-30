@@ -21,7 +21,7 @@ test('recording goes to the requested or pad target track and never spills into 
     controller.subscribe(() => notifications++);
     const state = controller.getState();
     assert.equal(state.tracker.patterns[0].tracks.length, 8);
-    assert.ok(state.tracker.patterns[0].tracks.every((track) => track.steps.length === 32));
+    assert.ok(state.tracker.patterns[0].tracks.every((track) => track.steps.length === 16));
     assert.deepEqual(
       ['A1', 'B1', 'C1', 'D1'].map((padId) => controller.recordTrackForPad(padId)),
       [0, 2, 4, 6],
@@ -66,7 +66,7 @@ test('recording goes to the requested or pad target track and never spills into 
     assert.throws(() => controller.recordHit(0, 4, 7, { ...event, instrumentId: 64 }), /instrument ID/);
     assert.equal(JSON.stringify(state), recordedSnapshot);
 
-    assert.throws(() => controller.recordHit(0, 32, 0, event), /step index/);
+    assert.throws(() => controller.recordHit(0, 16, 0, event), /step index/);
     assert.throws(() => controller.recordHit(0, 0, 8, event), /track index/);
     assert.throws(() => controller.updateStep(-1, 0, {}, 0), /pattern index/);
     assert.throws(() => controller.clearStepNotes(0, [4, 99], 0), /step index/);
@@ -113,22 +113,19 @@ test('recording goes to the requested or pad target track and never spills into 
     restored.setSelectedTrackIndex(1);
     assert.equal(restored.recordHit(0, 8, 1, { note: 'C-4', instrumentId: 0 }), 1);
     assert.equal(restored.getState().settings.trackVolumes[7], 0.25);
-    restored.setPatternLength(0, 64);
-    restored.updateStep(0, 63, { note: 'C-4', instrumentId: 2 }, 3);
-    assert.equal(restored.recordRelease(0, 62, 3, 2, -1), true);
-    assert.equal(restored.recordRelease(0, 63, 3, 2, 0), false);
-    restored.setPatternLength(0, 16);
-    assert.throws(() => restored.updateStep(0, 63, {}, 3), /step index/);
-    restored.setPatternLength(0, 64);
-    assert.equal(restored.getState().tracker.patterns[0].tracks[3].steps[63].instrumentId, 2);
-    assert.deepEqual(restored.getState().tracker.patterns[0].tracks[3].steps[62], { note: 'OFF', instrumentId: 2, subTickOffset: -1 });
+    restored.updateStep(0, 15, { note: 'C-4', instrumentId: 2 }, 3);
+    assert.equal(restored.recordRelease(0, 14, 3, 2, -1), true);
+    assert.equal(restored.recordRelease(0, 15, 3, 2, 0), false);
+    assert.throws(() => restored.updateStep(0, 16, {}, 3), /step index/);
+    assert.equal(restored.getState().tracker.patterns[0].tracks[3].steps[15].instrumentId, 2);
+    assert.deepEqual(restored.getState().tracker.patterns[0].tracks[3].steps[14], { note: 'OFF', instrumentId: 2, subTickOffset: -1 });
     const { projectController: lengthReload } = await import(url('length-reload'));
-    assert.equal(lengthReload.getState().tracker.patterns[0].length, 64);
-    assert.equal(lengthReload.getState().tracker.patterns[0].tracks[3].steps[63].note, 'C-4');
+    assert.equal(lengthReload.getState().tracker.patterns[0].length, 16);
+    assert.equal(lengthReload.getState().tracker.patterns[0].tracks[3].steps[15].note, 'C-4');
     const invalid = JSON.parse(JSON.stringify(state));
     invalid.tracker.patterns[0].tracks[0].steps.pop();
     assert.throws(() => restored.importProjectJson(invalid), /phrase track/);
-    assert.equal(restored.getState().tracker.patterns[0].tracks[3].steps[63].note, 'C-4');
+    assert.equal(restored.getState().tracker.patterns[0].tracks[3].steps[15].note, 'C-4');
   } finally {
     delete globalThis.window;
     delete globalThis.localStorage;

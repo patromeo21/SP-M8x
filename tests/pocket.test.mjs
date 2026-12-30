@@ -43,7 +43,6 @@ const START = 10.08;
 
 /** T1 (A1) and T2 (B1) hit every step of phrase `index`. */
 const fill = (index = 0) => {
-  pc.setPatternLength(index, 16);
   for (let track = 0; track < 8; track++) for (let step = 0; step < 16; step++) {
     pc.updateStep(index, step, { note: track < 2 ? 'C-4' : '---', instrumentId: track < 2 ? track * 16 : null, velocity: 100, fx: '', fxValue: 0, subTickOffset: 0 }, track);
   }
@@ -302,10 +301,11 @@ test('a table keeps its speed on a track with a POCKET', async () => {
 });
 
 /** EUCLID on T2 with pad B1, as APPLY writes it. */
-const euclid = (steps, count, rot = 0, target = 'phrase') => {
+const euclid = (steps, count, rot = 0, loop = false) => {
   pc.clearTrackSteps(0, 1);
-  const plan = euclidPlan(target, steps, count, rot, 0, 16);
-  pc.applyEuclideanPattern(0, 1, plan.hits, 16, undefined, { start: plan.start, pulls: plan.pulls, loop: target === 'loop' ? steps : null });
+  const plan = euclidPlan(steps, count, rot);
+  pc.applyEuclideanPattern(0, 1, plan.hits, 16, undefined, { pulls: plan.pulls });
+  if (loop) pc.updateStep(0, steps, { fx: 'HOP', fxValue: 0 }, 1);
 };
 const near = (heard, wanted, what) => {
   assert.ok(heard.length >= wanted.length, `${what}: ${heard.length} hits`);
@@ -341,11 +341,11 @@ test('PULL slides EUCLID hits from the step to perfectly even spacing, at any te
   }
 });
 
-test('PULL on a LOOP, with ROT, on a swung groove and under HALF', async () => {
+test('PULL on a track a HOP makes shorter, with ROT, on a swung groove and under HALF', async () => {
   fill();
-  euclid(14, 4, 0, 'loop');
+  euclid(14, 4, 0, true);
   pc.setTrackPocket(0, 1, { pull: 15 });
-  near((await play(5)).hats, over([0, 3.5, 7, 10.5], 2, 14), 'LOOP 14');
+  near((await play(5)).hats, over([0, 3.5, 7, 10.5], 2, 14), 'HOP on 0E');
   fill();
   // ROT 1 brings 0B round to 0C and 00 to 01; the hit on 06 goes to 07, and each keeps its own distance.
   euclid(16, 3, 1);
@@ -409,7 +409,7 @@ test('a hit keeps its pull distance through stacking, saving and removal; a play
   pc.recordLiveHit(0, 6, 1, { note: 'C-4', instrumentId: 16, velocity: 100 }, event(16));
   assert.deepEqual([row(6).pull, row(6).events[0].pull], [undefined, undefined]);
   // APPLY again marks it, and leaves the other pad as it was.
-  const plan = euclidPlan('phrase', 16, 3, 0, 0, 16);
+  const plan = euclidPlan(16, 3, 0);
   pc.applyEuclideanPattern(0, 1, plan.hits, 16, undefined, { pulls: plan.pulls });
   assert.deepEqual([row(6).pull, row(6).events.map(({ pull }) => pull)], [0.6667, [0.6667, undefined]]);
   const project = structuredClone(pc.getState());

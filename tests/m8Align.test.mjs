@@ -191,15 +191,13 @@ test('mod commands: 1-2 count the sound\'s envelope / LFO slots; ET restarts now
   });
 });
 
-test('phrase HOP: the bridge reports a HOP that played; NTH can hold it back', () => {
+test('phrase HOP: the bridge reads it before its row plays; NTH can hold it back', () => {
   withFakeAudio({ pattern: pattern([{ note: '---', instrumentId: null, fx: 'HOP', fxValue: 4 }, { note: '---', instrumentId: null, fx: 'NTH', fxValue: 0x01, fx2: 'HOP', fx2Value: 0xFF }]) }, () => {
-    trackerBridge.scheduleStep(0, 1, 0.125, undefined, 0, false, new Set([0]), 0);
-    assert.equal(trackerBridge.takeHop(0), 4);
-    assert.equal(trackerBridge.takeHop(0), undefined, 'taken once');
-    trackerBridge.scheduleStep(1, 1, 0.125, undefined, 0, false, new Set([0]), 0);
-    assert.equal(trackerBridge.takeHop(0), undefined, 'NTH 01 holds the HOP back on loop 1');
-    trackerBridge.scheduleStep(1, 1, 0.125, undefined, 0, false, new Set([0]), 1);
-    assert.equal(trackerBridge.takeHop(0), 0xFF, 'and lets it through on loop 2');
+    assert.equal(trackerBridge.readHop(0, 0, 0, 0), 4);
+    assert.equal(trackerBridge.readHop(0, 0, 0, 0), 4, 'reading changes nothing');
+    assert.equal(trackerBridge.readHop(0, 0, 1, 0), undefined, 'NTH 01 holds the HOP back on loop 1');
+    assert.equal(trackerBridge.readHop(0, 0, 1, 1), 0xFF, 'and lets it through on loop 2');
+    assert.equal(trackerBridge.readHop(0, 1, 0, 0), undefined);
   });
 });
 
@@ -207,21 +205,21 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
   const calls = [];
   const context = { currentTime: 10, state: 'running' };
   let interval;
-  const hops = { 0: { 2: 0 }, 1: { 1: 0xFF } };
+  const hops = { 0: { 3: 0 }, 1: { 2: 0xFF } };
   globalThis.window = { setInterval(callback) { interval = callback; return 1; }, clearInterval() {} };
   globalThis.m8HopAudio = { initialize: () => Promise.resolve(context), getContext: () => context, stopAllVoices() {}, scheduleMetronomeClick() {}, cancelMetronomeClicks() {} };
   globalThis.m8HopBridge = {
     scheduleStep: (step, _time, _duration, _rmx, _pattern, _boundary, tracks, _pass, rows, passes) => calls.push({ step, tracks: [...tracks], rows: [...rows], passes: [...passes] }),
     cancelPending() {},
-    takeHop(track) { const last = calls.at(-1); return last && last.tracks.includes(track) ? hops[track]?.[last.rows[track]] : undefined; },
+    readHop: (_pattern, track, row) => hops[track]?.[row],
   };
   const steps = Array.from({ length: 16 }, () => ({}));
   steps[0] = { trig: { cycleCondition: '2:2' } };
   const trackSteps = (id) => {
     if (id === 2) return steps;
     const own = Array.from({ length: 16 }, () => ({}));
-    if (id === 0) own[2] = { fx: 'HOP', fxValue: 0 };
-    if (id === 1) own[1] = { fx2: 'HOP', fx2Value: 0xFF };
+    if (id === 0) own[3] = { fx: 'HOP', fxValue: 0 };
+    if (id === 1) own[2] = { fx2: 'HOP', fx2Value: 0xFF };
     return own;
   };
   const tracks = Array.from({ length: 8 }, (_, id) => ({ id, steps: trackSteps(id) }));
@@ -261,7 +259,7 @@ test('phrase HOP in the transport: a track loops short, HOP FF stops it, COND co
   assert.ok(after.every((call) => !call.tracks.includes(1)), 'track 2 stays stopped through the hiccup');
   assert.ok(after.every((call) => call.rows[3] === call.step), 'other tracks follow the shared step');
   const rows = (track) => calls.slice(0, 9).map((call) => call.rows[track]);
-  assert.deepEqual(rows(0), [0, 1, 2, 0, 1, 2, 0, 1, 2], 'HOP 00 on row 2: a 3-step loop');
+  assert.deepEqual(rows(0), [0, 1, 2, 0, 1, 2, 0, 1, 2], 'HOP 00 on row 3: a 3-step loop, the HOP row takes no time');
   assert.deepEqual(rows(3), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'other tracks carry on');
   assert.deepEqual(calls.slice(0, 4).map((call) => call.tracks.includes(1)), [true, true, false, false], 'HOP FF stops track 2');
   assert.deepEqual(calls.slice(0, 4).map((call) => call.passes[0]), [0, 0, 0, 1], 'a HOP starts the next loop');
@@ -316,7 +314,7 @@ test('old projects convert once: RND -> RNL, CHA -> FX3 X F, NTH -> FX1 0Y, mods
   const table = now.sampler.instruments[a1].table.steps;
   assert.deepEqual([table[0].fx, table[0].fxValue, table[0].fx2, table[0].fx2Value], ['ET2', 1, 'LT1', 0], 'ET4 = second envelope; ET restarts now, LT from the top');
   assert.equal(table[1].fx2, 'RNL');
-  assert.equal(now.settings.commandSet, 'm8-v5', 'all passes ran, up to the ECH XY pass (Stage 6 step 3d; was m8-v4, the MTT pass)');
+  assert.equal(now.settings.commandSet, 'm8-v6', 'all passes ran, up to 16-step phrases (was m8-v5, the ECH XY pass)');
   assert.equal(now.tracker.patterns[0].tracks[0].steps[1].tableId ?? null, null, 'no TBX in this project: no TBX 00 added');
   const again = structuredClone(now);
   projectController.importProjectJson(again);
