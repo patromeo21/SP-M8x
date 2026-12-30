@@ -28,8 +28,6 @@ export interface PassStart {
   play: number;
   /** An RMX played at this very moment, before this track: it takes effect at `at`. */
   remixes: readonly { track: number; x: number; y: number; at: number }[];
-  /** The first row was heard already: the track's own clock ran just ahead when its SWING came back. */
-  firstPlayed: boolean;
 }
 
 /** What the bridge says about a row this time round: CHA, NTH, RND and RNL decided. */
@@ -101,7 +99,7 @@ export function isSometimes(step: TrackerStepItem, lane: number): boolean {
 /** The first pass from PLAY, for a stopped transport. */
 export function firstPass(patternIndex: number, groove: { id: number; rows: readonly number[] }): PassStart {
   const all = <T,>(value: T): T[] => Array.from({ length: TRACKS }, () => value);
-  return { patternIndex, step: 0, rows: all(0), passes: all(0), stopped: all(false), clocks: all(null), groove: { ...groove, fromCommand: false }, play: -Infinity, remixes: [], firstPlayed: false };
+  return { patternIndex, step: 0, rows: all(0), passes: all(0), stopped: all(false), clocks: all(null), groove: { ...groove, fromCommand: false }, play: -Infinity, remixes: [] };
 }
 
 export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scale, playsTrig, peek }: {
@@ -215,11 +213,10 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   };
   const show = (row: ReturnType<PeekRow>, felt: number, lasts: number, pull: { reach: number; limit: number }) => {
     if (done) return;
-    const at0 = !played.some(Boolean);
     lastRow = rows[trackIndex];
     played[lastRow] = {
       at: felt - from, length: lasts, reach: pull.reach, limit: Math.min(pull.limit, Math.max(0, felt - start.play)),
-      plays: Boolean(row?.hit) && !(start.firstPlayed && at0), step: row?.step ?? pattern.tracks[trackIndex].steps[lastRow],
+      plays: Boolean(row?.hit), step: row?.step ?? pattern.tracks[trackIndex].steps[lastRow],
     };
   };
   /** The hits of the row before the one that plays, for PULL: before the first row comes the one above the first HOP. */
@@ -248,13 +245,13 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
       for (let track = 0; track < TRACKS; track++) {
         const clock = clocks[track];
         if (!clock) continue;
+        if (stopped[track] || Math.abs(clockTime(clock) - songTime) >= SAME) continue;
         if (pattern.tracks[track].pocket?.swing !== undefined) {
-          if (step % PHRASE_STEPS !== 0) continue;
-          clocks[track] = null;
-          rows[track] = 0;
-          passes[track] = Math.floor(step / PHRASE_STEPS);
-          if (track === trackIndex) done = true;
-        } else if (clock.follows && Math.abs(clockTime(clock) - songTime) < SAME && fits(track)) clocks[track] = null;
+          // The SWING a GRV borrowed the track from returns when the track's own phrase starts again.
+          const moved = ticksAt(clock.rows, clock.count) > 0 && followHops(track);
+          if (moved) clocks[track] = place(clock, songTime, rows[track]);
+          if (ticksAt(groove.rows, step) > 0 && !stopped[track] && (moved || rows[track] === 0)) clocks[track] = null;
+        } else if (clock.follows && fits(track)) clocks[track] = null;
       }
     }
     if (ticksAt(groove.rows, step) === 0) {
@@ -275,12 +272,6 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
     for (const { track, own: alone } of found) {
       if (!alone) continue;
       clocks[track] = { id: alone.id, follows: false, rows: grooves[alone.id], origin: songTime, count: 0 };
-      if (first && start.firstPlayed && track === trackIndex) {
-        command('GRV', alone.id, alone.sure);
-        show(null, songTime, ticksAt(grooves[alone.id], 0) * MTT_PER_TICK, { reach: 0, limit: 0 });
-        clocks[track] = { id: alone.id, follows: false, rows: grooves[alone.id], origin: songTime, count: 1 };
-        advance(track);
-      }
     }
     const lasts = ticksAt(groove.rows, step) * MTT_PER_TICK;
     for (const track of song) {

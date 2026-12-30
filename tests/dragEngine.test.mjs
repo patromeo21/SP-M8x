@@ -79,3 +79,14 @@ test('knob values: linear notches round to the step, log knobs span 255 notches'
   assert.equal(k.valueToNotch(80, 80, 20000, 10, 'log'), 0);
   assert.equal(k.valueToNotch(k.notchToValue(128, 80, 20000, 10, 'log'), 80, 20000, 10, 'log'), 128, 'round trip');
 });
+
+test('a number box slides sideways one at a time at any speed; a knob still speeds up', () => {
+  const fast = (steady) => {
+    const drag = new d.KnobDrag(0, 255, 0, 0, 0, steady);
+    let value = 0;
+    for (let move = 1; move <= 6; move++) value = drag.move(move * 20, 0, move * 8);
+    return value;
+  };
+  assert.equal(fast(true), 20, '120 px at 6 px each');
+  assert.ok(fast(false) > 20);
+});

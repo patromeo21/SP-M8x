@@ -1453,7 +1453,7 @@ export class TrackerEngine {
   }
 
   /** Notes the pass a track is about to begin at `time`, once; `step` = the song step to come. */
-  private notePass(trackIndex: number, time: number, step: number, firstPlayed = false): void {
+  private notePass(trackIndex: number, time: number, step: number): void {
     const segment = this.currentSegment;
     if (!segment) return;
     const restarts = this.trackRestarts[trackIndex];
@@ -1473,7 +1473,6 @@ export class TrackerEngine {
         } : null)),
         play: units(this.transportStart),
         remixes: (trackerBridge.waitingRemixes?.() ?? []).map((remix) => ({ ...remix, at: units(this.momentEnds.get(remix.track) ?? time) })),
-        firstPlayed,
       },
     });
     // Passes a HOP makes very short are planned many at a time.
@@ -1765,32 +1764,28 @@ export class TrackerEngine {
         if (this.trackClockStep < scheduledStep) this.trackClockStep = scheduledStep;
       }
       const restart = this.trackClockStep !== scheduledStep || this.trackSegmentStart !== segment.startStep;
-      let alreadyPlayed = 0;
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
-        // A GRV borrows a track from its saved SWING: the SWING returns, on the phrase's beat, when the
-        // phrase starts again. A track without SWING keeps its GRV, as on the M8.
-        const comesBack = this.trackClocks[trackIndex] !== null && pattern.tracks[trackIndex]?.pocket?.swing !== undefined
-          && phraseRow === 0;
-        if (comesBack) {
-          this.trackClocks[trackIndex] = null;
-          // Its pass is cut short: the one that starts here is another, whatever its number.
-          this.trackRestarts[trackIndex]++;
-        }
         const clock = this.trackClocks[trackIndex];
-        // A track a HOP moved is back in step: it follows the song again. One with SWING waits for the phrase, as above.
-        if (clock?.follows && (restart || (pattern.tracks[trackIndex]?.pocket?.swing === undefined && Math.abs(this.clockTime(clock, clock.nextCount) - stepTime) <= SAME_MOMENT && this.fitsSongStep(trackIndex, scheduledStep)))) {
-          this.trackClocks[trackIndex] = null;
-        }
-        if (!restart && !comesBack) continue;
-        // PLAY, resume, a jump back or a new phrase: every track back on the shared position.
-        this.trackRows[trackIndex] = phraseRow;
-        this.trackPasses[trackIndex] = Math.floor(localStep / PHRASE_STEPS);
-        if (restart) this.trackStopped[trackIndex] = false;
-        if (comesBack) {
-          // Its own clock may have run ahead and played this row already.
-          const { head, rows, times } = this.trackHistory[trackIndex];
-          const latest = (head - 1 + HISTORY_SIZE) % HISTORY_SIZE;
-          if (rows[latest] === this.trackRows[trackIndex] && Math.abs(stepTime - times[latest]) < duration) alreadyPlayed |= 1 << trackIndex;
+        const swings = pattern.tracks[trackIndex]?.pocket?.swing !== undefined;
+        if (restart) {
+          // PLAY, resume, a jump back or a new phrase: every track back on the shared position.
+          if (clock && (clock.follows || swings)) this.trackClocks[trackIndex] = null;
+          this.trackRows[trackIndex] = phraseRow;
+          this.trackPasses[trackIndex] = Math.floor(localStep / PHRASE_STEPS);
+          this.trackStopped[trackIndex] = false;
+        } else if (clock && !this.trackStopped[trackIndex] && Math.abs(this.clockTime(clock, clock.nextCount) - stepTime) <= SAME_MOMENT) {
+          if (!swings) {
+            // A track a HOP moved is back in step: it follows the song again.
+            if (clock.follows && this.fitsSongStep(trackIndex, scheduledStep)) this.trackClocks[trackIndex] = null;
+            continue;
+          }
+          // A GRV borrows a track from its saved SWING until the track's own phrase starts again (owner 2026-12-30: a
+          // 7/8 track goes round every 14 steps), here where that falls on a step of the song. Else it goes round once
+          // more on the GRV. A track without SWING keeps its GRV, as on the M8.
+          const pass = this.trackPasses[trackIndex];
+          if (this.clockDuration(clock, clock.nextCount) > 0) this.followHops(trackIndex, segment.patternIndex);
+          if (this.trackPasses[trackIndex] !== pass) this.placeClock(clock, stepTime, this.trackRows[trackIndex]);
+          if (duration > 0 && !this.trackStopped[trackIndex] && (this.trackRows[trackIndex] === 0 || this.trackPasses[trackIndex] !== pass)) this.trackClocks[trackIndex] = null;
         }
       }
       if (restart) {
@@ -1807,7 +1802,7 @@ export class TrackerEngine {
       }
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) this.settle(trackIndex, scheduledStep);
       for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
-        if (!this.trackClocks[trackIndex] && !this.trackStopped[trackIndex]) this.notePass(trackIndex, stepTime, scheduledStep, (alreadyPlayed & (1 << trackIndex)) !== 0);
+        if (!this.trackClocks[trackIndex] && !this.trackStopped[trackIndex]) this.notePass(trackIndex, stepTime, scheduledStep);
       }
       const rmx = this.rmx;
       const rmxStep = rmx
@@ -1869,14 +1864,9 @@ export class TrackerEngine {
         const clock = this.makeTrackClock(id, stepTime);
         const follows = this.trackClocks[trackIndex] !== null;
         this.trackClocks[trackIndex] = clock;
-        if (alreadyPlayed & (1 << trackIndex)) {
-          // This row was heard on the clock that just ended: the new one goes on from the next.
-          clock.nextCount = 1;
-          this.advanceTrack(trackIndex);
-        }
         if (!follows) leaves(trackIndex);
       }
-      trackMask = duration === 0 ? 0 : trackMask & ~alreadyPlayed;
+      if (duration === 0) trackMask = 0;
       let felt = false;
       const takes = this.grooveRows.filter((ticks) => ticks > 0).length;
       for (const trackIndex of [...songTracks, ...loopedTracks]) {

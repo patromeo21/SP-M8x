@@ -9,7 +9,8 @@ import { clampValue, hexDigits, parseHex, toHex, toSignedHex } from './hex';
  * - drag up or down on the number for big moves, sideways for one at a time (the knobs' drag, owner
  *   2026-12-25, M8 style);
  * - double-tap the number to reset to its default;
- * - hold the number and let go without moving to type a hex value (so a hold can still turn into a slide).
+ * - hold the number and let go to type a hex value. A finger is never quite still, so a small wobble is not a
+ *   slide yet (owner 2026-12-30); a clear move still is, and it counts from where it became one.
  */
 export interface NudgeValueProps {
   value: number;
@@ -42,6 +43,9 @@ export interface NudgeValueProps {
 const HOLD_DELAY_MS = 380;
 const HOLD_REPEAT_MS = 70;
 const LONG_PRESS_MS = 500;
+/** How far a finger moves before it slides, and how far once it has held long enough to type (px). */
+const SLIDE_PX = 10;
+const HELD_SLIDE_PX = 24;
 const DOUBLE_TAP_MS = 300;
 
 export function NudgeValue({ value, min, max, defaultValue, label, onChange, onEditEnd, onReset, signed, digits, disabled, displayOffset = 0, showSteps = false, format, parse, valueClassName }: NudgeValueProps) {
@@ -56,7 +60,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
   const [draft, setDraft] = useState('');
   const latest = useRef(value);
   const repeat = useRef<{ delay: number | null; interval: number | null }>({ delay: null, interval: null });
-  const gesture = useRef<{ id: number; drag: KnobDrag; dragging: boolean; held: boolean; longPress: number | null } | null>(null);
+  const gesture = useRef<{ id: number; x: number; y: number; drag: KnobDrag | null; dragging: boolean; held: boolean; longPress: number | null } | null>(null);
   const lastTap = useRef(0);
 
   useEffect(() => {
@@ -170,14 +174,19 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
             const longPress = window.setTimeout(() => {
               if (gesture.current && !gesture.current.dragging) gesture.current.held = true;
             }, LONG_PRESS_MS);
-            gesture.current = { id: e.pointerId, drag: new KnobDrag(latest.current - min, max - min, e.clientX, e.clientY, e.timeStamp), dragging: false, held: false, longPress };
+            gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, drag: null, dragging: false, held: false, longPress };
           }}
           onPointerMove={(e) => {
             const g = gesture.current;
             if (!g || g.id !== e.pointerId) return;
-            const next = min + g.drag.move(e.clientX, e.clientY, e.timeStamp);
-            if (!g.dragging && g.drag.hasMoved()) { g.dragging = true; clearLongPress(); }
-            if (g.dragging) set(next);
+            if (!g.drag) {
+              if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < (g.held ? HELD_SLIDE_PX : SLIDE_PX)) return;
+              g.drag = new KnobDrag(latest.current - min, max - min, e.clientX, e.clientY, e.timeStamp, true);
+              g.dragging = true;
+              clearLongPress();
+              return;
+            }
+            set(min + g.drag.move(e.clientX, e.clientY, e.timeStamp));
           }}
           onPointerUp={(e) => {
             const g = gesture.current;

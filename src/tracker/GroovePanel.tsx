@@ -2,14 +2,15 @@
  * GROOVE page (Stage 6 step 3b-1, M8 grooves): the song groove every track plays until a GGR, a groove for the
  * phrase on screen (owner 2026-12-26; -- follows the song), and
  * an editor for grooves 01-1F. A row is how many M8 ticks its step lasts (06 = straight), 00 skips
- * the step, and the rows repeat; past the last row the page shows '--'. No presets: grooves are typed by hand.
+ * the step, and the rows repeat; past the last row the page shows '--'. PRESET (owner 2026-12-30)
+ * fills the rows in with a known feel; they stay typed numbers after that.
  * HALF (owner 2026-12-25) doubles the clock and these rows together, so a straight step is 0C.
  */
 import { useEffect, useState } from 'react';
 import { NudgeValue } from '../components/NudgeValue';
 import { parseHex } from '../components/hex';
 import { projectController } from '../project/projectController';
-import { GROOVE_COUNT, MAX_GROOVE_ROWS, grooveCycleTicks, swingPercent } from './grooves';
+import { GROOVE_COUNT, GROOVE_PRESETS, MAX_GROOVE_ROWS, grooveCycleTicks, presetRows, swingPercent } from './grooves';
 import { feelBpm, halfTimeBlocked, straightTicks } from './halfTime';
 import { trackerEngine } from './trackerEngine';
 
@@ -25,6 +26,9 @@ const phraseGroove = () => {
   return { index: settings.activePatternIndex, groove: tracker.patterns[settings.activePatternIndex]?.groove ?? null };
 };
 
+/** The groove edited last, so the page opens on it again (owner 2026-12-30). */
+let lastEdited: number | null = null;
+
 export function GroovePanel({ onClose, onHalf }: {
   onClose: () => void;
   /** HALF changed: an older transport message about it no longer holds. */
@@ -33,7 +37,8 @@ export function GroovePanel({ onClose, onHalf }: {
   const [grooves, setGrooves] = useState(() => projectController.getGrooves());
   const [songGroove, setSongGroove] = useState(() => projectController.getDefaultGroove());
   const [phrase, setPhrase] = useState(phraseGroove);
-  const [editing, setEditing] = useState(() => projectController.getPhraseGroove(phraseGroove().index));
+  const [editing, setEditing] = useState(() => lastEdited ?? projectController.getPhraseGroove(phraseGroove().index));
+  useEffect(() => { lastEdited = editing; }, [editing]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [tempo, setTempo] = useState(() => projectController.getState().settings);
@@ -50,6 +55,7 @@ export function GroovePanel({ onClose, onHalf }: {
   const rows = grooves[editing] ?? [straight, straight];
   const cycle = grooveCycleTicks(rows);
   const swing = swingPercent(rows);
+  const preset = GROOVE_PRESETS.find((item) => presetRows(item.rows, straight).join() === rows.join())?.name ?? '';
 
   const saveRows = (next: number[]) => {
     try {
@@ -134,6 +140,17 @@ export function GroovePanel({ onClose, onHalf }: {
             <NudgeValue label="Groove rows" value={rows.length} min={1} max={MAX_GROOVE_ROWS} digits={2} defaultValue={2}
               onChange={() => undefined}
               onEditEnd={(length) => saveRows(Array.from({ length }, (_, index) => rows[index] ?? straight))} />
+          </label>
+          <label className="flex items-center gap-2" title="Fills the rows of the groove under EDIT with a known feel. -- is a groove of your own.">
+            <span>PRESET</span>
+            <select aria-label={`Preset for groove ${hex(editing)}`} className="min-h-8 px-1 bg-zinc-950 border border-zinc-700 text-zinc-100" value={preset}
+              onChange={(event) => {
+                const picked = GROOVE_PRESETS.find((item) => item.name === event.target.value);
+                if (picked) saveRows(presetRows(picked.rows, straight));
+              }}>
+              <option value="" disabled>--</option>
+              {GROOVE_PRESETS.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+            </select>
           </label>
         </div>
         <div className="grid grid-cols-8 gap-2" aria-label={`Groove ${hex(editing)} rows`}>

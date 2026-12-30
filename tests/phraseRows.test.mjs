@@ -19,14 +19,14 @@ const bundle = await build({
       "export { laneHits, lanePass } from './src/tracker/lanePass.ts';",
       "export { rowsPlayed } from './src/tracker/phraseFlow.ts';",
       "export { bounceFrameCount } from './src/sampler/bounceAudio.ts';",
-      "export { grooveBar, phraseRows } from './src/tracker/grooves.ts';",
+      "export { grooveBar, GROOVE_PRESETS, presetRows, phraseRows } from './src/tracker/grooves.ts';",
       "export { feelOffset, SWINGS, POCKET_GUARD } from './src/tracker/pocket.ts';",
     ].join('\n'),
     resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts',
   },
   bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'error',
 });
-const { trackerBridge, audioEngine, pc, TrackerEngine, passesTrig, laneHits, lanePass, rowsPlayed, bounceFrameCount, grooveBar, phraseRows, feelOffset, SWINGS, POCKET_GUARD } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { trackerBridge, audioEngine, pc, TrackerEngine, passesTrig, laneHits, lanePass, rowsPlayed, bounceFrameCount, grooveBar, GROOVE_PRESETS, presetRows, phraseRows, feelOffset, SWINGS, POCKET_GUARD } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const context = { currentTime: 10, state: 'running', sampleRate: 48000 };
 let hits = [];
@@ -208,6 +208,40 @@ function ticksTo(rows, count) {
   for (let at = 0; at < count; at++) ticks += rows[at % rows.length];
   return ticks;
 }
+
+test('SWING saved on a track does not pull a 7/8 GRV back to the bar: it returns with the track\'s own phrase', async () => {
+  // JD Beck, 7/8 over 4/4 (owner found it on the iPad, 2026-12-30: "Bar 1 repeats without the drift").
+  phrase(0, (row, track) => (track === 0 ? row % 4 === 0 : row === 0));
+  song([6, 6]);
+  pc.setGrooveRows(2, [...Array(14).fill(6), 0, 0]);
+  pc.setTrackPocket(0, 1, { swing: 62 });
+  cell(0, 1, 0, { fx: 'GRV', fxValue: 2 });
+  assert.deepEqual((await play(18))('B1').slice(0, 7), [0, 84, 168, 252, 336, 420, 504]);
+  // The GRV on row 4, triplets from there on: rows 0-3 swing again in every pass, wherever the pass begins.
+  phrase(0, () => true);
+  pc.setTrackPocket(0, 1, { swing: 62 });
+  pc.setGrooveRows(2, [8, 4]);
+  cell(0, 1, 4, { fx: 'GRV', fxValue: 2 });
+  const swung = (await play(9))('B1');
+  assert.deepEqual([swung[0], swung[2], swung[4], swung[5], swung[6], swung[16], swung[18], swung[21]], [0, 12, 24, 32, 36, 96, 108, 128]);
+  assert.ok(swung[1] > 7 && swung[1] < 8 && Math.abs(swung[17] - 96 - swung[1]) < 0.01, `${swung.slice(0, 4)}`);
+  pc.setGrooveRows(2, [6, 6]);
+});
+
+test('groove presets are whole grooves that fit a phrase, also under HALF', () => {
+  const sum = (rows) => rows.reduce((total, ticks) => total + ticks, 0);
+  const long = Object.fromEntries(GROOVE_PRESETS.map(({ name, rows }) => [name, sum(phraseRows(rows)) / 6]));
+  assert.deepEqual(long, {
+    STRAIGHT: 16, 'SWING 58%': 16, 'SWING 67%': 16, '3 PER BEAT': 16, '5 OVER 2 BEATS': 16, '7 OVER 2 BEATS': 16,
+    '7/8': 14, '7/8 SWING 58%': 14, '5/8': 10, '3/4': 12,
+  });
+  for (const { name, rows } of GROOVE_PRESETS) {
+    pc.setGrooveRows(3, presetRows(rows, 12));
+    assert.equal(sum(pc.getState().settings.grooves[3]), sum(rows) * 2, name);
+  }
+  assert.equal(new Set(GROOVE_PRESETS.map(({ rows }) => rows.join())).size, GROOVE_PRESETS.length);
+  pc.setGrooveRows(3, [6, 6]);
+});
 
 test('GGR and RMX reach tracks a HOP moved: the groove goes with their own rows, and RMX puts them on its row', async () => {
   phrase(0, () => true, 1);

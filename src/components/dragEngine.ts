@@ -53,6 +53,8 @@ export class KnobDrag {
     x: number,
     y: number,
     t: number,
+    /** Sideways never speeds up, for values that must land exactly (number boxes, owner 2026-12-30). */
+    private readonly steadyFine = false,
   ) {
     this.notch = Math.max(0, Math.min(totalNotches, Math.round(startNotch)));
     this.anchorX = this.lastX = x;
@@ -99,7 +101,7 @@ export class KnobDrag {
 
   private apply(distance: number, rawSpeed: number): number {
     this.speed = this.speed * 0.5 + rawSpeed * 0.5;
-    this.carry += (distance * speedGain(this.speed)) / PX_PER_NOTCH;
+    this.carry += (distance * (this.steadyFine && this.axis === 'fine' ? 1 : speedGain(this.speed))) / PX_PER_NOTCH;
     // A hair of tolerance so six 1/6-notch moves make exactly one notch (float sums fall just short).
     const steps = Math.trunc(this.carry + Math.sign(this.carry) * 1e-9);
     if (steps === 0) return this.notch;

@@ -74,3 +74,30 @@ export function swingPercent(rows: readonly number[]): number | null {
 export function grooveCycleTicks(rows: readonly number[]): number {
   return rows.reduce((sum, value) => sum + value, 0);
 }
+
+const rowsOf = (pattern: readonly number[], times: number) => {
+  const rows = Array.from({ length: times }, () => pattern).flat();
+  return [...rows, ...Array.from({ length: PHRASE_STEPS - rows.length }, () => 0)];
+};
+
+/**
+ * PRESET in the GROOVE window (owner 2026-12-30; until then grooves were typed only): numbers to start from, named by
+ * how they feel, in ticks where 06 is a straight step. Only the groove: the MTT that goes with a feel is the phrase's.
+ */
+export const GROOVE_PRESETS: readonly { name: string; rows: readonly number[] }[] = [
+  { name: 'STRAIGHT', rows: [6, 6] },
+  { name: 'SWING 58%', rows: [7, 5] },
+  { name: 'SWING 67%', rows: [8, 4] },
+  { name: '3 PER BEAT', rows: rowsOf([8], 12) },
+  { name: '5 OVER 2 BEATS', rows: rowsOf([10, 9, 10, 9, 10], 2) },
+  { name: '7 OVER 2 BEATS', rows: rowsOf([7, 7, 7, 6, 7, 7, 7], 2) },
+  { name: '7/8', rows: rowsOf([6], 14) },
+  { name: '7/8 SWING 58%', rows: rowsOf([7, 5], 7) },
+  { name: '5/8', rows: rowsOf([6], 10) },
+  { name: '3/4', rows: rowsOf([6], 12) },
+];
+
+/** A preset's rows on a clock with `straight` ticks a step (twice as many under HALF). */
+export function presetRows(rows: readonly number[], straight: number): number[] {
+  return rows.map((ticks) => (ticks * straight) / 6);
+}
