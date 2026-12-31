@@ -57,6 +57,28 @@ export function saveRecQuant(value: RecQuant): void {
   }
 }
 
+/** REC BARS (owner 2026-12-31): how many bars a recording on an empty track makes, 1, 2 or 4; saved on this device like REC QUANT. */
+export const REC_BARS_OPTIONS = [1, 2, 4] as const;
+export type RecBars = typeof REC_BARS_OPTIONS[number];
+const BARS_KEY = 'spm8x.recBars';
+
+export function savedRecBars(): RecBars {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : Number(localStorage.getItem(BARS_KEY));
+    return REC_BARS_OPTIONS.find((bars) => bars === raw) ?? 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function saveRecBars(value: RecBars): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(BARS_KEY, String(value));
+  } catch {
+    // Storage blocked: the setting lasts for this session only.
+  }
+}
+
 /**
  * A recorded position snapped to the grid. A snap past the phrase's last step wraps to row 00 (the
  * next pass), the way a late hit at the end of the bar lands on the downbeat.

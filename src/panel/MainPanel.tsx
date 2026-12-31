@@ -32,7 +32,7 @@ import type { PadSlot } from '../sampler/usePadBank';
 import { feelBpm } from '../tracker/halfTime';
 import { cropPad, hasTrim, toggleLoopStart } from '../sampler/padPlay';
 import { isTrackSoloedOut, latchOrHold, trackIsOn, withTrack } from '../audio/performanceMutes';
-import { REC_QUANT_OPTIONS, type RecQuant } from '../tracker/recordQuantize';
+import { REC_BARS_OPTIONS, REC_QUANT_OPTIONS, type RecBars, type RecQuant } from '../tracker/recordQuantize';
 import type { VelocityMode } from '../tracker/recordVelocity';
 import { ResamplePanel } from '../sampler/ResamplePanel';
 import { EVEN_SLICE_COUNTS } from '../sampler/sliceEdit';
@@ -164,6 +164,8 @@ export interface PanelControls {
   eraseTarget: string | null;
   onEraseHold: (held: boolean) => void;
   recQuant: RecQuant;
+  recBars: RecBars;
+  onRecBars: (bars: RecBars) => void;
   onRecQuant: (next: RecQuant) => void;
   velMode: VelocityMode;
   onVelMode: (next: VelocityMode) => void;
@@ -592,11 +594,13 @@ export function MainPanel(props: PanelControls) {
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
                 </div>
               </div>
-              <div className="g4">
+              <div className={portrait ? 'g5' : 'g4'}>
                 <button type="button" data-performance-touch className={`btn ${props.eraseHeld ? 'active' : ''}`} title="Hold to erase"
                   onPointerDown={() => props.onEraseHold(true)} onPointerUp={() => props.onEraseHold(false)} onPointerCancel={() => props.onEraseHold(false)}>ERASE</button>
                 <button type="button" className={`btn pink ${padSli ? 'active' : ''}`} onClick={toggleSlice}>SLICE</button>
-                {portrait ? moreKey : slots(1, 'undo')}
+                <button type="button" className="btn icy" aria-label={`Record bars: ${props.recBars}. The length a recording gives a track with nothing in it`}
+                  onClick={() => props.onRecBars(REC_BARS_OPTIONS[(REC_BARS_OPTIONS.indexOf(props.recBars) + 1) % REC_BARS_OPTIONS.length])}>REC BARS<br />{props.recBars}</button>
+                {portrait && moreKey}
                 <button type="button" className="btn red solid" onClick={() => setResampleOpen(true)}>RESAMPLE</button>
               </div>
               <div className="bay">

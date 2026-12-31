@@ -47,10 +47,55 @@ export function chainPhrases(tracker: Tracker, chain: number | undefined): Chain
 export const songCell = (tracker: Tracker, row: number, track: number): number => tracker.song?.[row]?.[track] ?? 0;
 
 /** What PLAY plays: the song from a row on, or one track's chain or phrase round and round. */
-export interface PlayPlan { mode: 'song' | 'chain' | 'phrase'; row: number; track: number; chainRow: number }
+export interface PlayPlan {
+  mode: 'song' | 'chain' | 'phrase'; row: number; track: number; chainRow: number;
+  /** REC BARS while recording: how long a track with nothing in it goes round, in phrases. */
+  bars?: number;
+}
 
 /** Where a track is: its cell in the song, its row in that chain, and the phrase and transpose found there. */
-export interface TrackPlace { readonly row: number; readonly chainRow: number; readonly phrase: number; readonly tsp: number }
+export interface TrackPlace {
+  readonly row: number; readonly chainRow: number;
+  /** 0 = nothing is there yet: the track counts its bars in silence, for a recording to land in (step 3). */
+  readonly phrase: number;
+  readonly tsp: number;
+  /** An open track's phrases since PLAY. */
+  readonly bar?: number;
+}
+
+const phraseUses = (tracker: Tracker, phrase: number): number =>
+  (tracker.chains ?? []).reduce((uses, chain) => uses + (chain ?? []).filter((row) => row?.phrase === phrase).length, 0);
+
+/**
+ * A track a recording may make phrases for, or make longer (step 3, owner 2026-12-31): no chain on this song row, or a
+ * chain that stands alone, holds nothing yet, and is not used anywhere else.
+ */
+export function isOpenTrack(tracker: Tracker, row: number, track: number): boolean {
+  const chain = songCell(tracker, row, track);
+  if (chain === 0) return true;
+  if ((row > 0 && songCell(tracker, row - 1, track) !== 0) || songCell(tracker, row + 1, track) !== 0) return false;
+  const phrases = chainPhrases(tracker, chain);
+  if (phrases.some(({ phrase }) => { const saved = savedPhrase(tracker, phrase); return saved && (saved.pattern.groove !== undefined || !isEmptyPhrase(saved.track)); })) return false;
+  // Rows kept below a -- are something he made too.
+  if ((tracker.chains?.[chain] ?? []).some((at, index) => index >= phrases.length && at?.phrase)) return false;
+  return (tracker.song ?? []).reduce((uses, cells) => uses + cells.filter((cell) => cell === chain).length, 0) === 1 &&
+    phrases.every(({ phrase }) => phraseUses(tracker, phrase) === 1);
+}
+
+/** An open track's place `bar` phrases after PLAY: round its own empty phrases, or as many as REC BARS says. */
+function openPlace(tracker: Tracker, plan: PlayPlan, track: number, row: number, bar: number): TrackPlace {
+  const phrases = chainPhrases(tracker, songCell(tracker, row, track));
+  const chainRow = bar % Math.max(1, phrases.length, plan.bars ?? 0);
+  return { row, chainRow, phrase: phrases[chainRow]?.phrase ?? 0, tsp: phrases[chainRow]?.tsp ?? 0, bar };
+}
+
+/** A place of a track that has just been given its phrases. */
+export function filledPlace(tracker: Tracker, track: number, place: TrackPlace): TrackPlace {
+  const phrases = chainPhrases(tracker, songCell(tracker, place.row, track));
+  if (phrases.length === 0) return place;
+  const chainRow = (place.bar ?? place.chainRow) % phrases.length;
+  return { row: place.row, chainRow, ...phrases[chainRow] };
+}
 
 /** The first phrase from cell `row` down: chains with nothing in them take no time, and a -- leads to the top of the run. */
 function enterCell(tracker: Tracker, track: number, row: number): TrackPlace | null {
@@ -67,8 +112,9 @@ function enterCell(tracker: Tracker, track: number, row: number): TrackPlace | n
   return null;
 }
 
-/** Where a track starts when `plan` is played; null = it has nothing to play there and stays silent. */
+/** Where a track starts when `plan` is played; null = it stays silent and can't be recorded on. */
 export function firstPlace(tracker: Tracker, plan: PlayPlan, track: number): TrackPlace | null {
+  if (plan.mode !== 'phrase' && (plan.mode === 'song' || track === plan.track) && isOpenTrack(tracker, plan.row, track)) return openPlace(tracker, plan, track, plan.row, 0);
   if (plan.mode === 'song') return songCell(tracker, plan.row, track) === 0 ? null : enterCell(tracker, track, plan.row);
   if (track !== plan.track) return null;
   const phrases = chainPhrases(tracker, songCell(tracker, plan.row, track));
@@ -80,10 +126,17 @@ export function firstPlace(tracker: Tracker, plan: PlayPlan, track: number): Tra
 export function nextPlace(tracker: Tracker, plan: PlayPlan, track: number, place: TrackPlace): TrackPlace | null {
   const phrases = chainPhrases(tracker, songCell(tracker, place.row, track));
   if (plan.mode === 'phrase') return phrases[place.chainRow] ? { ...place, ...phrases[place.chainRow] } : place;
+  // Also a chain a take was undone in: it is open again.
+  if ((place.phrase === 0 || place.bar !== undefined || songCell(tracker, place.row, track) !== 0) && isOpenTrack(tracker, place.row, track)) {
+    return openPlace(tracker, plan, track, place.row, (place.bar ?? place.chainRow) + 1);
+  }
+  if (place.phrase === 0) return filledPlace(tracker, track, { ...place, bar: (place.bar ?? place.chainRow) + 1 });
   const next = phrases[place.chainRow + 1];
   if (next) return { row: place.row, chainRow: place.chainRow + 1, ...next };
-  if (plan.mode === 'chain') return phrases[0] ? { row: place.row, chainRow: 0, ...phrases[0] } : null;
-  return enterCell(tracker, track, place.row + 1);
+  const round = plan.mode === 'song' ? enterCell(tracker, track, place.row + 1) : phrases[0] ? { row: place.row, chainRow: 0, ...phrases[0] } : null;
+  // A take that was undone took the chain away again: the track counts on.
+  if (!round && place.row === plan.row && isOpenTrack(tracker, place.row, track)) return openPlace(tracker, plan, track, place.row, place.chainRow + 1);
+  return round;
 }
 
 /** One song row's phrases, one per track, at row `chainRow` of each chain (a shorter chain's last one); undefined = no chain. */
@@ -99,7 +152,7 @@ export function phrasesOfPlan(tracker: Tracker, plan: PlayPlan): number[] {
   const found = new Set<number>();
   for (let track = 0; track < SLOTS; track++) {
     const first = firstPlace(tracker, plan, track);
-    if (!first) continue;
+    if (!first?.phrase) continue;
     if (plan.mode === 'phrase') { found.add(first.phrase); continue; }
     if (plan.mode === 'chain') { chainPhrases(tracker, songCell(tracker, plan.row, track)).forEach(({ phrase }) => found.add(phrase)); continue; }
     let top = plan.row;
@@ -122,16 +175,19 @@ export function isEmptyPhrase(track: PhraseTrack): boolean {
     value === null || value === undefined || value === '' || value === '---' || (key === 'subTickOffset' && value === 0) || (Array.isArray(value) && value.length === 0)));
 }
 
-/** The lowest phrase number that no chain plays and nothing is written in. */
-export function freePhrase(tracker: Tracker): number | null {
+/** The lowest `count` phrase numbers that no chain plays and nothing is written in; null = not that many are left. */
+export function freePhrases(tracker: Tracker, count: number): number[] | null {
   const used = new Set((tracker.chains ?? []).flatMap((chain) => (chain ?? []).map((row) => row?.phrase ?? 0)));
-  for (let number = 1; number <= LAST_NUMBER; number++) {
+  const free: number[] = [];
+  for (let number = 1; number <= LAST_NUMBER && free.length < count; number++) {
     if (used.has(number)) continue;
     const saved = savedPhrase(tracker, number);
-    if (!saved || isEmptyPhrase(saved.track)) return number;
+    if (!saved || isEmptyPhrase(saved.track)) free.push(number);
   }
-  return null;
+  return free.length < count ? null : free;
 }
+
+export const freePhrase = (tracker: Tracker): number | null => freePhrases(tracker, 1)?.[0] ?? null;
 
 /**
  * A save from before the song (its phrases held all eight tracks): every phrase becomes one song row, and each

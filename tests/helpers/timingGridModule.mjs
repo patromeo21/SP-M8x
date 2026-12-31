@@ -45,10 +45,18 @@ const songGrid = ts.transpileModule(
 ).outputText;
 export const SONG_GRID_URL = `data:text/javascript;base64,${Buffer.from(songGrid).toString('base64')}`;
 
+// The seeded rolls (their rows' commands are not read here).
+const variation = ts.transpileModule(
+  readFileSync(new URL('../../src/tracker/variation.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText.replace("import { commandInfo } from './commandRegistry';", 'const commandInfo = () => undefined;');
+export const VARIATION_URL = `data:text/javascript;base64,${Buffer.from(variation).toString('base64')}`;
+
 export function withGrid(compiled) {
   return compiled
     .replace("'../tracker/songGrid'", `'${SONG_GRID_URL}'`)
     .replace("'./songGrid'", `'${SONG_GRID_URL}'`)
+    .replace("'../tracker/variation'", `'${VARIATION_URL}'`)
     .replace("'../tracker/pocket'", `'${POCKET_URL}'`)
     .replace("'./pocket'", `'${POCKET_URL}'`)
     .replace("'../fx/echoTimes'", `'${ECHO_TIMES_URL}'`)

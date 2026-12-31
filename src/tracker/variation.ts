@@ -26,6 +26,12 @@ export function defaultPatternSeed(patternIndex: number): number {
   return (0x5eed + Math.imul(patternIndex + 1, 0x9e3779b1)) >>> 0;
 }
 
+/** The seed that makes a phrase kept in track slot `to` roll exactly as it did in slot `from` with `seed` (CLONE): both slots' shares in the rolls below, swapped. */
+export function cloneSeed(seed: number, from: number, to: number): number {
+  const share = (slot: number) => Math.imul(slot + 1, 0x9e3779b1) ^ Math.imul(slot, 0xc2b2ae35);
+  return (seed ^ share(from) ^ share(to)) >>> 0;
+}
+
 /** A repeatable 0..1 roll for one seed, loop, track, step and purpose. */
 export function seededUnit(seed: number, pass: number, track: number, step: number, salt = 0): number {
   let x = (seed >>> 0) ^ Math.imul(pass | 0, 0x85ebca6b) ^ Math.imul(track | 0, 0xc2b2ae35) ^ Math.imul(step | 0, 0x27d4eb2f) ^ Math.imul(salt | 0, 0x165667b1);

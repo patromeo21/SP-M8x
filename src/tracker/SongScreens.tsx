@@ -46,7 +46,8 @@ function NumberCell({ label, value, shown, filled, big, min, max, cursor = false
   typed: string | null;
   parse: (text: string) => number | null;
   onTouch: () => void;
-  onTap?: () => void;
+  /** True = this tap does not count as the first of two. */
+  onTap?: () => boolean | void;
   onDouble?: () => void;
   /** `done` false while a slide moves. */
   onChange: (value: number, done: boolean) => void;
@@ -74,7 +75,7 @@ function NumberCell({ label, value, shown, filled, big, min, max, cursor = false
     const twice = now - tapped.current < DOUBLE_TAP_MS;
     tapped.current = twice ? 0 : now;
     if (twice && onDouble) onDouble();
-    else onTap?.();
+    else if (onTap?.()) tapped.current = 0;
   };
   const move = (event: ReactPointerEvent) => {
     const at = gesture.current;
@@ -119,6 +120,12 @@ function NumberCell({ label, value, shown, filled, big, min, max, cursor = false
   );
 }
 
+type Clone = 'clone' | 'deep';
+/** CLONE (step 3, owner 2026-12-31): press it, then tap the number to copy, like the pads' COPY key. Pressed again it is off. */
+function CloneKey({ kind, on, children, onPress }: { kind: Clone; on: Clone | null; children: string; onPress: (kind: Clone | null) => void }) {
+  return <button type="button" className={on === kind ? 'on' : ''} aria-pressed={on === kind} onClick={() => onPress(on === kind ? null : kind)}>{children}</button>;
+}
+
 const parseNumber = (text: string): number | null => {
   if (/^-*$/.test(text)) return 0;
   return /^[0-9a-f]{1,2}$/i.test(text) ? parseInt(text, 16) : null;
@@ -140,8 +147,10 @@ function Screen({ label, title, children, tools, hint }: { label: string; title:
   );
 }
 
-const SongRow = memo(function SongRow({ row, cells, lengths, cursor, playing, onOpen, say }: {
-  row: number; cells: string; lengths: string | null;
+const SongRow = memo(function SongRow({ row, cells, lengths, cursor, playing, cloning, onClone, onOpen, say }: {
+  row: number; cells: string; cloning: boolean;
+  /** Copies the chain at the view's cell. */
+  onClone: () => void; lengths: string | null;
   /** The track the > is on in this row, or -1; and the tracks playing here, as bits. */
   cursor: number; playing: number;
   onOpen: () => void;
@@ -163,8 +172,14 @@ const SongRow = memo(function SongRow({ row, cells, lengths, cursor, playing, on
           typed={chain === 0 ? '' : toHex(chain)} parse={parseNumber}
           onTouch={() => projectController.setView({ row, track, chainRow: 0 })}
           onTap={() => {
+            if (cloning) {
+              if (chain > 0) onClone();
+              else say('TAP A NUMBER TO COPY IT');
+              return true;
+            }
             if (chain > 0) { lastUsed.chain = chain; onOpen(); }
             else { put(track, lastUsed.chain); say(`CHAIN ${toHex(lastUsed.chain)}, THE LAST ONE YOU USED. TAP AGAIN TO OPEN IT`); }
+            return false;
           }}
           onDouble={() => {
             const free = freeChain(projectController.getState().tracker);
@@ -184,6 +199,18 @@ export function SongScreen({ onOpenChain }: { onOpenChain: () => void }) {
   const view = projectController.getView();
   const [showSteps, setShowSteps] = useState(false);
   const [note, say] = useNote();
+  const [cloning, setCloning] = useState<Clone | null>(null);
+  const clone = useRef<() => void>(() => undefined);
+  clone.current = () => {
+    const at = projectController.getView();
+    const from = songCell(projectController.getState().tracker, at.row, at.track);
+    const copy = projectController.cloneChain(at.row, at.track, cloning === 'deep');
+    if (copy === null) { say('NOT ENOUGH FREE NUMBERS LEFT FOR A COPY'); return; }
+    lastUsed.chain = copy;
+    setCloning(null);
+    say(`CHAIN ${toHex(from)} COPIED TO ${toHex(copy)}, ${cloning === 'deep' ? 'WITH ITS OWN PHRASES' : 'SAME PHRASES'}`);
+  };
+  const [onClone] = useState(() => () => clone.current());
   const song = state.tracker.song ?? [];
   // Always a page past the last row in use, 16 rows to a page.
   const used = song.reduce((most, cells, row) => (cells.some((chain) => chain > 0) ? row + 1 : most), 0);
@@ -193,14 +220,14 @@ export function SongScreen({ onOpenChain }: { onOpenChain: () => void }) {
   const [onOpen] = useState(() => () => open.current());
   const hold = { onPointerDown: () => setShowSteps(true), onPointerUp: () => setShowSteps(false), onPointerCancel: () => setShowSteps(false), onPointerLeave: () => setShowSteps(false), onBlur: () => setShowSteps(false) };
   return (
-    <Screen label="Song" title={<span className="phr-field">SONG</span>} hint={note || (showSteps ? 'How many steps each chain lasts.' : 'Tap a number to open its chain.')}
-      tools={<span className="phr-tools"><button type="button" data-performance-touch className={showSteps ? 'on' : ''} aria-pressed={showSteps} {...hold}>HOLD: STEPS</button></span>}>
+    <Screen label="Song" title={<span className="phr-field">SONG</span>} hint={note || (showSteps ? 'How many steps each chain lasts.' : cloning ? 'Tap the chain to copy.' : 'Tap a number to open its chain.')}
+      tools={<span className="phr-tools"><button type="button" data-performance-touch className={showSteps ? 'on' : ''} aria-pressed={showSteps} {...hold}>HOLD: STEPS</button><CloneKey kind="clone" on={cloning} onPress={setCloning}>CLONE</CloneKey><CloneKey kind="deep" on={cloning} onPress={setCloning}>DEEP CLONE</CloneKey></span>}>
       <div className="phrase-grid-scroll is-song" aria-label="Song rows">
         <div className="phrase-grid-header"><span>ROW</span>{TRACKS.map((track) => <span key={track}>T{track + 1}</span>)}</div>
         {Array.from({ length: rows }, (_, row) => {
           const cells = TRACKS.map((track) => song[row]?.[track] ?? 0);
           return (
-            <SongRow key={row} row={row} cells={cells.join()} cursor={view.row === row ? view.track : -1} onOpen={onOpen} say={say}
+            <SongRow key={row} row={row} cells={cells.join()} cursor={view.row === row ? view.track : -1} onOpen={onOpen} say={say} cloning={cloning !== null} onClone={onClone}
               lengths={showSteps ? cells.map((chain) => (chain > 0 ? stepsText(chainSteps(state, chain)) : '')).join() : null}
               playing={heard.reduce((bits, place, track) => (place?.row === row ? bits | (1 << track) : bits), 0)} />
           );
@@ -222,6 +249,14 @@ export function ChainScreen({ onOpenPhrase }: { onOpenPhrase: () => void }) {
     if (phrase > 0) lastUsed.phrase = phrase;
   };
   const [note, say] = useNote();
+  const [cloning, setCloning] = useState<Clone | null>(null);
+  const clone = (row: number, phrase: number) => {
+    const copy = projectController.clonePhrase(chain, row);
+    if (copy === null) { say('EVERY PHRASE NUMBER IS TAKEN'); return; }
+    lastUsed.phrase = copy;
+    setCloning(null);
+    say(`PHRASE ${toHex(phrase)} COPIED TO ${toHex(copy)}`);
+  };
   const touch = (row: number) => projectController.setView({ chainRow: row });
   const title = (
     <>
@@ -237,7 +272,8 @@ export function ChainScreen({ onOpenPhrase }: { onOpenPhrase: () => void }) {
   );
   if (chain === 0) return <Screen label="Chain" title={title} hint=""><p className="song-empty" role="status">T{track + 1} HAS NO CHAIN ON SONG ROW {toHex(songRow)}</p></Screen>;
   return (
-    <Screen label={`Chain ${toHex(chain)}`} title={title} hint={note || 'Tap a phrase to open it. The first -- ends the chain.'}>
+    <Screen label={`Chain ${toHex(chain)}`} title={title} hint={note || (cloning ? 'Tap the phrase to copy.' : 'Tap a phrase to open it. The first -- ends the chain.')}
+      tools={<span className="phr-tools"><CloneKey kind="clone" on={cloning} onPress={setCloning}>CLONE</CloneKey></span>}>
       <div className="phrase-grid-scroll is-chain" aria-label="Chain rows">
         <div className="phrase-grid-header"><span>ROW</span><span>PHRASE</span><span>TSP</span></div>
         {Array.from({ length: CHAIN_ROWS }, (_, row) => {
@@ -250,9 +286,15 @@ export function ChainScreen({ onOpenPhrase }: { onOpenPhrase: () => void }) {
               <NumberCell label={`Chain row ${toHex(row)} phrase`} value={phrase} filled={phrase > 0} shown={phrase > 0 ? toHex(phrase) : '--'} big={16} min={0} max={LAST_NUMBER}
                 cursor={chainRow === row} typed={phrase > 0 ? toHex(phrase) : ''} parse={parseNumber} onTouch={() => touch(row)}
                 onTap={() => {
+                  if (cloning) {
+                    if (phrase > 0) clone(row, phrase);
+                    else say('TAP A NUMBER TO COPY IT');
+                    return true;
+                  }
                   if (phrase > 0 && row < length) onOpenPhrase();
                   else if (phrase > 0) say('A -- ABOVE ENDS THE CHAIN BEFORE THIS ROW');
                   else { put(row, lastUsed.phrase); say(`PHRASE ${toHex(lastUsed.phrase)}, THE LAST ONE YOU USED. TAP AGAIN TO OPEN IT`); }
+                  return false;
                 }}
                 onDouble={() => {
                   const free = freePhrase(state.tracker);

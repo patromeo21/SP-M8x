@@ -13,10 +13,11 @@ import { GROOVE_COUNT, isValidGroove, normalizeGrooves } from '../tracker/groove
 import { applyHalfTime } from '../tracker/halfTime';
 import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, migrateToM8Ticks, migrateToMtt } from './m8CommandMigration';
 import { clampMtt, PHRASE_STEPS } from '../tracker/timingGrid';
+import { cloneSeed, defaultPatternSeed } from '../tracker/variation';
 import { cleanPocket, cleanPull, type Pocket } from '../tracker/pocket';
 import { cleanSavedMeter } from './savedMeter';
 import {
-  CHAIN_ROWS, chainPhrases, cleanSong, freePhrase, LAST_NUMBER, MAX_TRANSPOSE, phraseNumber, phrasesAt, phraseSlot, songCell, SONG_ROWS, songFromPatterns,
+  CHAIN_ROWS, chainPhrases, cleanSong, freeChain, freePhrase, freePhrases, isOpenTrack, LAST_NUMBER, MAX_TRANSPOSE, phraseNumber, phrasesAt, phraseSlot, songCell, SONG_ROWS, songFromPatterns,
   type Chain, type ChainPhrase,
 } from '../tracker/songGrid';
 import { splitPhrases } from './phraseMigration';
@@ -1989,6 +1990,84 @@ class ProjectController {
     this.chainRow = at;
     this.setChainRow(chain, at, { phrase, tsp: 0 });
     return phrase;
+  }
+
+  /** A phrase's copy, sounding the same on any track: with its feel, its groove, and its seed for RND. */
+  private copyPhrase(from: number, to: number): void {
+    this.fitPhrases(to);
+    const at = phraseSlot(from);
+    const pattern = this.state.tracker.patterns[at.patternIndex];
+    const { patternIndex, slot } = phraseSlot(to);
+    if (!pattern) return;
+    const track = pattern.tracks[at.slot];
+    const groove = track.groove ?? pattern.groove;
+    this.state.tracker.patterns[patternIndex].tracks[slot] = {
+      ...structuredClone(track), id: slot, ...(groove === undefined ? {} : { groove }),
+      seed: cloneSeed(track.seed ?? pattern.seed ?? defaultPatternSeed(at.patternIndex), at.slot, slot),
+    };
+  }
+
+  /** CLONE on the chain screen (step 3, M8): this row plays a copy of its phrase, on an unused number. Null = none is left. */
+  public clonePhrase(chain: number, row: number): number | null {
+    this.assertWritable();
+    const at = this.state.tracker.chains?.[chain]?.[row];
+    if (!at) throw new RangeError('No phrase in that row.');
+    const copy = freePhrase(this.state.tracker);
+    if (copy === null) return null;
+    this.copyPhrase(at.phrase, copy);
+    this.setChainRow(chain, row, { phrase: copy, tsp: at.tsp });
+    return copy;
+  }
+
+  /**
+   * CLONE on the song screen (step 3, M8): this cell plays a copy of its chain, on an unused number, with the same phrases;
+   * `deep` copies its phrases too, each one once, so a phrase that comes back still does. Null = the numbers ran out.
+   */
+  public cloneChain(row: number, track: number, deep = false): number | null {
+    this.assertWritable();
+    const { tracker } = this.state;
+    const from = songCell(tracker, row, track);
+    if (!from) throw new RangeError('No chain in that cell.');
+    const rows = structuredClone(tracker.chains?.[from] ?? []);
+    const phrases = deep ? [...new Set(rows.flatMap((at) => (at?.phrase ? [at.phrase] : [])))] : [];
+    const chain = freeChain(tracker);
+    const free = freePhrases(tracker, phrases.length);
+    if (chain === null || free === null) return null;
+    const chains = tracker.chains ??= [null];
+    while (chains.length <= chain) chains.push(null);
+    // In the song first, so no number is given back while the phrases are copied.
+    chains[chain] = rows.map((at) => at && { ...at, phrase: deep ? free[phrases.indexOf(at.phrase)] : at.phrase });
+    phrases.forEach((phrase, index) => this.copyPhrase(phrase, free[index]));
+    this.setSongCell(row, track, chain);
+    return chain;
+  }
+
+  /**
+   * The first hit recorded on an open track (step 3, owner 2026-12-31): its chain and as many phrases as REC BARS says,
+   * on unused numbers. A longer chain made by hand keeps its length. The hit that follows saves it, so both are one take.
+   * `groove` = the groove the whole song is on, for the new phrases to be on too. Null = the numbers ran out.
+   */
+  public fillTrack(row: number, track: number, bars: number, groove?: number): { chain: number; bars: number } | null {
+    this.assertWritable();
+    const { tracker } = this.state;
+    if (!isOpenTrack(tracker, row, track)) throw new Error('That track has something in it already.');
+    const chain = songCell(tracker, row, track) || freeChain(tracker);
+    const phrases = chainPhrases(tracker, songCell(tracker, row, track));
+    const free = freePhrases(tracker, Math.max(0, Math.min(CHAIN_ROWS, Math.max(1, bars)) - phrases.length));
+    if (chain === null || free === null) return null;
+    const chains = tracker.chains ??= [null];
+    while (chains.length <= chain) chains.push(null);
+    chains[chain] = [...phrases, ...free.map((phrase) => ({ phrase, tsp: 0 }))];
+    const song = tracker.song ??= [];
+    while (song.length <= row) song.push(Array<number>(TRACK_COUNT).fill(0));
+    song[row][track] = chain;
+    this.fitPhrases(Math.max(0, ...free));
+    for (const phrase of free) {
+      const { patternIndex, slot } = phraseSlot(phrase);
+      const own = tracker.patterns[patternIndex].tracks[slot];
+      if (groove !== undefined) own.groove = groove;
+    }
+    return { chain, bars: phrases.length + free.length };
   }
 
   /** Clears a pad's hits out of the phrases all eight tracks play at the view's place. */

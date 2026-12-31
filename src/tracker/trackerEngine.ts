@@ -2,7 +2,7 @@ import { trackerBridge, type PlayedPhrase, type RmxScope, type ScheduledHit, typ
 import { audioEngine } from '../audio/audioEngine';
 import { rmxHitTicks, rmxLoopLength, rmxStepIndex, rmxTailSeconds, isRmxTickMode, RMX_TICKS_PER_STEP, type FxBus, type RmxMode } from '../fx/fxEngine';
 import { projectController, type Pattern, type PhraseTrack, type TrackerStepItem } from '../project/projectController';
-import { firstPlace, nextPlace, phraseSlot, savedPhrase, type PlayPlan, type TrackPlace } from './songGrid';
+import { chainPhrases, filledPlace, firstPlace, isOpenTrack, nextPlace, phraseSlot, savedPhrase, songCell, type PlayPlan, type TrackPlace } from './songGrid';
 import type { ConditionalTrig } from './stepTypes';
 import type { PassStart } from './lanePass';
 import { GROOVE_COUNT, grooveBar, isValidGroove, phraseRows, STRAIGHT_GROOVE } from './grooves';
@@ -305,6 +305,7 @@ export class TrackerEngine {
   private readonly gearedTurns: number[] = Array(TRACK_COUNT).fill(-1);
   /** The groove all tracks' phrases share, which the song clock is on (null = none; a GGR can play over it for a while). */
   private bandGroove: number | null = null;
+  private recordBars = 0;
   /** What the DJFX LOOPER repeats on a track, where that is another phrase than the one the track is on by now. */
   private readonly loopedPlaces: (TrackPlace | null)[] = Array(TRACK_COUNT).fill(null);
   private shownPlaces: readonly (TrackPlace | null)[] = NO_PLACES;
@@ -439,6 +440,61 @@ export class TrackerEngine {
     }
   }
 
+  /** A track on a song row with no phrases yet: it only counts bars for a recording, and is not part of the band. */
+  private isSilent(trackIndex: number): boolean {
+    const place = this.places[trackIndex];
+    if (!place || this.trackStopped[trackIndex]) return true;
+    const { tracker } = projectController.getState();
+    return place.phrase === 0 && chainPhrases(tracker, songCell(tracker, place.row, trackIndex)).length === 0;
+  }
+
+  /** REC BARS while recording (step 3): how many phrases long a track with nothing in it goes round; 0 = not recording. */
+  public setRecordBars(bars: number): void {
+    this.recordBars = Math.max(0, Math.floor(bars));
+    if (this.plan) this.plan = { ...this.plan, bars: this.recordBars };
+  }
+
+  /**
+   * The song row a hit heard at `time` on this track would make phrases on, when nothing is there yet; null = its phrase is
+   * there already, or the hit came before the song.
+   */
+  public openRow(trackIndex: number, time: number): number | null {
+    const heard = this.playing && this.plan && this.plan.mode !== 'phrase' && this.positionAtTime(Math.max(this.transportStart, time));
+    const place = heard ? this.places[trackIndex] : null;
+    return place && isOpenTrack(projectController.getState().tracker, place.row, trackIndex) ? place.row : null;
+  }
+
+  /** The groove every playing phrase is on, for the phrases a recording makes to be on too. */
+  public get sharedPhraseGroove(): number | undefined {
+    return this.bandGroove ?? undefined;
+  }
+
+  /** A track that was open has its phrases now: it is in the one its bars count to, and what it played was too. */
+  public trackFilled(trackIndex: number, row: number): void {
+    const { tracker } = projectController.getState();
+    const filled = <T extends TrackPlace | null | undefined>(place: T): T | TrackPlace => (place && place.row === row ? filledPlace(tracker, trackIndex, place) : place);
+    const fill = (places: (TrackPlace | null)[]) => { places[trackIndex] = filled(places[trackIndex]); };
+    const phrases = chainPhrases(tracker, songCell(tracker, row, trackIndex));
+    const leftOf = (place: TrackPlace | null) => (place && (place.bar ?? place.chainRow) > 0 ? phrases[((place.bar ?? place.chainRow) - 1) % phrases.length]?.phrase ?? 0 : 0);
+    this.leftPhrases[trackIndex] = leftOf(this.places[trackIndex]);
+    fill(this.places);
+    fill(this.loopedPlaces);
+    const now = this.places[trackIndex];
+    if (now) this.phrasePlays[trackIndex] = new Map([[now.phrase, 1]]);
+    for (const back of this.checkpoints) {
+      back.left[trackIndex] = leftOf(back.places[trackIndex]);
+      fill(back.places);
+      const at = back.places[trackIndex];
+      if (at) back.plays[trackIndex] = new Map([[at.phrase, 1]]);
+    }
+    const history = this.trackHistory[trackIndex];
+    history.places = history.places.map(filled);
+    this.rmxGrab?.rows[trackIndex].forEach((played) => { played.place = filled(played.place); });
+    this.notedPasses.forEach((passes) => passes.forEach((noted) => {
+      if (noted.start.places) noted.start = { ...noted.start, places: noted.start.places.map((place, track) => (track === trackIndex ? filled(place) : place)) };
+    }));
+  }
+
   private grooveNumber(id: unknown): number | undefined {
     return typeof id === 'number' && Number.isInteger(id) && id >= 0 && id < GROOVE_COUNT ? id : undefined;
   }
@@ -456,7 +512,7 @@ export class TrackerEngine {
 
   /** The groove all the tracks that play have on their phrases, all of which begin here; undefined = they differ, or one has none. */
   private sharedGroove(): number | undefined {
-    const playing = this.places.flatMap((place, trackIndex) => (place && !this.trackStopped[trackIndex] ? [trackIndex] : []));
+    const playing = this.places.flatMap((_, trackIndex) => (this.isSilent(trackIndex) ? [] : [trackIndex]));
     if (playing.length === 0 || playing.some((trackIndex) => this.trackRows[trackIndex] !== 0)) return undefined;
     const [first, ...others] = playing.map((trackIndex) => this.setGroove(trackIndex));
     return others.every((id) => id === first) ? first : undefined;
@@ -475,7 +531,7 @@ export class TrackerEngine {
     }
     const band = this.bandGroove;
     if (band === null) return;
-    if (this.places.every((place, trackIndex) => !place || this.trackStopped[trackIndex] || this.setGroove(trackIndex) === band)) {
+    if (this.places.every((_, trackIndex) => this.isSilent(trackIndex) || this.setGroove(trackIndex) === band)) {
       // It takes the song back from a GGR at the next bar.
       if (this.grooveFromCommand) this.switchGroove(band, step);
       return;
@@ -621,12 +677,12 @@ export class TrackerEngine {
     this.segmentCount = 1;
     this.playing = true;
     this.nextStep = 0;
-    this.plan = plan;
+    this.plan = plan && { ...plan, bars: this.recordBars };
     this.places.fill(null);
     this.loopedPlaces.fill(null);
     this.bandGroove = null;
     trackerBridge.setPhrases?.(plan ? this.playedPhrase : null);
-    if (plan) this.enterPlan(plan);
+    if (this.plan) this.enterPlan(this.plan);
     const shared = plan ? this.sharedGroove() : undefined;
     this.bandGroove = shared ?? null;
     this.switchGroove(plan ? shared ?? this.savedDefaultGroove() : this.phraseGroove(index), 0);
@@ -963,7 +1019,7 @@ export class TrackerEngine {
     if (!position) return null;
     const heardPlace = track === undefined ? null : this.rowAt(track, time)?.place ?? this.places[track];
     // A track with nothing to play here has no phrase to record in.
-    if (this.plan && !heardPlace) return null;
+    if (this.plan && !heardPlace?.phrase) return null;
     // A row of 00 takes no time, so a hit there belongs to the next row that does.
     let nearest = this.playedStep(position.absoluteStep + (position.stepFraction >= 0.5 ? 1 : 0), 1);
     const pocketAt = (step: number): Pocket | undefined => {
@@ -1366,7 +1422,10 @@ export class TrackerEngine {
       passesChanged = true;
     }
     if (passesChanged) this.passListeners.forEach((listener) => listener());
-    if (this.plan) this.showPlaces(this.places.map((_, trackIndex) => this.rowAt(trackIndex, now)?.place ?? null));
+    if (this.plan) this.showPlaces(this.places.map((_, trackIndex) => {
+      const place = this.rowAt(trackIndex, now)?.place;
+      return place?.phrase ? place : null;
+    }));
     // Each track's own row (GRV drift, HOP, RMX), for the cursor of the track on screen.
     if (this.trackRowListeners.size === 0) return;
     let rowsChanged = false;

@@ -19,7 +19,7 @@ import { CLOCK_BPM, feelBpm, straightTicks } from '../tracker/halfTime';
 import { trackerBridge } from '../tracker/trackerBridge';
 import { projectController, type PhraseTrack } from '../project/projectController';
 import { toHex } from './hex';
-import { phraseSlot, phrasesOfPlan, savedPhrase, type PlayPlan, type TrackPlace } from '../tracker/songGrid';
+import { isOpenTrack, phraseSlot, phrasesOfPlan, savedPhrase, type PlayPlan, type TrackPlace } from '../tracker/songGrid';
 import { ChainScreen, SongScreen } from '../tracker/SongScreens';
 import { PhraseTableEditor, type EditorProps } from '../tracker/PhraseTableEditor';
 import { chromaticNote } from '../sampler/chromatic';
@@ -49,7 +49,7 @@ import { NeutralRange } from './NeutralRange';
 import { emptyPadsMessage } from '../sampler/emptyPads';
 import { SamplerPage, type SamplerParts } from '../sampler/SamplerPage';
 import { currentHitVelocity, fixedVelocity, isVelocityMode, setFixedVelocity, setVelocityMode, velocityMode, type VelocityMode } from '../tracker/recordVelocity';
-import { isRecQuant, quantizeOnRows, REC_QUANT_OPTIONS, replaceWindowFor, saveRecQuant, savedRecQuant, type RecQuant } from '../tracker/recordQuantize';
+import { isRecQuant, quantizeOnRows, REC_QUANT_OPTIONS, replaceWindowFor, saveRecBars, saveRecQuant, savedRecBars, savedRecQuant, type RecBars, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
 export type WorkspaceTab = 'panel' | 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
@@ -113,6 +113,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [recQuant, setRecQuant] = useState<RecQuant>(() => savedRecQuant());
   const recQuantRef = useRef<RecQuant>(recQuant);
   recQuantRef.current = recQuant;
+  // REC BARS (owner 2026-12-31): the length a recording gives a track with nothing in it.
+  const [recBars, setRecBars] = useState<RecBars>(() => savedRecBars());
   // VEL (step 6): FIXED level or ZONE (touch position), saved on this device; FIXED 7F by default.
   const [velMode, setVelMode] = useState<VelocityMode>(() => velocityMode());
   const [velFixed, setVelFixed] = useState<number>(() => fixedVelocity());
@@ -152,6 +154,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   if (tapTempoRef.current === null) tapTempoRef.current = { times: new Float64Array(8), count: 0, next: 0 };
   const recordingRef = useRef(false);
   recordingRef.current = armed && playing;
+  useEffect(() => trackerEngine.setRecordBars(armed ? recBars : 0), [armed, recBars]);
   const recordingTakeRef = useRef(false);
   const pausedTakeRef = useRef(false);
 
@@ -490,9 +493,11 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           await audioEngine.initialize();
           const state = projectController.getState();
           const view = projectController.getView();
-          const plan: PlayPlan = { mode, ...view, chainRow: projectController.getViewedPhrase()?.chainRow ?? 0 };
+          // Recording on a track with nothing in it: the phrase screen goes round all of REC BARS.
+          const plays = mode === 'phrase' && armed && isOpenTrack(state.tracker, view.row, view.track) ? 'chain' : mode;
+          const plan: PlayPlan = { mode: plays, ...view, chainRow: projectController.getViewedPhrase()?.chainRow ?? 0 };
           const phrases = phrasesOfPlan(state.tracker, plan);
-          if (phrases.length === 0) throw new Error(mode === 'song' ? `SONG ROW ${toHex(view.row)} IS EMPTY` : `T${view.track + 1} HAS NOTHING TO PLAY ON SONG ROW ${toHex(view.row)}`);
+          if (phrases.length === 0 && !armed) throw new Error(mode === 'song' ? `SONG ROW ${toHex(view.row)} IS EMPTY` : `T${view.track + 1} HAS NOTHING TO PLAY ON SONG ROW ${toHex(view.row)}`);
           // An empty pad stays silent and is named on the LCD; the rest plays (owner 2026-12-25).
           const empty = await padBank.preparePads(collectPadIds(phrases.flatMap((number) => savedPhrase(state.tracker, number)?.track ?? [])));
           if (generation !== startGeneration.current) return;
@@ -609,11 +614,12 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       // Placed where it was heard (step 5a: this device's recording offset).
       const heardOn = (track: number) => trackerEngine.recordPositionHeard(captureTime ?? time, context ? recordOffsetSeconds(context) : 0, track);
       const heard = heardOn(projectController.recordTrackForPad(padId));
-      if (!heard) {
+      const heardAt = (captureTime ?? time) - (context ? recordOffsetSeconds(context) : 0);
+      const open = trackerEngine.openRow(projectController.recordTrackForPad(padId), heardAt) !== null;
+      if (!heard && !open) {
         if (trackerEngine.isPlaying() && !trackerEngine.isCountingIn()) setTransportMessage(`T${projectController.recordTrackForPad(padId) + 1} HAS NO PHRASE PLAYING: ${padId} NOT RECORDED`);
         return;
       }
-      let position = quantized(heard);
       const instrumentId = padIdToInstrumentId(padId);
       if (instrumentId === null) return;
       const padSettings = padBank.getPadSettings(padId);
@@ -628,6 +634,24 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       // the same step; if that is full too, nothing is recorded (STEP FULL).
       const homeTrack = projectController.recordTrackForPad(padId);
       // Same pad: replaces near its own MTT (same grid point, or ±06 raw), stacks further apart.
+      /** A track with nothing in it gets its chain and phrases with its first hit; false = the numbers ran out. */
+      let made = '';
+      const ready = (on: number): boolean => {
+        const row = trackerEngine.openRow(on, heardAt);
+        if (row === null) return true;
+        const filled = projectController.fillTrack(row, on, recBars, trackerEngine.sharedPhraseGroove);
+        if (!filled) {
+          setTransportMessage(`NO PHRASE OR CHAIN NUMBERS LEFT: ${padId} NOT RECORDED`);
+          return false;
+        }
+        trackerEngine.trackFilled(on, row);
+        made = `T${on + 1}: CHAIN ${toHex(filled.chain)}, ${filled.bars} BAR${filled.bars > 1 ? 'S' : ''}`;
+        return true;
+      };
+      if (!ready(homeTrack)) return;
+      const landed = heardOn(homeTrack);
+      if (!landed) return;
+      let position = quantized(landed);
       const replaceWithin = replaceWindowFor(recQuantRef.current, projectController.getState().settings.halfTime);
       /** The phrase a track's hit goes into. */
       const slotOf = (track: number) => position.slot ?? track;
@@ -638,6 +662,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         const partner = projectController.spillTrackFor(homeTrack);
         const home = position;
         // The same moment, on the row the partner plays: it may loop at another length (LOOP).
+        if (!ready(partner)) return;
         const beside = heardOn(partner);
         if (beside) position = quantized(beside);
         if (!beside || !roomOn(partner)) {
@@ -701,7 +726,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             ...(recordedEvent.sliceIndex === undefined ? {} : { sliceIndex: recordedEvent.sliceIndex }),
           }, recordedEvent, seed, replaceWithin);
       if (track !== projectController.getSelectedTrackIndex() || spilled) markTakeTrack(track);
-      setTransportMessage(spilled ? `⚠️ SPILL: ${padId} → T${track + 1} (T${homeTrack + 1} step full).` : '');
+      setTransportMessage(spilled ? `⚠️ SPILL: ${padId} → T${track + 1} (T${homeTrack + 1} step full).` : made);
       if (gated) captured = { track, instrumentId, generation: startGeneration.current };
       return track;
     }, semitoneOffset, pointerTime, sliceIndex, playThrough);
@@ -717,7 +742,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       const position = quantized(heard);
       projectController.recordRelease(position.patternIndex, position.step, position.slot ?? captured.track, captured.instrumentId, position.subTickOffset);
     };
-  }, [markTakeTrack, padBank.getPadSettings, padBank.triggerPad, playhead, quantized, resolveActiveBus]);
+  }, [markTakeTrack, padBank.getPadSettings, padBank.triggerPad, playhead, quantized, recBars, resolveActiveBus]);
 
   /** The pads as they are once their audio is loaded; after a reload it loads on first use. */
   const readyPads = useCallback(async (padIds: readonly string[]) => {
@@ -912,6 +937,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             eraseHeld={liveEraseState.isEraseHeld} eraseTarget={liveEraseState.isPadHeld ? liveEraseState.targetPadId : null}
             onEraseHold={(held) => setLiveEraseState(held ? projectController.setLiveEraseHold(true, padBank.selectedPadId) : projectController.setLiveEraseHold(false))}
             recQuant={recQuant} onRecQuant={(next) => { setRecQuant(next); saveRecQuant(next); }}
+            recBars={recBars} onRecBars={(next) => { setRecBars(next); saveRecBars(next); }}
             velMode={velMode} onVelMode={(next) => { setVelMode(next); setVelocityMode(next); }}
             padBank={padBank} triggerPad={triggerPad}
             armed={armed} onToggleArm={() => setArmed(!armed)} renderMenuPage={viewFor}
