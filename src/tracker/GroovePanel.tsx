@@ -22,8 +22,9 @@ const bpmText = (bpm: number) => String(Math.round(bpm * 100) / 100);
 
 /** The phrase on screen and its own groove, null while it follows the song's. */
 const phraseGroove = () => {
-  const { settings, tracker } = projectController.getState();
-  return { index: settings.activePatternIndex, groove: tracker.patterns[settings.activePatternIndex]?.groove ?? null };
+  const viewed = projectController.getViewedPhrase();
+  const pattern = viewed && projectController.getState().tracker.patterns[viewed.patternIndex];
+  return viewed && pattern ? { ...viewed, groove: pattern.tracks[viewed.slot].groove ?? pattern.groove ?? null } : null;
 };
 
 /** The groove edited last, so the page opens on it again (owner 2026-12-30). */
@@ -37,7 +38,7 @@ export function GroovePanel({ onClose, onHalf }: {
   const [grooves, setGrooves] = useState(() => projectController.getGrooves());
   const [songGroove, setSongGroove] = useState(() => projectController.getDefaultGroove());
   const [phrase, setPhrase] = useState(phraseGroove);
-  const [editing, setEditing] = useState(() => lastEdited ?? projectController.getPhraseGroove(phraseGroove().index));
+  const [editing, setEditing] = useState(() => lastEdited ?? phraseGroove()?.groove ?? projectController.getDefaultGroove());
   useEffect(() => { lastEdited = editing; }, [editing]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -69,8 +70,8 @@ export function GroovePanel({ onClose, onHalf }: {
   const saveSongGroove = (id: number) => {
     try {
       projectController.setDefaultGroove(id);
-      // A phrase with a groove of its own keeps playing that.
-      if (phrase.groove === null) trackerEngine.useGroove(id);
+      // Phrases with a groove of their own keep playing that.
+      trackerEngine.useGroove(id);
       setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not set the song groove.');
@@ -79,8 +80,7 @@ export function GroovePanel({ onClose, onHalf }: {
   /** The value before 00 is --: back to the song groove. */
   const savePhraseGroove = (id: number) => {
     try {
-      projectController.setPhraseGroove(phrase.index, id < 0 ? null : id);
-      trackerEngine.useGroove(projectController.getPhraseGroove(phrase.index));
+      if (phrase) projectController.setPhraseGroove(phrase.patternIndex, id < 0 ? null : id, phrase.slot);
       setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not set the phrase groove.');
@@ -124,12 +124,12 @@ export function GroovePanel({ onClose, onHalf }: {
             <NudgeValue label="Song groove" value={songGroove} min={0} max={GROOVE_COUNT - 1} digits={2} defaultValue={0}
               onChange={() => undefined} onEditEnd={saveSongGroove} />
           </label>
-          <label className="flex items-center gap-2" title="A groove for this phrase only. -- follows the song groove.">
-            <span>PHRASE {String(phrase.index + 1).padStart(2, '0')}</span>
+          {phrase && <label className="flex items-center gap-2" title="A groove for this phrase only, heard from its next start. -- follows the song groove.">
+            <span>PHRASE {hex(phrase.number)}</span>
             <NudgeValue label="Phrase groove" value={phrase.groove ?? -1} min={-1} max={GROOVE_COUNT - 1} digits={2} defaultValue={-1}
               format={(value) => (value < 0 ? '--' : hex(value))} parse={(text) => (/^-+$/.test(text.trim()) ? -1 : parseHex(text))}
               onChange={() => undefined} onEditEnd={savePhraseGroove} />
-          </label>
+          </label>}
           <label className="flex items-center gap-2" title="The groove shown below.">
             <span>EDIT</span>
             <NudgeValue label="Groove to edit" value={editing} min={0} max={GROOVE_COUNT - 1} digits={2} defaultValue={1}

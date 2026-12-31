@@ -94,8 +94,7 @@ export const SamplerWorkspace: React.FC<SamplerWorkspaceProps> = ({
 
   const handleClearPad = useCallback(
     (padId: string) => {
-      const activePatternIndex = projectController.getState().settings.activePatternIndex;
-      projectController.clearPadSteps(activePatternIndex, padId);
+      projectController.clearPadHere(padId);
       resetPadAdsr(padId, 'pad-cleared');
     },
     [resetPadAdsr],

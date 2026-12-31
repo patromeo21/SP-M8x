@@ -32,7 +32,9 @@ import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
 import { DragPick, type DragPickProps } from '../components/DragPick';
 import type { PickGroup } from '../components/LcdPicker';
+import { firstPlace, lastUsed, nextPlace, phraseNumber, phrasesAt, phraseSlot, savedPhrase, type TrackPlace } from './songGrid';
 import { passesTrig, trackerEngine } from './trackerEngine';
+import { useHeardPlaces } from './useHeardPlaces';
 import { clampMtt, clampMttToRow, MTT_EARLIEST, MTT_LATEST, MTT_PER_STEP, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
 import { normalizeGrooves, phraseRows } from './grooves';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, commandsFor, showCommandHelp, showHelpMessage, type CommandColumn } from './commands';
@@ -105,8 +107,8 @@ export interface EditorProps {
   transportPaused: boolean;
   transportBusy: boolean;
   mode: 'phrase' | 'table';
-  queuedPatternIndex: number | null;
-  onSelectPattern: (index: number) => void;
+  /** Where the playing track is, for the small phrase's FOLLOW; without it the screens' own place shows. */
+  place?: TrackPlace | null;
   linkedPad?: { padId: string; name: string; playMode: string; sliActive?: boolean; sliceMarkers?: number[] };
   recordedTakeTracks?: ReadonlySet<number>;
   onTrackViewed?: (trackIndex: number) => void;
@@ -207,11 +209,33 @@ function listSoundTables(): { number: number; label: string }[] {
     .map((item) => ({ number: item.number, label: item.pad }));
 }
 
-export function PhraseTableEditor({
+/** The phrase on screen: its number, and where it is in the song and saved. */
+interface ShownPhrase { number: number; songRow: number; chainRow: number; patternIndex: number; slot: number }
+
+/** The phrase the selected track plays at the screens' place (or at `place`, while FOLLOW goes along), or the TABLE page. */
+export function PhraseTableEditor(props: EditorProps) {
+  const [, refresh] = useState(0);
+  useEffect(() => projectController.subscribe(() => refresh((count) => count + 1)), []);
+  const { track, row } = projectController.getView();
+  const { patterns } = projectController.getState().tracker;
+  const viewed = projectController.getViewedPhrase();
+  const phrase: ShownPhrase | null = props.place ? { number: props.place.phrase, songRow: props.place.row, chainRow: props.place.chainRow, ...phraseSlot(props.place.phrase) }
+    : viewed && { ...viewed, songRow: row };
+  if (phrase && patterns[phrase.patternIndex]) return <PhraseEditor {...props} phrase={phrase} />;
+  // The table page works without one.
+  if (props.mode === 'table') return <PhraseEditor {...props} phrase={{ number: phraseNumber(0, track), songRow: row, chainRow: 0, patternIndex: 0, slot: track }} />;
+  return (
+    <section className={`phrase-panel ${props.look === 'lcd' ? 'phr-lcd phr-small' : props.look === 'lcd-full' ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col font-mono text-xs`}>
+      <p className="song-empty" role="status">T{track + 1} HAS NOTHING TO PLAY ON SONG ROW {toHex(row)}. GIVE IT A CHAIN ON SONG.</p>
+    </section>
+  );
+}
+
+function PhraseEditor({
   slots, activeStep, delayedSteps, transportPlaying, transportPaused,
-  transportBusy, mode, queuedPatternIndex, onSelectPattern, linkedPad,
+  transportBusy, mode, phrase, linkedPad,
   recordedTakeTracks, onTrackViewed, onAuditionPad, look = 'default', openTool = null, recording = false, onReadyPads,
-}: EditorProps) {
+}: EditorProps & { phrase: ShownPhrase }) {
   // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
   const [tableView, setTableView] = useState<'sound' | number>('sound');
   // ⇄ memory (2026-12-08): the last free table opened, so ⇄ can always flip back to it.
@@ -229,15 +253,16 @@ export function PhraseTableEditor({
   useEffect(() => projectController.subscribe(() => setTrackIndex(projectController.getSelectedTrackIndex())), []);
 
   const state = projectController.getState();
-  const patternIndex = state.settings.activePatternIndex;
+  // The phrase is kept as one of its block's eight tracks (songGrid.ts); `slot` is which.
+  const { patternIndex, slot } = phrase;
   const pattern = state.tracker.patterns[patternIndex];
   // RE-ROLL is one-shot: a short amber flash plus the seed's last two hex digits show it changed.
   const [rerollFlash, setRerollFlash] = useState(false);
   const rerollTimer = useRef<number | null>(null);
   useEffect(() => () => { if (rerollTimer.current !== null) window.clearTimeout(rerollTimer.current); }, []);
-  const seedTag = ((pattern.seed ?? defaultPatternSeed(patternIndex)) & 0xff).toString(16).toUpperCase().padStart(2, '0');
+  const seedTag = ((pattern.tracks[slot].seed ?? pattern.seed ?? defaultPatternSeed(patternIndex)) & 0xff).toString(16).toUpperCase().padStart(2, '0');
   const reroll = () => {
-    projectController.setPatternSeed(patternIndex);
+    projectController.setPatternSeed(patternIndex, undefined, slot);
     setRerollFlash(true);
     if (rerollTimer.current !== null) window.clearTimeout(rerollTimer.current);
     rerollTimer.current = window.setTimeout(() => { rerollTimer.current = null; setRerollFlash(false); }, 450);
@@ -249,8 +274,11 @@ export function PhraseTableEditor({
   // Each track's own row while playing (GRV drift, HOP, RMX, step 3b-2): the cursor follows the track on screen.
   const [trackRow, setTrackRow] = useState(-1);
   useEffect(() => trackerEngine.subscribeTrackRows((rows) => setTrackRow(rows[trackIndex] ?? -1)), [trackIndex]);
-  const cursorStep = transportPlaying && trackRow >= 0 ? trackRow : activeStep;
+  const heardPlaces = useHeardPlaces();
+  // While it plays another phrase, or nothing, no row lights here.
+  const cursorStep = !transportPlaying ? activeStep : heardPlaces[trackIndex]?.phrase === phrase.number ? trackRow : -1;
   const full = look === 'lcd-full';
+  useEffect(() => { if (full) lastUsed.phrase = phrase.number; }, [full, phrase.number]);
   // The small phrase opens EUCLID and POCKET from its own keys (owner 2026-12-26); it has no tool line.
   const small = look === 'lcd';
   // Full view bottom line (3d): a bank in both orientations (owner 2026-12-25, landscape 2026-12-26). EDIT, EUCLID
@@ -276,7 +304,7 @@ export function PhraseTableEditor({
     setPickedInLane(false);
     setFocusedPhraseStepIndex(stepIndex);
     if (padId) setFocusedPadId(padId);
-    const step = pattern?.tracks[trackIndex]?.steps[stepIndex];
+    const step = pattern?.tracks[slot]?.steps[stepIndex];
     if (typeof step?.tableId === 'number') setTableId(step.tableId);
   };
 
@@ -287,12 +315,12 @@ export function PhraseTableEditor({
   const handleClearPhrase = () => {
     if (!pattern) return;
     if (selectedClearPadIds.length > 0) {
-      const cleared = projectController.clearTrackSteps(patternIndex, trackIndex, selectedClearPadIds);
-      setClearStatus(`CLEARED ${cleared} STEP(S) FOR ${selectedClearPadIds.join(', ')} ON TRK ${trackIndex + 1}`);
+      const cleared = projectController.clearTrackSteps(patternIndex, slot, selectedClearPadIds);
+      setClearStatus(`CLEARED ${cleared} STEP(S) FOR ${selectedClearPadIds.join(', ')} IN PHRASE ${toHex(phrase.number)}`);
       return;
     }
-    const cleared = projectController.clearTrackSteps(patternIndex, trackIndex);
-    setClearStatus(`CLEARED FULL PHRASE TRK ${trackIndex + 1} (${cleared} STEP(S))`);
+    const cleared = projectController.clearTrackSteps(patternIndex, slot);
+    setClearStatus(`CLEARED PHRASE ${toHex(phrase.number)} (${cleared} STEP(S))`);
   };
 
   if (!pattern) return <p role="alert">Active phrase is unavailable.</p>;
@@ -326,13 +354,13 @@ export function PhraseTableEditor({
   const euclidStepsNow = Math.min(euclidSteps, pattern.length);
   const euclidHitsNow = Math.min(euclidHits, euclidStepsNow);
   const euclidRotNow = Math.min(euclidRot, Math.max(0, euclidStepsNow - 1));
-  const track = pattern.tracks[trackIndex];
+  const track = pattern.tracks[slot];
   /** How many rows the track plays before a HOP sends it round. */
   const loop = rowsPlayed(track.steps);
   // The groove this phrase plays, and where the track's POCKET puts each step on it.
-  const songGroove = phraseRows(normalizeGrooves(state.settings.grooves)[pattern.groove ?? state.settings.defaultGroove ?? 0]);
+  const songGroove = phraseRows(normalizeGrooves(state.settings.grooves)[track.groove ?? pattern.groove ?? state.settings.defaultGroove ?? 0]);
   const clockScale = state.settings.halfTime ? 2 : 1;
-  const { pocket } = pattern.tracks[trackIndex];
+  const { pocket } = track;
   const feelAt = (step: number) => feelOffset(pocket, step, songGroove, clockScale);
   /** How long a step lasts on this track, in MTT units: a nudge reaches that far. */
   const reachAt = (step: number) => (songGroove[step % songGroove.length] ?? 6) * MTT_PER_TICK + feelAt(step + 1) - feelAt(step);
@@ -352,12 +380,29 @@ export function PhraseTableEditor({
   // The project is changed in place, so this is worked out on every draw; it takes a fraction of a millisecond.
   const pass = (() => {
     if (!passShown) return null;
-    const playing = heard.start?.patternIndex === patternIndex ? heard.start : null;
+    const playing = heard.start?.places?.[trackIndex]?.phrase === phrase.number ? heard.start : null;
+    const { tracker } = state;
+    const plan = playing?.plan ?? { mode: 'song' as const, row: phrase.songRow, track: trackIndex, chainRow: 0 };
+    // The other tracks: where they were when this pass began, or, stopped, beside this phrase.
+    const beside = phrasesAt(tracker, phrase.songRow, phrase.chainRow);
+    const placeOf = (at: number, ahead: number): TrackPlace | null => {
+      const from = beside[at];
+      let place = playing?.places ? playing.places[at] : from ? { row: phrase.songRow, chainRow: phrase.chainRow, ...from } : firstPlace(tracker, plan, at);
+      for (let next = 0; place && next < ahead; next++) place = nextPlace(tracker, plan, at, place);
+      return place;
+    };
+    const numberOf = (at: number, ahead: number) => (at === trackIndex ? phrase.number : placeOf(at, ahead)?.phrase ?? 0);
+    const phraseOn = (at: number, ahead: number) => savedPhrase(tracker, numberOf(at, ahead))?.track ?? NO_PHRASE;
     const grooves = normalizeGrooves(state.settings.grooves);
-    const id = pattern.groove ?? state.settings.defaultGroove ?? 0;
+    const id = track.groove ?? pattern.groove ?? state.settings.defaultGroove ?? 0;
     const view = lanePass({
       start: playing ?? firstPass(patternIndex, { id, rows: songGroove }), trackIndex, pattern, grooves, songGroove: { id, rows: songGroove }, scale: clockScale,
-      playsTrig: (trig, count) => passesTrig(trig, count, heard.fill), peek: (at, row, count) => trackerBridge.peekRow(patternIndex, at, row, count),
+      playsTrig: (trig, count) => passesTrig(trig, count, heard.fill), phraseOn,
+      peek: (at, row, count, ahead) => {
+        const number = numberOf(at, ahead);
+        const saved = number > 0 ? phraseSlot(number) : null;
+        return saved && trackerBridge.peekRow(saved.patternIndex, saved.slot, row, count, at);
+      },
     });
     const rows = track.steps.map((step, index) => laneHits(view, index, step));
     const repeats = new Map(rows.flatMap(({ repeats: at }, index) => (at.length > 0 ? [[index, at] as const] : [])));
@@ -403,13 +448,13 @@ export function PhraseTableEditor({
       }
     };
     if (transportPlaying) setClearStatus(`${euclidPadId}: GOES IN ON THE NEXT BAR`);
-    trackerEngine.atNextBar(`euclid ${patternIndex} ${trackIndex}`, write);
+    trackerEngine.atNextBar(`euclid ${phrase.number}`, write);
   };
 
   const writeHits = (pads: Record<string, PadSlot>, padId: string, instrumentId: number): string => {
     if (projectController.isTakeOpen()) return `${padId}: NOT WRITTEN, A TAKE IS RECORDING`;
     const skipped: string[] = [];
-    const { placed, full } = projectController.applyEuclideanPattern(patternIndex, trackIndex, plan.hits, instrumentId, euclidStacker(pads, padId, instrumentId, skipped), { pulls: plan.pulls });
+    const { placed, full } = projectController.applyEuclideanPattern(patternIndex, slot, plan.hits, instrumentId, euclidStacker(pads, padId, instrumentId, skipped), { pulls: plan.pulls });
     return [
       `${padId}: ${placed} NEW`,
       full > skipped.length ? `${full - skipped.length} STEP FULL` : '',
@@ -427,7 +472,7 @@ export function PhraseTableEditor({
   /** An MTT unit is 1/8 tick of the clock, whatever the groove. */
   const mttMs = 60000 / state.settings.bpm / 4 / MTT_PER_STEP;
   const nudgeHit = (hit: LaneHit, offset: number) => {
-    projectController.setHitMtt(patternIndex, hit.step, trackIndex, hit.events, offset);
+    projectController.setHitMtt(patternIndex, hit.step, slot, hit.events, offset);
     // The rows' cursor goes along, unless that would move the lane from under the finger.
     if (laneZoom === 'beat' && Math.floor(hit.step / 4) === Math.floor(laneStep / 4)) showLaneStep(hit.step, 'beat');
     setClearStatus(offset === 0 ? `STEP ${toHex(hit.step)} IS ON TIME`
@@ -435,12 +480,19 @@ export function PhraseTableEditor({
   };
   const setPocket = (next: Pocket, done: boolean) => {
     setClearStatus('');
-    projectController.setTrackPocket(patternIndex, trackIndex, next, done);
+    projectController.setTrackPocket(patternIndex, slot, next, done);
   };
-  const turnTrack = (direction: 1 | -1) => {
-    const next = (trackIndex + direction + pattern.tracks.length) % pattern.tracks.length;
-    projectController.setSelectedTrackIndex(next);
+  /** Another track's phrase at this place; one with nothing to play here says so. */
+  const openTrack = (next: number) => {
     onTrackViewed?.(next);
+    if (projectController.getViewedPhrase(next)) projectController.setSelectedTrackIndex(next);
+    else setClearStatus(`T${next + 1} HAS NOTHING TO PLAY ON SONG ROW ${toHex(phrase.songRow)}`);
+  };
+  const turnTrack = (direction: 1 | -1) => openTrack((trackIndex + direction + pattern.tracks.length) % pattern.tracks.length);
+  /** +PHR: this track's chain goes on with a new empty phrase, and this screen with it. */
+  const addPhrase = () => {
+    const added = projectController.addPhrase();
+    setClearStatus(added === null ? 'THIS CHAIN IS FULL: 16 PHRASES' : `PHRASE ${toHex(added)} IS NEXT IN T${trackIndex + 1}'S CHAIN`);
   };
   const swingKeys = (
     <span className="phr-tools" role="group" aria-label="SWING and LEAN count in">
@@ -451,7 +503,7 @@ export function PhraseTableEditor({
     </span>
   );
   const openTab = (tab: 'tools' | PhraseTool) => { setClearStatus(''); setFootPanel(tab); };
-  const footHint = pocketOpen ? (small ? `ONLY T${trackIndex + 1} MOVES · SAVED WITH PHRASE ${String(patternIndex + 1).padStart(2, '0')}` : 'OUTLINE = THE STEP · SOLID = WHAT YOU HEAR') : euclidOpen
+  const footHint = pocketOpen ? (small ? `ONLY T${trackIndex + 1} MOVES · SAVED WITH PHRASE ${toHex(phrase.number)}` : 'OUTLINE = THE STEP · SOLID = WHAT YOU HEAR') : euclidOpen
     ? (recording ? 'STOP RECORDING TO APPLY' : small ? 'SET STEPS, HITS AND ROT, THEN APPLY' : 'YELLOW = WHERE THE HITS WILL GO')
     : footPanel === 'euclid' ? 'NO PAD HAS A SAMPLE YET: LOAD ONE FOR EUCLID'
       : laneZoom === 'beat' ? 'DRAG A HIT TO NUDGE IT · TAP A STEP TO GO CLOSER' : laneZoom === 'step' ? 'DRAG THE HIT TO NUDGE IT · DOUBLE-TAP IT FOR 00' : null;
@@ -488,15 +540,11 @@ export function PhraseTableEditor({
         )}
         {mode === 'phrase' ? (
           <>
-            <label className="control-block">PHR <select aria-label="Active phrase" className={fieldClass} value={queuedPatternIndex ?? patternIndex}
-              onChange={(event) => onSelectPattern(Number(event.target.value))}>
-              {state.tracker.patterns.map((item, index) => <option key={item.id} value={index}>{item.name}</option>)}
-            </select></label>
-            {queuedPatternIndex !== null && <span role="status" className="text-cyan-300">QUEUED</span>}
-            <button type="button" className={buttonClass} aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>＋</button>
+            <span className="control-block">PHR {toHex(phrase.number)}</span>
+            <button type="button" className={buttonClass} aria-label="New phrase" disabled={recording} onClick={addPhrase}>＋</button>
             <button type="button" className={rerollFlash ? `${toolButton} border-amber-400 bg-amber-900/60 text-amber-200` : buttonClass}
               aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`}
-              title={pattern.seed === undefined ? 'Seed: default' : `Seed ${pattern.seed.toString(16).toUpperCase().padStart(8, '0')}`}
+              title={(track.seed ?? pattern.seed) === undefined ? 'Seed: default' : `Seed ${(track.seed ?? pattern.seed ?? 0).toString(16).toUpperCase().padStart(8, '0')}`}
               onClick={reroll}>RE-ROLL · {seedTag}</button>
             <button type="button" className={`${toolButton} border-amber-500/70 text-amber-300`}
               aria-label={selectedClearPadIds.length > 0 ? 'Clear selected pads in phrase' : 'Clear full phrase'}
@@ -516,7 +564,7 @@ export function PhraseTableEditor({
             {(() => {
               // Table identity (Stage 4.6d): ⇄ jumps between the sound table and the free table the
               // focused step runs; ＋ makes a new free table and puts it in the focused step's TBX.
-              const focusedStep = focusedPhraseStepIndex === null ? undefined : pattern?.tracks[trackIndex]?.steps[focusedPhraseStepIndex];
+              const focusedStep = focusedPhraseStepIndex === null ? undefined : track.steps[focusedPhraseStepIndex];
               const stepFreeTable = typeof focusedStep?.tableId === 'number'
                 ? focusedStep.tableId
                 : typeof focusedStep?.tbl === 'number' && focusedStep.tbl >= FREE_TABLE_BASE ? focusedStep.tbl - FREE_TABLE_BASE + 1 : null;
@@ -536,7 +584,7 @@ export function PhraseTableEditor({
                       const id = projectController.createTable(trackIndex);
                       // TBX has its own column, so the step keeps any TBL it has.
                       if (focusedPhraseStepIndex !== null && focusedStep) {
-                        projectController.updateStep(patternIndex, focusedPhraseStepIndex, { tableId: id }, trackIndex);
+                        projectController.updateStep(patternIndex, focusedPhraseStepIndex, { tableId: id }, slot);
                       }
                       setTableView(id);
                     }}>＋</button>
@@ -573,19 +621,17 @@ export function PhraseTableEditor({
       </div>
 
       {full && mode === 'phrase' && (
-        <FullHead pattern={pattern} patternIndex={patternIndex} queuedPatternIndex={queuedPatternIndex}
-          patterns={state.tracker.patterns} onSelectPattern={onSelectPattern} trackIndex={trackIndex} slots={slots}
-          transportBusy={transportBusy}
+        <FullHead pattern={pattern} phrase={phrase} chain={state.tracker.song?.[phrase.songRow]?.[trackIndex] ?? 0} trackIndex={trackIndex} slots={slots}
           cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
-          recordedTakeTracks={recordedTakeTracks} onTrack={(next) => { projectController.setSelectedTrackIndex(next); onTrackViewed?.(next); }}
+          recordedTakeTracks={recordedTakeTracks} onTrack={openTrack}
           songGroove={songGroove} feelAt={feelAt} pulledAt={pulledAt} reachAt={passReach} preview={passPreview} passHits={pass?.hits} marks={pass?.marks} ticksIn={pass?.view.ticksIn} onHold={setLaneHeld} loop={loop} playing={transportPlaying}
           zoom={laneZoom} laneStep={laneStep} mttMs={mttMs} onLaneZoom={(zoom) => (zoom === 'bar' ? setLaneZoom('bar') : showLaneStep(laneStep, zoom))}
           onLaneStep={showLaneStep} onNudge={nudgeHit} />
       )}
       {mode === 'phrase' ? (
         <PhraseRows
-          key={`${pattern.id}-${trackIndex}-${pattern.length}`}
-          pattern={pattern} patternIndex={patternIndex} trackIndex={trackIndex} slots={slots}
+          key={`${phrase.number}-${trackIndex}`}
+          pattern={pattern} patternIndex={patternIndex} trackIndex={slot} slots={slots}
           reachAt={reachAt}
           activeStep={cursorStep} playing={transportPlaying} delayedSteps={delayedSteps}
           transportBusy={transportBusy} focusedStepIndex={focusedPhraseStepIndex}
@@ -614,7 +660,7 @@ export function PhraseTableEditor({
           onHits={euclidSet(setEuclidHits)} onRot={euclidSet(setEuclidRot)} onApply={() => { void applyEuclid(); }} />
       )}
       {(full || small) && mode === 'phrase' && pocketOpen && (
-        <PocketPanel trackIndex={trackIndex} sound={trackSound(pattern, trackIndex, slots)} pocket={pocket ?? {}} pullable={pullable} unitMs={mttMs * clockScale} onTrack={turnTrack} onPocket={setPocket} charge={pass?.view.charge ?? null} />
+        <PocketPanel trackIndex={trackIndex} sound={trackSound(pattern, slot, slots)} pocket={pocket ?? {}} pullable={pullable} unitMs={mttMs * clockScale} onTrack={turnTrack} onPocket={setPocket} charge={pass?.view.charge ?? null} />
       )}
       {small && mode === 'phrase' && openTool && <div className="phr-foot" aria-label={`${openTool.toUpperCase()} message`}>{pocketOpen && swingKeys}{footMessage}</div>}
       {full && mode === 'phrase' && (
@@ -640,7 +686,7 @@ export function PhraseTableEditor({
               {pocketOpen && swingKeys}
               {!euclidOpen && !pocketOpen && (
                 <span className="phr-tools">
-                  <button type="button" aria-label="New phrase" disabled={transportBusy} onClick={() => projectController.createPattern()}>+PHR</button>
+                  <button type="button" aria-label="New phrase" disabled={recording} onClick={addPhrase}>+PHR</button>
                   <button type="button" className={rerollFlash ? 'on' : ''}
                     aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`} onClick={reroll}>RE-ROLL {seedTag}</button>
                   <button type="button" disabled={transportBusy} aria-label={selectedClearPadIds.length > 0 ? 'Clear selected pads in phrase' : 'Clear full phrase'}
@@ -658,6 +704,10 @@ export function PhraseTableEditor({
   );
 }
 
+/** A track with nothing to play. */
+const NO_PHRASE: Pattern['tracks'][number] = { id: 0, steps: Array.from({ length: 16 }, () => ({ note: '---', instrumentId: null })) };
+
+/** The rows of the phrase in slot `trackIndex` of its block. */
 function PhraseRows({
   pattern, patternIndex, trackIndex, slots, reachAt, activeStep, playing, delayedSteps,
   transportBusy, focusedStepIndex, focusedPadId, onFocusStepPad, small = false, full = false,
@@ -1147,12 +1197,11 @@ function trackSound(pattern: Pattern, trackIndex: number, slots: Record<string, 
 /** The full ⤢ view's LCD header (step 3c; finished in 4f): phrase, track and its sound, and the
  * track keys in the phrase's own type, then the nudge lane. */
 function FullHead({
-  pattern, patternIndex, queuedPatternIndex, patterns, onSelectPattern, trackIndex, slots, transportBusy,
+  pattern, phrase, chain, trackIndex, slots,
   cursorStep, recordedTakeTracks, onTrack, songGroove, feelAt, pulledAt, reachAt, preview, passHits, marks, ticksIn, onHold,
   loop, playing, zoom, laneStep, mttMs, onLaneZoom, onLaneStep, onNudge,
 }: {
-  pattern: Pattern; patternIndex: number; queuedPatternIndex: number | null; patterns: readonly Pattern[];
-  onSelectPattern: (index: number) => void; trackIndex: number; slots: Record<string, PadSlot>; transportBusy: boolean;
+  pattern: Pattern; phrase: ShownPhrase; chain: number; trackIndex: number; slots: Record<string, PadSlot>;
   cursorStep: number;
   recordedTakeTracks?: ReadonlySet<number>; onTrack: (trackIndex: number) => void;
   songGroove: readonly number[];
@@ -1172,8 +1221,7 @@ function FullHead({
   onLaneZoom: (zoom: LaneZoom) => void; onLaneStep: (step: number, zoom: LaneZoom) => void;
   onNudge: (hit: LaneHit, offset: number) => void;
 }) {
-  const steps = pattern.tracks[trackIndex].steps;
-  const number = (index: number) => String(index + 1).padStart(2, '0');
+  const steps = pattern.tracks[phrase.slot].steps;
   const portrait = usePortrait();
   const rowTicks = ticksIn ?? ((step: number) => songGroove[step % songGroove.length] ?? 6);
   const hits: readonly LaneHit[] = passHits ?? steps.slice(0, pattern.length).flatMap((step, index) => {
@@ -1189,14 +1237,12 @@ function FullHead({
     });
     return [...blocks.values()];
   });
-  const sound = trackSound(pattern, trackIndex, slots);
+  const sound = trackSound(pattern, phrase.slot, slots);
   return (
     <div className="phr-head">
       <div className="phr-title">
-        <label className="phr-field">PHRASE <select aria-label="Active phrase" value={queuedPatternIndex ?? patternIndex} onChange={(event) => onSelectPattern(Number(event.target.value))}>
-          {patterns.map((item, index) => <option key={item.id} value={index}>{number(index)}</option>)}
-        </select></label>
-        {queuedPatternIndex !== null && <span role="status" className="phr-field">QUEUED</span>}
+        <span className="phr-field">PHRASE <b className="song-number">{toHex(phrase.number)}</b></span>
+        <span className="phr-field">CHAIN <b className="song-number">{toHex(chain)}</b> ROW <b className="song-number">{toHex(phrase.chainRow)}</b></span>
         <span className="phr-field phr-sound"><b>T{trackIndex + 1}</b> <em>{sound}</em></span>
         {!portrait && <span className="phr-field phr-tracks">
           {Array.from({ length: 8 }, (_, index) => (

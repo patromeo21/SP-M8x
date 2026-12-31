@@ -17,9 +17,11 @@ import { GroovePanel } from '../tracker/GroovePanel';
 import { grooveDelayedSteps, phraseRows } from '../tracker/grooves';
 import { CLOCK_BPM, feelBpm, straightTicks } from '../tracker/halfTime';
 import { trackerBridge } from '../tracker/trackerBridge';
-import { projectController, type Pattern } from '../project/projectController';
+import { projectController, type PhraseTrack } from '../project/projectController';
+import { toHex } from './hex';
+import { phraseSlot, phrasesOfPlan, savedPhrase, type PlayPlan, type TrackPlace } from '../tracker/songGrid';
+import { ChainScreen, SongScreen } from '../tracker/SongScreens';
 import { PhraseTableEditor, type EditorProps } from '../tracker/PhraseTableEditor';
-import { SongArrangementView } from '../tracker/SongArrangementView';
 import { chromaticNote } from '../sampler/chromatic';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { rangeFromPercent } from '../sampler/sampleRange';
@@ -61,12 +63,10 @@ const MIN_BPM = CLOCK_BPM.min;
 const MAX_BPM = CLOCK_BPM.max;
 const clampBpm = (value: number): number => Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(value * 10) / 10));
 
-function collectPatternPadIds(pattern: Pattern): string[] {
+function collectPadIds(phrases: readonly PhraseTrack[]): string[] {
   const padIds = new Set<string>();
-  for (const track of pattern.tracks) {
-    for (let stepIndex = 0; stepIndex < pattern.length; stepIndex++) {
-      const step = track.steps[stepIndex];
-      if (!step) continue;
+  for (const { steps } of phrases) {
+    for (const step of steps) {
       const primaryPadId = instrumentIdToPadId(step.instrumentId);
       if (primaryPadId) padIds.add(primaryPadId);
       for (const event of step.events ?? []) {
@@ -118,8 +118,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [velFixed, setVelFixed] = useState<number>(() => fixedVelocity());
   /** A recorded position snapped to REC QUANT (hits and let-go OFFs; live erase stays raw). */
   const quantized = useCallback(<T extends RecordedPosition>(position: T): T => {
-    const { subTickOffset, rowUnits, gridStep, near } = position;
-    return { ...position, ...quantizeOnRows(subTickOffset, gridStep, near, recQuantRef.current, rowUnits) };
+    const { subTickOffset, rowUnits, gridStep, near, nearPhrases } = position;
+    // In a chain the row it snaps to can be in the phrase before or after.
+    const snapped = quantizeOnRows(subTickOffset, gridStep, near.map((_, index) => index), recQuantRef.current, rowUnits);
+    return { ...position, ...snapped, step: near[snapped.step], ...(nearPhrases ? phraseSlot(nearPhrases[snapped.step]) : {}) };
   }, []);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [metronomeVolume, setMetronomeVolume] = useState(0.15);
@@ -138,7 +140,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [pausedPadTarget, setPausedPadTarget] = useState<PausedPadTargetState>(() => createInitialPausedPadTargetState());
   const [liveEraseState, setLiveEraseState] = useState<LivePadEraseState>(() => createInitialLivePadEraseState('A'));
   const [transportMessage, setTransportMessage] = useState('');
-  const [queuedPatternIndex, setQueuedPatternIndex] = useState<number | null>(null);
   const [projectRevision, refreshProject] = useState(0);
   const [bundleStatus, setBundleStatus] = useState('');
   const [bundleBusy, setBundleBusy] = useState(false);
@@ -147,7 +148,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   const [bpmDraft, setBpmDraft] = useState(() => String(currentBpm));
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const startGeneration = useRef(0);
-  const queueGeneration = useRef(0);
   const tapTempoRef = useRef<{ times: Float64Array; count: number; next: number } | null>(null);
   if (tapTempoRef.current === null) tapTempoRef.current = { times: new Float64Array(8), count: 0, next: 0 };
   const recordingRef = useRef(false);
@@ -228,9 +228,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
 
 
   const handleClearSelectedPad = useCallback((padId: string) => {
-    const patternIndex = projectController.getState().settings.activePatternIndex;
     // Clearing steps also resets the envelope; the engine reads it from the instrument (Stage 4.1c).
-    const cleared = projectController.clearPadSteps(patternIndex, padId);
+    const cleared = projectController.clearPadHere(padId);
     if (cleared === 0) projectController.resetPadAdsr(padId, 'pad-cleared');
   }, []);
 
@@ -239,10 +238,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
   }, [currentBpm]);
 
   const buildTriggeredInstSteps = useCallback((maxStep: number): TriggeredInstStep[] => {
-    const state = projectController.getState();
-    const pattern = state.tracker.patterns[state.settings.activePatternIndex];
-    const trackIndex = projectController.getSelectedTrackIndex();
-    const steps = pattern?.tracks[trackIndex]?.steps ?? [];
+    const number = trackerEngine.heardPlaces()[projectController.getSelectedTrackIndex()]?.phrase ?? projectController.getViewedPhrase()?.number;
+    const steps = (number && savedPhrase(projectController.getState().tracker, number)?.track.steps) || [];
     const limit = Math.min(steps.length, Math.max(0, maxStep + 1));
     const items: TriggeredInstStep[] = [];
     for (let i = 0; i < limit; i++) {
@@ -259,10 +256,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
 
   const stopTransport = useCallback(() => {
     startGeneration.current++;
-    queueGeneration.current++;
     trackerEngine.stop();
     clearPausedPadTarget();
-    setQueuedPatternIndex(null);
     padBank.stopGatedVoices();
     setStarting(false);
     setPlaying(false);
@@ -445,19 +440,14 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       .forEach((volume, index) => audioEngine.setTrackVolume(index, volume));
     trackerBridge.setPadSettingsProvider(padBank.getPadSettings);
     trackerEngine.setCallbacks(setPlayhead, (reason) => {
-      queueGeneration.current++;
       clearPausedPadTarget();
-      setQueuedPatternIndex(null);
       setPlaying(false);
       setPaused(false);
       setPlayhead(0);
       setDisplaySubtick(0);
       setTransportCursorVisible(true);
       if (reason) setTransportMessage(reason);
-    }, (index) => {
-      projectController.setActivePattern(index);
-      setQueuedPatternIndex((queued) => (queued === index ? null : queued));
-    }, (_step, nextSubtick) => setDisplaySubtick(nextSubtick));
+    }, undefined, (_step, nextSubtick) => setDisplaySubtick(nextSubtick));
     const unsubscribe = projectController.subscribe(() => {
       setLiveEraseState(projectController.getLiveEraseState());
       refreshProject((value) => value + 1);
@@ -472,7 +462,8 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     };
   }, [clearPausedPadTarget, padBank.getPadSettings]);
 
-  const startTransport = useCallback(() => {
+  /** PLAY plays what is on screen (M8): the song from the row of the >, or the chain or phrase shown, round and round. */
+  const startTransport = useCallback((mode: PlayPlan['mode'] = 'song') => {
     if (starting) {
       startGeneration.current++;
       trackerEngine.stop();
@@ -498,13 +489,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
           clearPausedPadTarget();
           await audioEngine.initialize();
           const state = projectController.getState();
-          const pattern = state.tracker.patterns[state.settings.activePatternIndex];
-          if (!pattern) throw new Error('Active phrase is unavailable.');
-          // An empty pad stays silent and is named on the LCD; the rest of the phrase plays (owner 2026-12-25).
-          const empty = await padBank.preparePads(collectPatternPadIds(pattern));
+          const view = projectController.getView();
+          const plan: PlayPlan = { mode, ...view, chainRow: projectController.getViewedPhrase()?.chainRow ?? 0 };
+          const phrases = phrasesOfPlan(state.tracker, plan);
+          if (phrases.length === 0) throw new Error(mode === 'song' ? `SONG ROW ${toHex(view.row)} IS EMPTY` : `T${view.track + 1} HAS NOTHING TO PLAY ON SONG ROW ${toHex(view.row)}`);
+          // An empty pad stays silent and is named on the LCD; the rest plays (owner 2026-12-25).
+          const empty = await padBank.preparePads(collectPadIds(phrases.flatMap((number) => savedPhrase(state.tracker, number)?.track ?? [])));
           if (generation !== startGeneration.current) return;
           if (empty.length > 0) setTransportMessage(emptyPadsMessage(empty));
-          await trackerEngine.start(state.settings.bpm, armed && countInEnabled);
+          await trackerEngine.start(state.settings.bpm, armed && countInEnabled, plan);
         }
         if (generation !== startGeneration.current) return;
         clearPausedPadTarget();
@@ -565,27 +558,6 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     trackerEngine.setMetronome(enabled, volume);
   }, [metronomeVolume]);
 
-  const selectPattern = useCallback((index: number) => {
-    const request = ++queueGeneration.current;
-    if (starting) { setTransportMessage('Wait for playback to start before cueing a phrase.'); return; }
-    if (!playing) { projectController.setActivePattern(index); setQueuedPatternIndex(null); return; }
-    const pattern = projectController.getState().tracker.patterns[index];
-    if (!pattern) { setTransportMessage('Phrase is unavailable.'); return; }
-    trackerEngine.queuePattern(null);
-    setQueuedPatternIndex(index);
-    setTransportMessage('PREPARING QUEUED PHRASE');
-    void padBank.preparePads(collectPatternPadIds(pattern)).then((empty) => {
-      if (request !== queueGeneration.current) return;
-      const queued = trackerEngine.queuePattern(index);
-      setTransportMessage(emptyPadsMessage(empty));
-      if (!queued) setQueuedPatternIndex(null);
-    }).catch((error: unknown) => {
-      if (request !== queueGeneration.current) return;
-      setQueuedPatternIndex(null);
-      setTransportMessage(error instanceof Error ? error.message : 'Could not cue phrase.');
-    });
-  }, [padBank.preparePads, playing, starting]);
-
   const triggerPad = useCallback((padId: string, _onTriggered?: (time: number) => number | void, semitoneOffset = 0, pointerTime?: number, sliceIndex?: number, playThrough = false) => {
     // Step 6: the recorded VOL is this press's velocity, read now while the touch is live.
     const hitVelocity = currentHitVelocity();
@@ -612,21 +584,22 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         return () => { setLiveEraseState(projectController.setLiveErasePadHold(false)); };
       }
       const state = projectController.getState();
-      const patternIndex = state.settings.activePatternIndex;
-      if (state.tracker.patterns[patternIndex]) {
+      {
         const trackIndex = projectController.recordTrackForPad(padId);
         const heardPos = trackerEngine.recordPositionHeard(captureTime ?? context?.currentTime ?? 0, context ? recordOffsetSeconds(context) : 0, trackIndex);
         // Erase on the same grid the hits were recorded on (REC QUANT, step 5b).
         const pos = heardPos ? quantized(heardPos) : null;
+        // Stopped: the phrase on screen for its track.
+        const at = pos ? { patternIndex: pos.patternIndex, slot: pos.slot ?? trackIndex } : projectController.getViewedPhrase(trackIndex);
         const stepIdx = pos ? pos.step : playhead >= 0 ? playhead : 0;
-        const didErase = projectController.erasePadAtStep(patternIndex, stepIdx, padId, undefined, trackIndex);
+        const didErase = at !== null && state.tracker.patterns[at.patternIndex] !== undefined && projectController.erasePadAtStep(at.patternIndex, stepIdx, padId, undefined, at.slot);
         setLiveEraseState(projectController.getLiveEraseState());
         if (didErase) setTransportMessage(`ERASED ${padId} AT STEP ${stepIdx + 1}`);
       }
       return () => { setLiveEraseState(projectController.setLiveErasePadHold(false)); };
     }
 
-    let captured: { patternIndex: number; track: number; instrumentId: number; generation: number } | null = null;
+    let captured: { track: number; instrumentId: number; generation: number } | null = null;
     // GATE and LEGATO holds record their let-go as an OFF (Stage 4.7b).
     const heldMode = padBank.getPadSettings(padId)?.triggerMode;
     const gated = heldMode === 'gate' || heldMode === 'legato';
@@ -636,7 +609,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       // Placed where it was heard (step 5a: this device's recording offset).
       const heardOn = (track: number) => trackerEngine.recordPositionHeard(captureTime ?? time, context ? recordOffsetSeconds(context) : 0, track);
       const heard = heardOn(projectController.recordTrackForPad(padId));
-      if (!heard) return;
+      if (!heard) {
+        if (trackerEngine.isPlaying() && !trackerEngine.isCountingIn()) setTransportMessage(`T${projectController.recordTrackForPad(padId) + 1} HAS NO PHRASE PLAYING: ${padId} NOT RECORDED`);
+        return;
+      }
       let position = quantized(heard);
       const instrumentId = padIdToInstrumentId(padId);
       if (instrumentId === null) return;
@@ -653,8 +629,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       const homeTrack = projectController.recordTrackForPad(padId);
       // Same pad: replaces near its own MTT (same grid point, or ±06 raw), stacks further apart.
       const replaceWithin = replaceWindowFor(recQuantRef.current, projectController.getState().settings.halfTime);
+      /** The phrase a track's hit goes into. */
+      const slotOf = (track: number) => position.slot ?? track;
       const roomOn = (track: number) =>
-        projectController.hasStackRoom(position.patternIndex, position.step, track, instrumentId, position.subTickOffset, replaceWithin);
+        projectController.hasStackRoom(position.patternIndex, position.step, slotOf(track), instrumentId, position.subTickOffset, replaceWithin);
       let recordTrack = homeTrack;
       if (!roomOn(homeTrack)) {
         const partner = projectController.spillTrackFor(homeTrack);
@@ -662,7 +640,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         // The same moment, on the row the partner plays: it may loop at another length (LOOP).
         const beside = heardOn(partner);
         if (beside) position = quantized(beside);
-        if (!roomOn(partner)) {
+        if (!beside || !roomOn(partner)) {
           position = home;
           setTransportMessage(`⚠️ STEP FULL: T${homeTrack + 1} and T${partner + 1} already hold 2 hits on step ${position.step.toString(16).toUpperCase().padStart(2, '0')}. Not recorded.`);
           return;
@@ -670,7 +648,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         recordTrack = partner;
       }
       const spilled = recordTrack !== homeTrack;
-      const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[recordTrack]?.steps[position.step];
+      const target = projectController.getState().tracker.patterns[position.patternIndex]?.tracks[slotOf(recordTrack)]?.steps[position.step];
       const capture = resolvedSlice === undefined ? undefined : liveSliceCapture(
         resolvedSlice,
         Boolean(projectController.getState().sampler.pads[padId]?.sliceNotes),
@@ -716,15 +694,15 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         setTransportMessage(`Pad ${typedPad} is unavailable — existing note preserved; hit not recorded.`);
         return;
       }
-      const track = projectController.isPadPolyphonic(padId)
-        ? (projectController.recordPadHit(position.patternIndex, position.step, recordTrack, recordedEvent, seed, replaceWithin) ?? recordTrack)
-        : projectController.recordLiveHit(position.patternIndex, position.step, recordTrack, {
+      const track = recordTrack;
+      if (projectController.isPadPolyphonic(padId)) projectController.recordPadHit(position.patternIndex, position.step, slotOf(track), recordedEvent, seed, replaceWithin);
+      else projectController.recordLiveHit(position.patternIndex, position.step, slotOf(track), {
             note: recordedEvent.note, instrumentId, subTickOffset: position.subTickOffset, velocity: recordedEvent.velocity,
             ...(recordedEvent.sliceIndex === undefined ? {} : { sliceIndex: recordedEvent.sliceIndex }),
           }, recordedEvent, seed, replaceWithin);
       if (track !== projectController.getSelectedTrackIndex() || spilled) markTakeTrack(track);
       setTransportMessage(spilled ? `⚠️ SPILL: ${padId} → T${track + 1} (T${homeTrack + 1} step full).` : '');
-      if (gated) captured = { patternIndex: position.patternIndex, track, instrumentId, generation: startGeneration.current };
+      if (gated) captured = { track, instrumentId, generation: startGeneration.current };
       return track;
     }, semitoneOffset, pointerTime, sliceIndex, playThrough);
     return (releasePointerTime?: number) => {
@@ -735,9 +713,9 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         ? currentContext.currentTime + (releasePointerTime - performance.now()) / 1000 : currentContext?.currentTime;
       if (time === undefined) return;
       const heard = trackerEngine.recordPositionHeard(time, currentContext ? recordOffsetSeconds(currentContext) : 0, captured.track);
-      if (!heard || heard.patternIndex !== captured.patternIndex) return;
+      if (!heard) return;
       const position = quantized(heard);
-      projectController.recordRelease(captured.patternIndex, position.step, captured.track, captured.instrumentId, position.subTickOffset);
+      projectController.recordRelease(position.patternIndex, position.step, position.slot ?? captured.track, captured.instrumentId, position.subTickOffset);
     };
   }, [markTakeTrack, padBank.getPadSettings, padBank.triggerPad, playhead, quantized, resolveActiveBus]);
 
@@ -782,11 +760,11 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
     if (view === 'table') return (
       <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
         transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
-        queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad} onAuditionPad={auditionPad} />
+        linkedPad={linkedPad} onAuditionPad={auditionPad} />
     );
     if (view === 'sampler' && parts) return <SamplerPage padBank={padBank} recorder={recorder} parts={parts} />;
     if (view === 'sampler') return <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />;
-    if (view === 'song') return <SongArrangementView isPlaying={playing} currentStep={visibleStep} />;
+    if (view === 'song') return <SongScreen onOpenChain={() => undefined} />;
     if (view === 'groove') return null;
     return (
       <>
@@ -928,7 +906,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         {currentTab === 'panel' ? (
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
           <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onRevert={handleRevert} onTapTempo={handleTapTempo}
-            playing={playing || starting} onPlayStop={() => (playing || starting ? stopTransport() : startTransport())}
+            playing={playing || starting} onPlayStop={(mode) => (playing || starting ? stopTransport() : startTransport(mode))}
             onOpenGroove={() => setGrooveOpen(true)}
             canUndo={projectController.canUndo()} onUndo={handleUndo}
             eraseHeld={liveEraseState.isEraseHeld} eraseTarget={liveEraseState.isPadHeld ? liveEraseState.targetPadId : null}
@@ -946,23 +924,25 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             audioHint={engineStatus.state === 'running' ? '' : engineStatus.state === 'closed' ? 'AUDIO CLOSED — RELOAD' : 'TAP THE LED FOR AUDIO'}
             displayStatus={<>{engineStatus.state === 'running' && <span>{engineStatus.voices} V</span>}<StorageStatus savedLocally={savedLocally} /></>}
             masterVolume={<MasterVolume />}
-            renderPhrase={(openTool) => (
-              <PhraseTableEditor look="lcd" openTool={openTool} recording={armed && (playing || starting)} onReadyPads={readyPads} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
+            renderSong={(onOpenChain) => <SongScreen onOpenChain={onOpenChain} />}
+            renderChain={(onOpenPhrase) => <ChainScreen onOpenPhrase={onOpenPhrase} />}
+            renderPhrase={(openTool, place) => (
+              <PhraseTableEditor look="lcd" place={place} openTool={openTool} recording={armed && (playing || starting)} onReadyPads={readyPads} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
-                queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+                linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             )}
             renderPhraseFull={(openTool) => (
               <PhraseTableEditor look="lcd-full" openTool={openTool} recording={armed && (playing || starting)} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
                 transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
-                queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+                linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} onReadyPads={readyPads} />
             )} />
         ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
               transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
-              queuedPatternIndex={queuedPatternIndex} onSelectPattern={selectPattern} linkedPad={linkedPad}
+              linkedPad={linkedPad}
               recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
           </div>
@@ -985,7 +965,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
                 }}>{audioError ? 'AUDIO BLOCKED — TAP TO RETRY' : engineStatus.state === 'idle' ? 'TAP TO START AUDIO' : 'AUDIO PAUSED — TAP TO RESUME'}</button>}
           </span>
           <span>VOICES: <strong className="text-zinc-200">{engineStatus.voices}</strong></span>
-          <button type="button" aria-pressed={playing || paused} onClick={startTransport} className="transport-control text-cyan-300">{starting ? 'CANCEL' : paused ? 'RESUME' : playing ? 'PLAYING' : 'PLAY'}</button>
+          <button type="button" aria-pressed={playing || paused} onClick={() => startTransport()} className="transport-control text-cyan-300">{starting ? 'CANCEL' : paused ? 'RESUME' : playing ? 'PLAYING' : 'PLAY'}</button>
           <button type="button" aria-pressed={paused} disabled={!playing} onClick={pauseTransport} className="transport-control text-amber-300">PAUSE</button>
           <button type="button" onClick={stopTransport} className="transport-control text-rose-300">STOP</button>
           <button type="button" aria-pressed={armed} onClick={() => setArmed(!armed)} className={`transport-control ${armed ? 'text-rose-300' : 'text-zinc-400'}`}>{armed ? 'PHRASE REC ARMED' : 'PHRASE REC'}</button>
@@ -1112,18 +1092,20 @@ function LiveEraseSweep({ playing, playhead, liveEraseState, onErased }: {
       lastSweepKeyRef.current = null;
       return;
     }
-    const patternIndex = projectController.getState().settings.activePatternIndex;
     const padId = liveEraseState.targetPadId;
     const trackIndex = projectController.recordTrackForPad(padId);
-    // The step its track is on: a looping track (LOOP) is not where the phrase is.
+    // The phrase and step its track is on.
+    const heard = trackerEngine.heardPlaces()[trackIndex];
+    if (!heard) return;
+    const { patternIndex, slot } = phraseSlot(heard.phrase);
     const step = trackerEngine.heardRow(trackIndex) ?? playhead;
-    const sweepKey = `${patternIndex}:${trackIndex}:${step}:${subtick}:${padId}`;
+    const sweepKey = `${heard.phrase}:${trackIndex}:${step}:${subtick}:${padId}`;
     if (lastSweepKeyRef.current === sweepKey) return;
     lastSweepKeyRef.current = sweepKey;
 
-    const didErase = projectController.erasePadAtStep(patternIndex, step, padId, subtick, trackIndex);
+    const didErase = projectController.erasePadAtStep(patternIndex, step, padId, subtick, slot);
     if (!didErase) {
-      projectController.erasePadAtStep(patternIndex, step, padId, undefined, trackIndex);
+      projectController.erasePadAtStep(patternIndex, step, padId, undefined, slot);
     }
     onErased(projectController.getLiveEraseState());
   }, [liveEraseState, onErased, playhead, playing, subtick]);

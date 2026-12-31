@@ -38,8 +38,17 @@ const pocket = ts.transpileModule(
 ).outputText.replace("'./timingGrid'", `'${GRID_URL}'`);
 export const POCKET_URL = `data:text/javascript;base64,${Buffer.from(pocket).toString('base64')}`;
 
+// Song and chains (2026-12-30): no imports of its own but types.
+const songGrid = ts.transpileModule(
+  readFileSync(new URL('../../src/tracker/songGrid.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText;
+export const SONG_GRID_URL = `data:text/javascript;base64,${Buffer.from(songGrid).toString('base64')}`;
+
 export function withGrid(compiled) {
   return compiled
+    .replace("'../tracker/songGrid'", `'${SONG_GRID_URL}'`)
+    .replace("'./songGrid'", `'${SONG_GRID_URL}'`)
     .replace("'../tracker/pocket'", `'${POCKET_URL}'`)
     .replace("'./pocket'", `'${POCKET_URL}'`)
     .replace("'../fx/echoTimes'", `'${ECHO_TIMES_URL}'`)

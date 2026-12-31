@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type PadBankApi, type PadSlot } from './usePadBank';
 import type { BankId } from '../project/projectController';
 import type { PadPlayMode } from './chromatic';
+import { phraseSlot } from '../tracker/songGrid';
+import { trackerEngine } from '../tracker/trackerEngine';
 import { projectController } from '../project/projectController';
 import { padIdToInstrumentId } from './padIds';
 import { isPadSoloedOut, latchOrHold, padIsOn, withPad, type MuteKind } from '../audio/performanceMutes';
@@ -55,7 +57,6 @@ export interface PadBankManagerProps {
   onToggleEraseHold?: (held: boolean, targetPadId?: string | null) => void;
   isTransportPlaying?: boolean;
   isRecording?: boolean;
-  activePatternIndex?: number;
   activeStepIndex?: number;
   activeSubtickIndex?: number;
   /** 'panel': only the 4x4 pads in the main panel's v5 look (CSS step 2e, 2026-12-20), MPC order (1 bottom-left). */
@@ -78,7 +79,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
   sliceNotes = false, setSliceNotes, slicePage = 0, setSlicePage,
   padLinks = {}, multiActive = false, multiPadIds = [], setMultiActive, onToggleMulti,
   isEraseHeld = false, onToggleEraseHold, isTransportPlaying = false, isRecording = false,
-  activePatternIndex, activeStepIndex, activeSubtickIndex, look = 'workspace',
+  activeStepIndex, activeSubtickIndex, look = 'workspace',
 }) => {
   const [deleteMode, setDeleteMode] = useState(false);
   // Step 8: MPC Pad Mute-style modes. While MUTE or SOLO is on, pads mute / solo instead of playing
@@ -231,11 +232,10 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
       setStatusMessage(`CLEARED ${targetPadId} & RESET AHDSR`);
       return;
     }
-    const patternIndex = activePatternIndex ?? projectController.getState().settings.activePatternIndex;
-    const cleared = projectController.clearPadSteps(patternIndex, targetPadId);
+    const cleared = projectController.clearPadHere(targetPadId);
     projectController.resetPadAdsr(targetPadId, 'pad-cleared');
     setStatusMessage(`CLEARED ${cleared} ON ${targetPadId} & RESET AHDSR`);
-  }, [activePatternIndex, bankPadIds, onClearPad, selectedPadId]);
+  }, [bankPadIds, onClearPad, selectedPadId]);
 
   const handlePadPress = useCallback((padId: string, padIndex: number) => {
     if (deleteMode) return toggleDeleteSelection(padId);
@@ -261,8 +261,6 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     const semitoneOffset = effectivePlayMode === 'CHROMATIC_16' ? chromaticRootOffset + (padIndex - 1) : 0;
 
     if (effectiveEraseHeld) {
-      const state = projectController.getState();
-      const patternIndex = activePatternIndex ?? state.settings.activePatternIndex;
       const eraseState = projectController.setLiveEraseHold(true, padId);
       const recordingActive = isRecording || eraseState.isRecording;
       if (recordingActive && eraseState.activeBus === 'MST') {
@@ -270,7 +268,10 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
         return;
       }
       if (isTransportPlaying && typeof activeStepIndex === 'number' && activeStepIndex >= 0) {
-        const erased = projectController.erasePadAtStep(patternIndex, activeStepIndex, padId, activeSubtickIndex);
+        const track = projectController.recordTrackForPad(padId);
+        const playing = trackerEngine.heardPlaces()[track];
+        const at = playing ? phraseSlot(playing.phrase) : projectController.getViewedPhrase(track);
+        const erased = at !== null && projectController.erasePadAtStep(at.patternIndex, activeStepIndex, padId, activeSubtickIndex, at.slot);
         const subtickLabel = typeof activeSubtickIndex === 'number' && activeSubtickIndex >= 0 ? ` SUB ${activeSubtickIndex + 1}` : '';
         setStatusMessage(
           erased
@@ -302,7 +303,7 @@ export const PadBankManager: React.FC<PadBankManagerProps> = ({
     if (canPlayActivePadSlices && sliceIfPresent(resolvedSliceIndex, activeSliceCount) === null) return undefined;
     return triggerPad(targetPadId, undefined, semitoneOffset, undefined, resolvedSliceIndex, false);
   }, [
-    activePatternIndex, activeStepIndex, activeSubtickIndex, chromaticRootOffset, copySourcePadId,
+    activeStepIndex, activeSubtickIndex, chromaticRootOffset, copySourcePadId,
     deleteMode, effectiveEraseHeld, effectivePlayMode, isRecording, isTransportPlaying, linkSourcePadId, multiActive, onToggleMulti,
     selectedPadId, selectedSlot?.buffer, selectedSlot?.sliceMarkers, sliActive, sliceNotes, slicePage,
     toggleCopyTarget, toggleDeleteSelection, triggerPad,

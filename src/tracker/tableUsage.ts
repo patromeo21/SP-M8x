@@ -11,11 +11,12 @@ import { toHex } from '../components/hex';
 import { FREE_TABLE_BASE, freeTableNumber } from '../project/instruments';
 import type { ProjectState } from '../project/projectController';
 import { instrumentIdToPadId } from '../sampler/padIds';
+import { phraseNumber } from './songGrid';
 
 export interface TableUsers {
   /** Pads that play this table as their sound table (owner first). */
   pads: string[];
-  /** Phrase steps that call it, as "P1 T1 S05 TBX". */
+  /** Phrase steps that call it, as "P09 S05 TBX" (phrase 09); without a song, by block and track. */
   steps: string[];
 }
 
@@ -27,7 +28,7 @@ function stepRefs(state: UsageState, matches: (step: { tbl?: number | null; tabl
     pattern.tracks.forEach((track, trackIndex) => {
       track.steps.slice(0, pattern.length).forEach((step, stepIndex) => {
         const how = matches(step);
-        if (how) refs.push(`P${patternIndex + 1} T${trackIndex + 1} S${toHex(stepIndex)} ${how}`);
+        if (how) refs.push(`${state.tracker.song ? `P${toHex(phraseNumber(patternIndex, trackIndex))}` : `P${patternIndex + 1} T${trackIndex + 1}`} S${toHex(stepIndex)} ${how}`);
       });
     });
   });

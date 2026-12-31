@@ -87,12 +87,13 @@ export function MenuFrame(props: MenuFrameProps) {
   const ownParts = props.list !== false && props.page === 'sampler';
   const padsUp = !ownParts && (padsShown || props.needPads);
   const soundUp = !ownParts && props.soundOpen;
+  const path = (props.title ?? '').split(' › ');
   let n = 0;
   return (
     <div className="menu open" role="dialog" aria-label={props.title ?? `Menu: ${NAMES[props.page]}`}>
       <header className="mbar">
         {props.title
-          ? <span className="crumb">{props.title.split(' › ')[0]} › <span>{props.title.split(' › ')[1] ?? ''}</span></span>
+          ? <span className="crumb">{path.slice(0, -1).map((part) => `${part} › `)}{path.length > 1 ? <span>{path.at(-1)}</span> : props.title}</span>
           : <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>}
         {props.onMenu && <button type="button" className="btn" onClick={props.onMenu}>MENU</button>}
         {mixKey && <button type="button" className={`btn icy ${mixShown ? 'active' : ''}`} aria-pressed={mixShown} aria-label="Quick mix: track levels and mutes" onClick={() => setMixShown((shown) => !shown)}>MIX</button>}

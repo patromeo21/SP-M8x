@@ -285,3 +285,29 @@
 .fx-panel .phr-full .phr-title > * { flex: none; }
 .fx-panel .phr-full .phr-title > .phr-sound { flex: 0 1 auto; overflow: hidden; }
 .fx-panel .phr-full .phr-sound em { overflow: hidden; text-overflow: clip; }
+
+/* ===== SONG and CHAIN (step 2, owner 2026-12-30, from the approved mock-up) ===== */
+.fx-panel .phr-lcd .song-number { font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-text); }
+.fx-panel .phr-lcd .song-row-number { display: flex; align-items: center; color: var(--ph-step); touch-action: pan-y; }
+.fx-panel .phr-lcd .song-row-number.is-beat { color: var(--ph-text); }
+.fx-panel .phr-full .is-song :is(.phrase-grid-header, .phrase-row) { display: grid; grid-template-columns: 52px repeat(8, minmax(0, 1fr)) !important; column-gap: 6px !important; align-items: center; }
+.fx-panel .phr-full .is-chain :is(.phrase-grid-header, .phrase-row) { display: grid; grid-template-columns: 52px 150px 150px minmax(0, 1fr) !important; column-gap: 6px !important; align-items: center; }
+.fx-panel .phr-lcd :is(.is-song, .is-chain) .phrase-grid-header > span:not(:first-child) { padding-left: 16px; }
+.fx-panel .phr-lcd .is-song .phrase-grid-header > :nth-child(6) { font-size: inherit; }
+.fx-panel .phr-lcd .is-song .phrase-grid-header > :nth-child(6)::before { content: none; }
+.fx-panel .phr-lcd .phrase-row > .song-cell { position: relative; display: flex; align-items: center; justify-content: flex-start; min-width: 0; height: 100%; padding: 0 0 0 16px; border: 0; border-radius: 0; background: transparent; color: var(--ph-text); touch-action: none; cursor: pointer;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.fx-panel .phr-lcd .phrase-row > .song-cell.is-chain { color: var(--ph-inst); }
+.fx-panel .phr-lcd .phrase-row > .song-cell.is-transpose { color: var(--ph-fx1); }
+.fx-panel .phr-lcd .phrase-row > .song-cell.is-off { color: var(--ph-empty); }
+.fx-panel .phr-lcd .phrase-row > .song-cell.is-now { background: var(--ph-inst); color: #050506; }
+.fx-panel .phr-lcd .phrase-row > .song-cell:focus-visible { outline: 1px solid var(--ph-title); outline-offset: -1px; }
+/* The font's own > , as on the phrase screen: PLAY starts the song from its row. */
+.fx-panel .phr-lcd .song-cell.is-cursor::before { content: '\E001'; position: absolute; left: -4px; font-family: 'SPM8x Big Solid', monospace; color: var(--ph-cursor); }
+.fx-panel .phr-lcd .song-cell.is-typing input { width: 60px; height: 80%; padding: 0 4px; border: 0; outline: 1px solid var(--ph-title); background: #15161c; color: var(--ph-text); font: 400 20px/1 'SPM8x Big Beam Small', monospace; -webkit-user-select: text; user-select: text; }
+.fx-panel .phr-lcd .song-empty { margin: auto; padding: 16px; text-align: center; font: 400 10px/1.6 'SPM8x Big Solid', monospace; color: var(--ph-title); }
+.fx-panel .phr-tools button[data-performance-touch] { min-width: 110px; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media (orientation: portrait) {
+  .fx-panel .phr-full :is(.is-song, .is-chain) { --size: 30px; --beam: 'SPM8x Big Beam', monospace; }
+  .fx-panel .phr-lcd .phrase-row > .song-cell.is-length { font: 400 20px/1 'SPM8x Big Beam Small', monospace; }
+}

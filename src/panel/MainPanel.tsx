@@ -22,6 +22,9 @@ import { ImportKey } from './ImportKey';
 import { PhraseOverlay } from './PhraseOverlay';
 import type { PhraseTool } from '../tracker/PhraseTableEditor';
 import { PadBankManager } from '../sampler/PadBankManager';
+import { toHex } from '../components/hex';
+import type { PlayPlan, TrackPlace } from '../tracker/songGrid';
+import { useHeardPlaces } from '../tracker/useHeardPlaces';
 import { useSliPads } from '../sampler/useSliPads';
 import { usePadPerfMode, usePerformanceMutes } from '../components/MuteSolo';
 import type { SamplerParts } from '../sampler/SamplerPage';
@@ -151,7 +154,8 @@ export interface PanelControls {
   onRevert: () => boolean;
   onTapTempo: () => void;
   playing: boolean;
-  onPlayStop: () => void;
+  /** What PLAY plays: the song, or the chain or phrase on screen. */
+  onPlayStop: (mode: PlayPlan['mode']) => void;
   onOpenGroove: () => void;
   canUndo: boolean;
   onUndo: () => void;
@@ -172,7 +176,11 @@ export interface PanelControls {
   /** The existing views shown inside the MENU frame (step 3a). */
   renderMenuPage: (page: MenuPage, parts: SamplerParts) => ReactNode;
   /** The real phrase editor in its LCD look, for the PHRASE overlay (step 3b). */
-  renderPhrase: (openTool: PhraseTool | null) => ReactNode;
+  /** `place` = where the playing track is, while the small phrase follows it. */
+  renderPhrase: (openTool: PhraseTool | null, place: TrackPlace | null) => ReactNode;
+  /** SONG and CHAIN (step 2, owner 2026-12-30). */
+  renderSong: (onOpenChain: () => void) => ReactNode;
+  renderChain: (onOpenPhrase: () => void) => ReactNode;
   /** The full ⤢ phrase view (3c): the real editor in the full LCD look. */
   renderPhraseFull: (openTool: PhraseTool | null) => ReactNode;
   /** Step 4a: the old header strip's controls. */
@@ -216,7 +224,14 @@ export function MainPanel(props: PanelControls) {
   const [menuPage, setMenuPage] = useState<MenuPage | null>(null);
   // PHRASE (step 3b): the small phrase overlay over the LED, bays and strip.
   const [phraseOpen, setPhraseOpen] = useState(false);
-  const [phraseFull, setPhraseFull] = useState(false);
+  /** The full screens (step 2): SONG > CHAIN > PHRASE. EXIT goes back one, to the screen this one was opened from. */
+  const [screen, setScreen] = useState<PlayPlan['mode'] | null>(null);
+  const [phraseFromChain, setPhraseFromChain] = useState(false);
+  const phraseFull = screen === 'phrase';
+  // FOLLOW: the small phrase goes along with what its track plays.
+  const [follow, setFollow] = useState(true);
+  const track = projectController.getSelectedTrackIndex();
+  const heardHere = useHeardPlaces()[track];
   const [firstTool, setFirstTool] = useState<PhraseTool | null>(null);
   // SOUND (step 4e, owner 2026-12-23): the pad's VOL / ENV / FLT / MOD, opened and closed by its key.
   const [soundOpen, setSoundOpen] = useState(false);
@@ -234,11 +249,17 @@ export function MainPanel(props: PanelControls) {
     // Landscape: the phrase leaves the EFFECTS spot free, so the pad's sound opens there beside it.
     if (!portrait) setSoundOpen(open);
   };
-  const openFull = (tool: PhraseTool | null) => { setPhraseOpen(false); setFxHeld(false); setSoundOpen(false); setFirstTool(tool); setPhraseFull(true); };
+  const openFull = (tool: PhraseTool | null) => { setPhraseOpen(false); setFxHeld(false); setSoundOpen(false); setFirstTool(tool); setPhraseFromChain(false); setScreen('phrase'); };
+  const openScreen = (next: 'song' | 'chain') => { setPhraseOpen(false); setFxHeld(false); setSoundOpen(false); setMenuPage(null); setScreen(next); };
+  const exitScreen = () => {
+    setMenuPage(null);
+    setScreen(menuPage || !screen || screen === 'song' ? null : screen === 'chain' ? 'song' : phraseFromChain ? 'chain' : null);
+  };
   const lastMenuPage = useRef<MenuPage>('table');
   const openMenu = (page: MenuPage) => {
     // GROOVE keeps its own window for now (its MENU page comes with step 5).
     if (page === 'groove') { props.onOpenGroove(); return; }
+    if (page === 'song') { openScreen('song'); return; }
     lastMenuPage.current = page;
     setMenuPage(page);
   };
@@ -325,7 +346,7 @@ export function MainPanel(props: PanelControls) {
   };
   const toggleMulti = (padId: string) => setMulti((list) => (list ? (list.includes(padId) ? list.filter((id) => id !== padId) : [...list, padId]) : list));
   const holdTimer = useRef<number | null>(null);
-  const patternIndex = projectController.getState().settings.activePatternIndex;
+  const phraseShown = (follow || !phraseOpen ? heardHere?.phrase : undefined) ?? projectController.getViewedPhrase()?.number;
   const pad = padBank.selectedPad;
   const padSli = Boolean(projectController.getState().sampler.pads[pad.id]?.sliActive);
 
@@ -464,12 +485,12 @@ export function MainPanel(props: PanelControls) {
       } : undefined} />
   );
 
-  const goToPage = (page: MenuPage) => { setPhraseFull(false); openMenu(page); };
+  const goToPage = (page: MenuPage) => { if (page !== 'groove') setScreen(null); openMenu(page); };
   const onSampler = menuPage === 'sampler';
   const targets = multi && multi.length > 0 ? multi : [pad.id];
   const clearHits = () => {
-    const cleared = projectController.clearPadSteps(patternIndex, pad.id);
-    say(cleared > 0 ? `CLR ${cleared}` : 'NO HITS', cleared > 0 ? `${pad.id}: ${cleared} HIT${cleared > 1 ? 'S' : ''} CLEARED, ENVELOPE RESET` : `${pad.id} HAS NO HITS IN THIS PHRASE`);
+    const cleared = projectController.clearPadHere(pad.id);
+    say(cleared > 0 ? `CLR ${cleared}` : 'NO HITS', cleared > 0 ? `${pad.id}: ${cleared} HIT${cleared > 1 ? 'S' : ''} CLEARED, ENVELOPE RESET` : `${pad.id} HAS NO HITS IN THESE PHRASES`);
   };
   const crop = () => {
     if (!hasTrim(pad)) { say('NO TRIM', 'MOVE S OR E FIRST, ON SAMPLER'); return; }
@@ -492,7 +513,7 @@ export function MainPanel(props: PanelControls) {
     eraseHeld: props.eraseHeld, deleting: deletePicking ? deletePicked.length : null, note: toolNote,
   };
   // LINK and MULTI live in SOUND, so they end when it closes.
-  const soundShown = onSampler || (menuPage || phraseFull ? menuSound : soundOpen);
+  const soundShown = onSampler || (menuPage || screen ? menuSound : soundOpen);
   useEffect(() => { if (!soundShown) { setLinkFrom(null); setMulti(null); } }, [soundShown]);
   const picking = copyFrom !== null || linkFrom !== null || multi !== null || deletePicking;
   const soundBay = (
@@ -501,7 +522,7 @@ export function MainPanel(props: PanelControls) {
   );
   const soundAtFx = soundOpen && phraseOpen && !portrait;
   // Opening or closing the phrase puts EFFECTS away, so the key starts over too.
-  const fxKey = <HoldLatchKey key={`${phraseOpen} ${phraseFull}`} label="HOLD · FX" name="Effects" shown={fxHeld} onShow={setFxHeld} />;
+  const fxKey = <HoldLatchKey key={`${phraseOpen} ${screen}`} label="HOLD · FX" name="Effects" shown={fxHeld} onShow={setFxHeld} />;
 
   const moreKey = (
     <button type="button" className={`btn more-key ${props.moreOpen ? 'active' : ''}`} aria-expanded={props.moreOpen} onClick={props.onMore}>⋯ MORE</button>
@@ -517,7 +538,7 @@ export function MainPanel(props: PanelControls) {
         <div className={`chassis ${portrait ? 'is-portrait' : ''} ${phraseOpen ? 'phrase-on' : ''} ${fxHeld ? 'fx-held' : ''}`}
           style={{ transform: `scale(${scale})`, ['--fit' as string]: scale, ...(portrait ? { width: PORTRAIT_W, height: PORTRAIT_H } : {}) }}>
           {phraseOpen && (
-            <PhraseOverlay body={props.renderPhrase(smallTool)} portrait={portrait} tool={smallTool} onTool={(tool) => setSmallTool((open) => (open === tool ? null : tool))}
+            <PhraseOverlay body={props.renderPhrase(smallTool, follow && !smallTool ? heardHere : null)} follow={follow} onFollow={setFollow} portrait={portrait} tool={smallTool} onTool={(tool) => setSmallTool((open) => (open === tool ? null : tool))}
               onGroove={props.onOpenGroove} onClose={togglePhrase} onExpand={() => openFull(smallTool)} />
           )}
           <div className="screw tl" /><div className="screw tr" /><div className="screw bl" /><div className="screw br" />
@@ -527,7 +548,7 @@ export function MainPanel(props: PanelControls) {
               <div className="bay-title"><span>DISPLAY</span><span className="lcd-status">{props.displayStatus}</span></div>
               <div className="lcd-bezel"><div className="lcd-screen">
                 <MainLcd slots={padBank.slots} selectedPadId={padBank.selectedPadId} playing={props.playing} step={props.step} bpm={bpm}
-                  active={!menuPage && !phraseFull} notice={props.notice} audioHint={props.audioHint} takeKeys={props.takeKeys} />
+                  active={!menuPage && !screen} notice={props.notice} audioHint={props.audioHint} takeKeys={props.takeKeys} />
               </div></div>
               <div className="q-row"><div className="lcd-master">{props.masterVolume}</div><div className="q-btns">{slots(3, 'qb')}<button type="button" className={`btn ${menuPage ? 'active' : ''}`} onClick={() => openMenu(lastMenuPage.current)}>MENU</button></div></div>
             </div>
@@ -564,11 +585,10 @@ export function MainPanel(props: PanelControls) {
             <div className="top-right">
               <div className="brand-row"><span className="brand-main">SP-M8x</span>{!portrait && moreKey}</div>
               <div className="bay">
-                <div className="bay-title"><span>SEQUENCER</span><span>PHRASE {String(patternIndex + 1).padStart(2, '0')}</span></div>
+                <div className="bay-title"><span>SEQUENCER</span><span>{phraseShown ? `T${track + 1} · PHRASE ${toHex(phraseShown)}` : `T${track + 1} · NO PHRASE`}</span></div>
                 <div className="g3">
                   <button type="button" className="btn icy" aria-label="Full phrase view" onClick={() => openFull(null)}>PHRASE</button>
-                  {/* LENGTH's place: phrases are 16 steps now (owner 2026-12-30). */}
-                  <span aria-hidden="true" />
+                  <button type="button" className="btn icy" aria-label="Song" onClick={() => openScreen('song')}>SONG</button>
                   <button type="button" className="btn" onClick={props.onOpenGroove}>GROOVE</button>
                 </div>
               </div>
@@ -615,7 +635,7 @@ export function MainPanel(props: PanelControls) {
                   <button type="button" className={`btn ${props.countIn ? 'active' : ''}`} aria-pressed={props.countIn} onClick={props.onCountIn}>COUNT IN</button>
                   <button type="button" className={`btn ${props.click ? 'active' : ''}`} aria-pressed={props.click} onClick={props.onClickToggle}>CLICK</button>
                   {portrait && fxKey}
-                  <button type="button" className={`btn green play ${props.playing ? 'active' : ''}`} aria-pressed={props.playing} onClick={props.onPlayStop}><PlayMark /> PLAY / STOP</button>
+                  <button type="button" className={`btn green play ${props.playing ? 'active' : ''}`} aria-pressed={props.playing} onClick={() => props.onPlayStop('song')}><PlayMark /> PLAY / STOP</button>
                 </div>
               </div>
             </div>
@@ -651,10 +671,10 @@ export function MainPanel(props: PanelControls) {
           </section>
         </div>
       </div>
-      {(menuPage || phraseFull) && (
+      {(menuPage || screen) && (
         <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={goToPage}
-          onExit={() => { setMenuPage(null); setPhraseFull(false); }}
-          title={menuPage ? undefined : 'PHRASE › FULL'} list={menuPage ? undefined : false} onGroove={menuPage ? undefined : props.onOpenGroove}
+          onExit={exitScreen}
+          title={menuPage ? undefined : screen === 'song' ? 'SONG' : screen === 'chain' ? 'SONG › CHAIN' : phraseFromChain ? 'SONG › CHAIN › PHRASE' : 'PHRASE › FULL'} list={menuPage ? undefined : false} onGroove={menuPage ? undefined : props.onOpenGroove}
           needPads={picking || (menuSound && soundPage === 'PAD')}
           body={menuPage ? props.renderMenuPage(menuPage, {
             sound: soundBay, sliOn: sliShown, onSlice: (slice) => sli.handleTriggerPad(pad.id, undefined, 0, undefined, slice, false),
@@ -669,8 +689,10 @@ export function MainPanel(props: PanelControls) {
                 {padGrid}
               </>
             ),
-          }) : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(firstTool)}</div>}
-          ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : halfFeel ?? 'BPM'} playing={props.playing} onPlayStop={props.onPlayStop}
+          }) : screen === 'song' ? props.renderSong(() => setScreen('chain'))
+            : screen === 'chain' ? props.renderChain(() => { setFirstTool(null); setPhraseFromChain(true); setScreen('phrase'); })
+              : <div className="phr-screen phr-full-screen">{props.renderPhraseFull(firstTool)}</div>}
+          ledValue={message || ledBpm(bpm)} ledLabel={message ? '' : halfFeel ?? 'BPM'} playing={props.playing} onPlayStop={() => props.onPlayStop(menuPage ? 'song' : screen ?? 'song')}
           armed={props.armed} onToggleArm={props.onToggleArm}
           recQuantLabel={quantLabel(props.recQuant)} onRecQuant={nextQuant}
           velLabel={props.velMode === 'zone' ? 'ZONE' : 'FIXED'} onVel={() => props.onVelMode(props.velMode === 'zone' ? 'fixed' : 'zone')}

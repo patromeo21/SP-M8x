@@ -4,19 +4,23 @@
  * for this pass as the engine decides it. It only reads: nothing here is scheduled. Times are engine positions, 1/48
  * of a straight step. The DJFX LOOPER is left out: the lane shows the phrase, not the repeat over it.
  */
-import type { Pattern, TrackerStepItem } from '../project/projectController';
+import type { Pattern, PhraseTrack, TrackerStepItem } from '../project/projectController';
 import type { LaneHit, LaneMarks } from './NudgeLane';
 import { feelOffset, leanPush, leastPull, POCKET_GUARD, pullAt, pullRange, type Pocket } from './pocket';
 import { phraseRows } from './grooves';
 import { clampMttToRow, MTT_PER_TICK, PHRASE_STEPS } from './timingGrid';
+import type { PlayPlan, TrackPlace } from './songGrid';
 import { nthFires } from './variation';
 
 /** A groove clock: its rows in ticks, when its count 0 starts, and the count it plays next. `follows` = the song's groove on the track's own rows. */
-export interface PassClock { id: number; follows: boolean; rows: readonly number[]; origin: number; count: number }
+export interface PassClock { id: number; follows: boolean; /** The phrase's own groove, not a GRV. */ byPhrase?: boolean; rows: readonly number[]; origin: number; count: number }
 
 /** The transport just before a track played the first row of a pass. Time 0 is when song step `step` starts. */
 export interface PassStart {
   patternIndex: number;
+  /** Where each track was, and what plays, while a song, a chain or a phrase plays (step 2). */
+  places?: readonly (TrackPlace | null)[];
+  plan?: PlayPlan;
   /** The song step to come, counted from the phrase's start. */
   step: number;
   rows: readonly number[];
@@ -31,7 +35,7 @@ export interface PassStart {
 }
 
 /** What the bridge says about a row this time round: CHA, NTH, RND and RNL decided. */
-export type PeekRow = (trackIndex: number, row: number, pass: number) => { hit: boolean; lanes: readonly boolean[]; step: TrackerStepItem } | null;
+export type PeekRow = (trackIndex: number, row: number, pass: number, ahead: number) => { hit: boolean; lanes: readonly boolean[]; step: TrackerStepItem } | null;
 
 export interface LaneRow {
   /** From the pass's first row to where this row plays, and how long it lasts, with the track's POCKET. */
@@ -102,7 +106,7 @@ export function firstPass(patternIndex: number, groove: { id: number; rows: read
   return { patternIndex, step: 0, rows: all(0), passes: all(0), stopped: all(false), clocks: all(null), groove: { ...groove, fromCommand: false }, play: -Infinity, remixes: [] };
 }
 
-export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scale, playsTrig, peek }: {
+export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scale, playsTrig, peek, phraseOn }: {
   start: PassStart;
   trackIndex: number;
   pattern: Pattern;
@@ -113,12 +117,16 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   scale: number;
   playsTrig: (trig: TrackerStepItem['trig'], pass: number) => boolean;
   peek: PeekRow;
+  /** In a song or chain: the phrase a track plays `ahead` phrases on from the start of the pass. Without it, `pattern`'s tracks go round. */
+  phraseOn?: (track: number, ahead: number) => PhraseTrack;
 }): LanePass {
   const grid = phraseRows(songGroove.rows);
+  const ahead = Array.from({ length: TRACKS }, () => 0);
+  const on = (track: number): PhraseTrack => phraseOn?.(track, ahead[track]) ?? pattern.tracks[track];
   // Other tracks matter only where a GGR or an RMX of theirs reaches this one.
-  const watched = pattern.tracks.map((track, index) => index === trackIndex
-    || track.steps.some((step) => laneOf(step, 'GGR') >= 0 || (index > trackIndex && laneOf(step, 'RMX') >= 0)
-      || cellsOf(step).some(({ code }) => code === 'RND' || code === 'RNL')));
+  const watched = pattern.tracks.map((own, index) => index === trackIndex || (phraseOn ? [phraseOn(index, 0), phraseOn(index, 1), phraseOn(index, 2)] : [own]).some((track) =>
+    track.steps.some((step) => laneOf(step, 'GGR') >= 0 || (index > trackIndex && laneOf(step, 'RMX') >= 0)
+      || cellsOf(step).some(({ code }) => code === 'RND' || code === 'RNL'))));
   const rows = [...start.rows];
   const passes = [...start.passes];
   const stopped = [...start.stopped];
@@ -128,23 +136,25 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   let songTime = 0;
   let done = false;
   let hop: number | null = null;
-  const pocket: Pocket | undefined = pattern.tracks[trackIndex].pocket;
-  const look = (track: number) => (playsTrig(pattern.tracks[track].steps[rows[track]]?.trig, passes[track]) ? peek(track, rows[track], passes[track]) : null);
+  const pocket: Pocket | undefined = on(trackIndex).pocket;
+  const look = (track: number) => (playsTrig(on(track).steps[rows[track]]?.trig, passes[track]) ? peek(track, rows[track], passes[track], ahead[track]) : null);
+  /** The viewed track stays on its phrase: the pass ends with it. */
+  const next = (track: number) => { passes[track]++; if (track !== trackIndex) ahead[track]++; };
   /** HOP on the row a track is about to play: it is at once on the row HOP names, in its next pass. True when it moved. */
   const followHops = (track: number): boolean => {
     let moved = false;
     for (let jumps = 0; watched[track] && !stopped[track]; jumps++) {
-      const stored = pattern.tracks[track].steps[rows[track]];
+      const stored = on(track).steps[rows[track]];
       const lane = laneOf(stored, 'HOP');
       if (lane < 0 || !look(track)?.lanes[lane]) break;
       const to = Math.max(0, Math.min(255, Math.round(cellsOf(stored)[lane].value)));
       if (track === trackIndex && !done && !fresh) { hop = rows[track]; done = true; }
       if (to === 0xff || jumps >= MOST_IDLE) { stopped[track] = true; break; }
       rows[track] = to % PHRASE_STEPS;
-      passes[track]++;
+      next(track);
       moved = true;
       // On a row of 00 in the track's groove it only passes by.
-      const lengths = clocks[track]?.rows ?? (pattern.tracks[track].pocket?.swing === undefined ? groove.rows : undefined);
+      const lengths = clocks[track]?.rows ?? (on(track).pocket?.swing === undefined ? groove.rows : undefined);
       if (lengths && ticksAt(lengths, rows[track]) === 0) break;
     }
     return moved;
@@ -162,7 +172,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   let lastRow = firstRow;
   let cut: LanePass['cut'] = null;
   done = stopped[trackIndex];
-  let charge: LanePass['charge'] = own && !own.follows ? { code: 'GRV', id: own.id, from: firstRow }
+  let charge: LanePass['charge'] = own && !own.follows && !own.byPhrase ? { code: 'GRV', id: own.id, from: firstRow }
     : groove.fromCommand && pocket?.swing === undefined ? { code: 'GGR', id: groove.id, from: firstRow } : null;
   const lines: { from: number; to: number; sure: boolean }[] = charge ? [{ from: firstRow, to: PHRASE_STEPS, sure: true }] : [];
   const command = (code: 'GRV' | 'GGR', id: number, sure: boolean) => {
@@ -176,12 +186,12 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
 
   const advance = (track: number) => {
     if (stopped[track]) return;
-    if (rows[track] + 1 >= PHRASE_STEPS) { rows[track] = 0; passes[track]++; if (track === trackIndex) done = true; }
+    if (rows[track] + 1 >= PHRASE_STEPS) { rows[track] = 0; next(track); if (track === trackIndex) done = true; }
     else rows[track]++;
   };
   /** As the engine decides it: a track stays on a song step that is its own row, or where every row is as long. */
   const fits = (track: number) => {
-    const feel = pattern.tracks[track].pocket;
+    const feel = on(track).pocket;
     return feel?.swing !== undefined || rows[track] === around(step, PHRASE_STEPS) || (groove.rows.every((ticks) => ticks === groove.rows[0]) && !feel?.lean && !feel?.push);
   };
   const settle = (track: number) => {
@@ -191,7 +201,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
   };
   /** GRV and GGR of a row about to play. GRV is read after RND and RNL, GGR as stored. */
   const readGrooves = (track: number, row: NonNullable<ReturnType<PeekRow>>) => {
-    const stored = pattern.tracks[track].steps[rows[track]];
+    const stored = on(track).steps[rows[track]];
     const song = laneOf(stored, 'GGR');
     const alone = laneOf(row.step, 'GRV');
     return {
@@ -216,12 +226,12 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
     lastRow = rows[trackIndex];
     played[lastRow] = {
       at: felt - from, length: lasts, reach: pull.reach, limit: Math.min(pull.limit, Math.max(0, felt - start.play)),
-      plays: Boolean(row?.hit), step: row?.step ?? pattern.tracks[trackIndex].steps[lastRow],
+      plays: Boolean(row?.hit), step: row?.step ?? on(trackIndex).steps[lastRow],
     };
   };
   /** The hits of the row before the one that plays, for PULL: before the first row comes the one above the first HOP. */
   const rowBefore = () => {
-    const { steps } = pattern.tracks[trackIndex];
+    const { steps } = on(trackIndex);
     const end = steps.findIndex((item, index) => index > 0 && laneOf(item, 'HOP') >= 0);
     const lengths = clocks[trackIndex]?.rows ?? groove.rows;
     let at = rows[trackIndex];
@@ -246,7 +256,7 @@ export function lanePass({ start, trackIndex, pattern, grooves, songGroove, scal
         const clock = clocks[track];
         if (!clock) continue;
         if (stopped[track] || Math.abs(clockTime(clock) - songTime) >= SAME) continue;
-        if (pattern.tracks[track].pocket?.swing !== undefined) {
+        if (on(track).pocket?.swing !== undefined) {
           // The SWING a GRV borrowed the track from returns when the track's own phrase starts again.
           const moved = ticksAt(clock.rows, clock.count) > 0 && followHops(track);
           if (moved) clocks[track] = place(clock, songTime, rows[track]);

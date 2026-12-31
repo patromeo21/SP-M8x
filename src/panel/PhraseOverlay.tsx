@@ -14,8 +14,11 @@ const hex = (n: number) => Math.max(0, n).toString(16).toUpperCase().padStart(2,
 interface Box { left: number; top: number; right: number; height: number }
 interface Side { left: number; top: number; width: number; height: number }
 
-export function PhraseOverlay({ body, portrait, tool, onTool, onGroove, onClose, onExpand }: {
+export function PhraseOverlay({ body, follow, onFollow: setFollow, portrait, tool, onTool, onGroove, onClose, onExpand }: {
   body: ReactNode;
+  /** FOLLOW: the view goes along with the playing step, and in a chain with the playing phrase. */
+  follow: boolean;
+  onFollow: (follow: boolean) => void;
   portrait: boolean;
   /** EUCLID's or POCKET's values are up, and their keys. */
   tool: PhraseTool | null;
@@ -33,7 +36,6 @@ export function PhraseOverlay({ body, portrait, tool, onTool, onGroove, onClose,
   const [side, setSide] = useState<Side | null>(null);
   const [track, setTrack] = useState(() => projectController.getSelectedTrackIndex());
   useEffect(() => projectController.subscribe(() => setTrack(projectController.getSelectedTrackIndex())), []);
-  const [follow, setFollow] = useState(true);
   const [thumb, setThumb] = useState({ top: 0, height: 40, label: '00–07' });
 
   // Cover the LED / jog, the bays and the strip (landscape), or the EFFECTS bay's spot (portrait).

@@ -15,6 +15,10 @@ import { holdTbxStops, migrateMttToTicks, migrateToEchXy, migrateToM8Commands, m
 import { clampMtt, PHRASE_STEPS } from '../tracker/timingGrid';
 import { cleanPocket, cleanPull, type Pocket } from '../tracker/pocket';
 import { cleanSavedMeter } from './savedMeter';
+import {
+  CHAIN_ROWS, chainPhrases, cleanSong, freePhrase, LAST_NUMBER, MAX_TRANSPOSE, phraseNumber, phrasesAt, phraseSlot, songCell, SONG_ROWS, songFromPatterns,
+  type Chain, type ChainPhrase,
+} from '../tracker/songGrid';
 import { splitPhrases } from './phraseMigration';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
@@ -246,6 +250,10 @@ export interface PhraseTrack {
   steps: TrackerStepItem[];
   /** POCKET (owner 2026-12-26): the track's feel in this phrase. Missing = none. */
   pocket?: Pocket;
+  /** This phrase's own groove (step 2: per phrase of one track). Missing = the song groove. */
+  groove?: number;
+  /** RE-ROLL's seed for this phrase; missing = its block's. */
+  seed?: number;
 }
 
 /** What a save's commands and phrases have been through, oldest first. */
@@ -294,8 +302,12 @@ export interface ProjectState {
     padInstruments: Record<string, number>;
   };
   tracker: {
+    /** Phrases, eight to a block (songGrid.ts): block 1 holds 01-08. */
     patterns: Pattern[];
     tables?: TrackerTable[];
+    /** Chains by number, and the song's rows of chain numbers per track (step 2, owner 2026-12-30). */
+    chains?: (Chain | null)[];
+    song?: number[][];
   };
 }
 
@@ -832,6 +844,8 @@ function migrateProject(state: ProjectState): boolean {
           delete saved.loop;
           changed = true;
         }
+        if (track.groove !== undefined && (!Number.isInteger(track.groove) || track.groove < 0 || track.groove >= GROOVE_COUNT)) delete track.groove;
+        if (track.seed !== undefined && (!Number.isInteger(track.seed) || track.seed < 0 || track.seed > 0xffffffff)) delete track.seed;
         if (track.pocket !== undefined) {
           const pocket = cleanPocket(track.pocket);
           if (pocket) track.pocket = pocket;
@@ -878,14 +892,31 @@ function migrateProject(state: ProjectState): boolean {
     state.settings.commandSet = 'm8-v5';
     changed = true;
   }
+  let loopPages: ReturnType<typeof splitPhrases> | undefined;
   if (state.settings.commandSet === 'm8-v5') {
-    splitPhrases(state);
+    loopPages = splitPhrases(state);
     state.settings.commandSet = 'm8-v6';
     changed = true;
   } else if (state.settings.commandSet !== 'm8-v6') {
     throw new Error('Invalid command set marker.');
   }
+  // The song (step 2): a save without one gets it from its phrases.
+  const song = cleanSong(state.tracker);
+  if (!song) {
+    moveGroovesToTracks(state.tracker.patterns);
+    changed = true;
+  }
+  Object.assign(state.tracker, song ?? songFromPatterns(state.tracker.patterns, loopPages));
   return tablesChanged || changed;
+}
+
+/** A groove used to belong to all eight tracks of a phrase; now each of its phrases has it. */
+function moveGroovesToTracks(patterns: readonly Pattern[]): void {
+  for (const pattern of patterns) {
+    if (pattern.groove === undefined) continue;
+    for (const track of pattern.tracks) track.groove = pattern.groove;
+    delete pattern.groove;
+  }
 }
 
 function normalizeTablePages(state: ProjectState): boolean {
@@ -1081,6 +1112,9 @@ class ProjectController {
   /** The newest undo step is a committed take, so DISCARD can remove exactly that pass. */
   private lastStepIsTake = false;
   private selectedTrackIndex = 0;
+  /** Where the song, chain and phrase screens are: a song row, and a row in the selected track's chain there. Not saved. */
+  private songRow = 0;
+  private chainRow = 0;
   private liveEraseState: LivePadEraseState = createInitialLivePadEraseState('A');
 
   constructor() {
@@ -1145,6 +1179,7 @@ class ProjectController {
       instruments[id] = createInstrument(id, { name: initialPads[padId].name });
     }
 
+    const patterns: Pattern[] = [{ id: 1, name: 'Pattern 01', length: PHRASE_LENGTH, tracks: createTracks() }];
     return {
       settings: {
         bpm: 120,
@@ -1164,7 +1199,9 @@ class ProjectController {
       },
       sampler: { pads: initialPads, instruments, padInstruments },
       tracker: {
-        patterns: [{ id: 1, name: 'Pattern 01', length: PHRASE_LENGTH, tracks: createTracks() }],
+        patterns,
+        // Song row 00: chains 01-08 on T1-T8, each with its own phrase, 01-08.
+        ...songFromPatterns(patterns),
       },
     };
   }
@@ -1242,17 +1279,25 @@ class ProjectController {
     this.notify();
   }
 
-  /** The groove a phrase plays: its own, or the song's. */
-  public getPhraseGroove(patternIndex: number): number {
-    return this.state.tracker.patterns[patternIndex]?.groove ?? this.getDefaultGroove();
+  /** The groove a phrase plays: its own, or the song's. Without `slot`, the block's (see setPhraseGroove). */
+  public getPhraseGroove(patternIndex: number, slot?: number): number {
+    const pattern = this.state.tracker.patterns[patternIndex];
+    return (slot === undefined ? undefined : pattern?.tracks[slot]?.groove) ?? pattern?.groove ?? this.getDefaultGroove();
   }
 
-  /** A phrase's own groove, or null to follow the song groove again. */
-  public setPhraseGroove(patternIndex: number, id: number | null): void {
+  /** A phrase's own groove, or null to follow the song groove again. Without `slot` it is set for the whole block of eight. */
+  public setPhraseGroove(patternIndex: number, id: number | null, slot?: number): void {
     this.assertWritable();
     const pattern = this.state.tracker.patterns[patternIndex];
     if (!pattern) throw new Error('Phrase is unavailable.');
     if (id !== null && (!Number.isInteger(id) || id < 0 || id >= GROOVE_COUNT)) throw new RangeError('Grooves run 00-1F.');
+    if (slot !== undefined) {
+      const track = this.getTrack(patternIndex, slot);
+      if (id === null) delete track.groove;
+      else track.groove = id;
+      this.notify();
+      return;
+    }
     if (id === null) delete pattern.groove;
     else pattern.groove = id;
     this.notify();
@@ -1358,8 +1403,7 @@ class ProjectController {
   public setSelectedTrackIndex(trackIndex: number): void {
     if (!validTrack(trackIndex)) throw new Error('Invalid track index.');
     if (trackIndex === this.selectedTrackIndex) return;
-    this.selectedTrackIndex = trackIndex;
-    this.notifyListeners();
+    this.setView({ track: trackIndex });
   }
 
   public getLiveEraseState(): LivePadEraseState { return { ...this.liveEraseState }; }
@@ -1690,7 +1734,7 @@ class ProjectController {
         grooves: snapshot.settings.grooves,
         defaultGroove: snapshot.settings.defaultGroove,
       },
-      tracker: { patterns, tables: snapshot.tracker.tables },
+      tracker: { patterns, tables: snapshot.tracker.tables, chains: snapshot.tracker.chains, song: snapshot.tracker.song },
       // LINK / UNLINK (Stage 4.6a) undo with the pad-to-instrument map; sound settings are not undone.
       sampler: snapshot.sampler
         ? { ...this.state.sampler, padInstruments: { ...snapshot.sampler.padInstruments } }
@@ -1712,6 +1756,8 @@ class ProjectController {
       halfTime: settings.halfTime === true,
       patterns: tracker.patterns,
       tables: tracker.tables,
+      chains: tracker.chains,
+      song: tracker.song,
     });
     this.notifyListeners();
   }
@@ -1736,8 +1782,7 @@ class ProjectController {
     this.commitTake();
     const saved = JSON.parse(this.snapshot) as {
       bpm: number; activePatternIndex: number; grooves: number[][] | null; defaultGroove: number | null; halfTime?: boolean;
-      patterns: ProjectState['tracker']['patterns']; tables: ProjectState['tracker']['tables'];
-    };
+    } & ProjectState['tracker'];
     const settings: ProjectSettings = {
       ...this.state.settings,
       bpm: saved.bpm,
@@ -1749,7 +1794,7 @@ class ProjectController {
     else settings.defaultGroove = saved.defaultGroove;
     if (saved.halfTime) settings.halfTime = true;
     else delete settings.halfTime;
-    const candidate: ProjectState = { ...this.state, settings, tracker: { ...this.state.tracker, patterns: saved.patterns, tables: saved.tables } };
+    const candidate: ProjectState = { ...this.state, settings, tracker: { ...this.state.tracker, patterns: saved.patterns, tables: saved.tables, chains: saved.chains, song: saved.song } };
     migrateProject(candidate);
     this.state = candidate;
     this.undoStack.push(this.state);
@@ -1861,6 +1906,107 @@ class ProjectController {
     this.notify();
   }
 
+  // ---- SONG > CHAIN > PHRASE (step 2, owner 2026-12-30) ----
+
+  /** Where the song, chain and phrase screens are. The row is also where PLAY starts the song (the yellow >). */
+  public getView(): { row: number; chainRow: number; track: number } {
+    return { row: this.songRow, chainRow: this.chainRow, track: this.selectedTrackIndex };
+  }
+
+  public setView({ row = this.songRow, chainRow = this.chainRow, track = this.selectedTrackIndex }: { row?: number; chainRow?: number; track?: number }): void {
+    if (!validTrack(track) || !Number.isInteger(row) || row < 0 || row >= SONG_ROWS || !Number.isInteger(chainRow) || chainRow < 0 || chainRow >= CHAIN_ROWS) throw new RangeError('No such place in the song.');
+    if (row === this.songRow && chainRow === this.chainRow && track === this.selectedTrackIndex) return;
+    this.songRow = row;
+    this.chainRow = chainRow;
+    this.selectedTrackIndex = track;
+    this.notifyListeners();
+  }
+
+  /** The phrase on screen for a track: the one at the view's place, or a shorter chain's last one. Null = no chain there. */
+  public getViewedPhrase(track = this.selectedTrackIndex): { number: number; chainRow: number; patternIndex: number; slot: number } | null {
+    const phrases = chainPhrases(this.state.tracker, songCell(this.state.tracker, this.songRow, track));
+    const chainRow = Math.min(this.chainRow, phrases.length - 1);
+    const at = phrases[chainRow];
+    return at ? { number: at.phrase, chainRow, ...phraseSlot(at.phrase) } : null;
+  }
+
+  /** Makes room for phrases up to `number`, and gives back what lies empty past the last one in use. */
+  private fitPhrases(number = 0): void {
+    const { patterns, chains } = this.state.tracker;
+    let nextId = patterns.reduce((most, { id }) => Math.max(most, id), 0) + 1;
+    while (phraseNumber(patterns.length, 0) <= number) {
+      patterns.push({ id: nextId, name: `Pattern ${String(nextId).padStart(2, '0')}`, length: PHRASE_LENGTH, tracks: createTracks() });
+      nextId++;
+    }
+    const last = Math.max(number, ...(chains ?? []).flatMap((chain) => (chain ?? []).map((row) => row?.phrase ?? 0)), phraseNumber(this.state.settings.activePatternIndex, 0));
+    const empty = JSON.stringify(createTracks());
+    while (patterns.length > 1 && phraseNumber(patterns.length - 1, 0) > last && JSON.stringify(patterns[patterns.length - 1].tracks) === empty) patterns.pop();
+  }
+
+  /** Saves a song or chain edit; `done` false while a slide still moves (heard at once, one undo step when it ends). */
+  private songEdited(done: boolean): void {
+    if (done) this.notify();
+    else this.notifyListeners();
+  }
+
+  /** The chain a track plays on a song row; 0 takes it out. */
+  public setSongCell(row: number, track: number, chain: number, done = true): void {
+    this.assertWritable();
+    if (!Number.isInteger(row) || row < 0 || row >= SONG_ROWS || !validTrack(track)) throw new RangeError('No such cell in the song.');
+    if (!Number.isInteger(chain) || chain < 0 || chain > LAST_NUMBER) throw new RangeError('Chains run 01-FF.');
+    const song = this.state.tracker.song ??= [];
+    while (song.length <= row) song.push(Array<number>(TRACK_COUNT).fill(0));
+    song[row][track] = chain;
+    this.songEdited(done);
+  }
+
+  /** One row of a chain: the phrase it plays and its transpose in semitones; null empties it. */
+  public setChainRow(chain: number, row: number, value: ChainPhrase | null, done = true): void {
+    this.assertWritable();
+    if (!Number.isInteger(chain) || chain < 1 || !Number.isInteger(row) || row < 0 || row >= CHAIN_ROWS) throw new RangeError('No such row in the chain.');
+    if (value && (!Number.isInteger(value.phrase) || value.phrase < 1 || value.phrase > LAST_NUMBER)) throw new RangeError('Phrases run 01-FF.');
+    if (value && (!Number.isInteger(value.tsp) || Math.abs(value.tsp) > MAX_TRANSPOSE)) throw new RangeError(`Transpose runs -${MAX_TRANSPOSE} to +${MAX_TRANSPOSE}.`);
+    const chains = this.state.tracker.chains ??= [null];
+    while (chains.length <= chain) chains.push(null);
+    const rows = chains[chain] ??= [];
+    while (rows.length <= row) rows.push(null);
+    rows[row] = value && { ...value };
+    while (rows.length > 0 && rows[rows.length - 1] === null) rows.pop();
+    if (done) this.fitPhrases(value?.phrase);
+    this.songEdited(done);
+  }
+
+  /**
+   * +PHR: a new empty phrase after the last one in the selected track's chain, and the view goes to it. Null = that chain
+   * is full, there is none here, or every number is taken.
+   */
+  public addPhrase(): number | null {
+    const track = this.selectedTrackIndex;
+    const chain = songCell(this.state.tracker, this.songRow, track);
+    const at = chainPhrases(this.state.tracker, chain).length;
+    const phrase = freePhrase(this.state.tracker);
+    if (!chain || at >= CHAIN_ROWS || phrase === null) return null;
+    this.chainRow = at;
+    this.setChainRow(chain, at, { phrase, tsp: 0 });
+    return phrase;
+  }
+
+  /** Clears a pad's hits out of the phrases all eight tracks play at the view's place. */
+  public clearPadHere(padId: string): number {
+    this.assertWritable();
+    const here = new Set(phrasesAt(this.state.tracker, this.songRow, this.chainRow).flatMap((at) => (at ? [at.phrase] : [])));
+    let cleared = 0;
+    for (const number of here) {
+      const { patternIndex, slot } = phraseSlot(number);
+      if (this.state.tracker.patterns[patternIndex]) cleared += this.removePadSteps(patternIndex, padId, slot);
+    }
+    if (cleared > 0) {
+      this.resetPadAdsr(padId, 'pad-cleared', false);
+      this.notify();
+    }
+    return cleared;
+  }
+
   public setActivePattern(index: number): void {
     this.assertWritable();
     if (!Number.isInteger(index) || !this.state.tracker.patterns[index]) return;
@@ -1869,10 +2015,11 @@ class ProjectController {
   }
 
   /** RE-ROLL (Stage 4.4e-6c): gives the phrase a new random seed, or a chosen one. */
-  public setPatternSeed(patternIndex: number, seed: number = Math.floor(Math.random() * 0x100000000)): number {
+  public setPatternSeed(patternIndex: number, seed: number = Math.floor(Math.random() * 0x100000000), slot?: number): number {
     this.assertWritable();
-    const pattern = this.state.tracker.patterns[patternIndex];
-    if (!pattern) throw new Error('Invalid pattern.');
+    const block = this.state.tracker.patterns[patternIndex];
+    if (!block) throw new Error('Invalid pattern.');
+    const pattern: { seed?: number } = slot === undefined ? block : this.getTrack(patternIndex, slot);
     if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('A seed must be a whole number from 0 to 4294967295.');
     pattern.seed = seed;
     this.notify();
@@ -2822,6 +2969,8 @@ class ProjectController {
     }
     if (migrated && this.migrationBackup === null) this.migrationBackup = original;
     this.state = imported;
+    this.songRow = 0;
+    this.chainRow = 0;
     this.undoStack.seed(this.state);
     this.notify(false);
   }

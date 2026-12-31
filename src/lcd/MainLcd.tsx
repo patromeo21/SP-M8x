@@ -8,11 +8,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { BAND_SAMPLES, METER_SAMPLES, STAGE_SAMPLES } from '../audio/trackMeters';
+import { toHex } from '../components/hex';
 import { projectController } from '../project/projectController';
 import { instrumentIdToPadId } from '../sampler/padIds';
 import type { PadSlot } from '../sampler/usePadBank';
 import { getDisplaySubtick } from '../tracker/subtickReadout';
 import { rowsPlayed } from '../tracker/phraseFlow';
+import { phrasesAt, savedPhrase } from '../tracker/songGrid';
 import { trackerEngine } from '../tracker/trackerEngine';
 import { dbHeight, formatDb, peakLevel, toDb } from './lcdMath';
 import { ReliefStore } from './reliefStore';
@@ -54,7 +56,7 @@ function paintTop(g: CanvasRenderingContext2D, tag: string, name: string, phrase
   box(g, C.purple, 4, 3, smallWidth(tag) + 8, 20);
   drawSmall(g, 8, 6, tag, C.black);
   drawSmall(g, smallWidth(tag) + 22, 6, name, C.text);
-  drawSmall(g, 504, 6, `P${String(phrase + 1).padStart(2, '0')} ${bpm.toFixed(1)}`, C.orange, 2, true);
+  drawSmall(g, 504, 6, `P${phrase > 0 ? toHex(phrase) : '--'} ${bpm.toFixed(1)}`, C.orange, 2, true);
   dottedLine(g, 28);
   dottedLine(g, 170);
   for (const x of [128, 256, 384]) for (let y = 176; y < 215; y += 3) box(g, C.line, x, y, 1, 1);
@@ -175,18 +177,19 @@ export function MainLcd(props: MainLcdProps) {
       if (document.hidden) return;
       const { slots, selectedPadId, playing, step, bpm } = live.current;
       const state = projectController.getState();
-      const patternIndex = state.settings.activePatternIndex;
-      const pattern = state.tracker.patterns[patternIndex];
       // The track on screen everywhere else too: a pad with a track of its own selects it when hit (4h).
       const track = projectController.getSelectedTrackIndex();
-      const steps = pattern?.tracks[track]?.steps;
+      // The phrase its track plays now, or the one on the phrase screen.
+      const places = trackerEngine.heardPlaces();
+      const phrase = places[track]?.phrase ?? projectController.getViewedPhrase(track)?.number ?? 0;
+      const steps = phrase > 0 ? savedPhrase(state.tracker, phrase)?.track.steps : undefined;
 
       const { master, look } = view.current;
       if (!drag.current?.onSwitch) view.current.knob += ((master ? 1 : 0) - view.current.knob) * Math.min(1, dt * 18);
       const at = Math.max(0, step);
       const page = Math.floor(at / 16) * 16;
       if (master) {
-        drawMaster(now, dt, look, patternIndex, at, page);
+        drawMaster(now, dt, look, phrase, at, page);
         return;
       }
       if (mstLook) {
@@ -259,10 +262,10 @@ export function MainLcd(props: MainLcdProps) {
 
       if (!playing) reliefs.work(slots, sample ?? null, sample && !shownRelief ? 5 : 1.5);
 
-      const key = [track, padId, readout.name, readout.detail, readout.start, readout.end, readout.slice, readout.mode, readout.marks.length, patternIndex, bpm, playing].join('|');
+      const key = [track, padId, readout.name, readout.detail, readout.start, readout.end, readout.slice, readout.mode, readout.marks.length, phrase, bpm, playing].join('|');
       if (key !== stillKey) {
         stillKey = key;
-        paintStill(still, track, padId, readout, patternIndex, bpm, playing);
+        paintStill(still, track, padId, readout, phrase, bpm, playing);
       }
       screen.drawImage(stillCanvas, 0, 0);
       screen.drawImage(scene.draw({ now, dt, playing, region: readout.region, tilt: tilt.current }), SCENE_X * K, SCENE_Y * K);
@@ -293,7 +296,7 @@ export function MainLcd(props: MainLcdProps) {
     };
 
     /** MST: the whole mix, read from the audio before and after the master chain. */
-    const drawMaster = (now: number, dt: number, look: MstLook, patternIndex: number, at: number, page: number) => {
+    const drawMaster = (now: number, dt: number, look: MstLook, phrase: number, at: number, page: number) => {
       const { slots, playing, bpm } = live.current;
       const state = projectController.getState();
       const context = audioEngine.getContext();
@@ -337,10 +340,10 @@ export function MainLcd(props: MainLcdProps) {
       if (look === 'range') mstScene.hearNotes(dt, levels.wanted, levels.out, noteCurve);
       weather.follow(dt, echoPeak, delay.ret, delay.feedback);
 
-      const key = ['MST', look, patternIndex, bpm].join('|');
+      const key = ['MST', look, phrase, bpm].join('|');
       if (key !== stillKey) {
         stillKey = key;
-        paintMstStill(still, look, patternIndex, bpm);
+        paintMstStill(still, look, phrase, bpm);
       }
       screen.drawImage(stillCanvas, 0, 0);
       weather.draw(screen, now, dt, false);
@@ -356,11 +359,15 @@ export function MainLcd(props: MainLcdProps) {
       ([[levels.peak, heat(levels.peak, C.value)], [levels.average, C.value], [levels.glue, C.cyan], [levels.limit, levels.limit <= -1 ? C.red : C.cyan]] as const)
         .forEach(([value, color], index) => drawBig(screen, 64 + 128 * index, 197, wholeDb(value), color, 'value'));
 
-      const pattern = state.tracker.patterns[patternIndex];
+      const shown = projectController.getView();
+      const beside = phrasesAt(state.tracker, shown.row, shown.chainRow);
+      const places = trackerEngine.heardPlaces();
+      const tracks = beside.map((at, track) => savedPhrase(state.tracker, places[track]?.phrase ?? at?.phrase ?? 0)?.track);
       const volumes = state.settings.trackVolumes;
-      drawFoot(at, page, pattern?.length ?? 16, (index) => {
+      drawFoot(at, page, 16, (index) => {
         let loud: number | null = null;
-        pattern?.tracks.forEach((item, track) => {
+        tracks.forEach((item, track) => {
+          if (!item) return;
           // Hits past the HOP that sends a track round are not heard.
           if (index >= rowsPlayed(item.steps)) return;
           const hit = item.steps[index];

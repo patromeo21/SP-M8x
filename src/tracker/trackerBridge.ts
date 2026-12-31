@@ -107,6 +107,8 @@ export interface PadSettings {
   targetTrack?: number;
 }
 
+const TRACKS = 8;
+
 export type PadSettingsProvider = (padId: string) => PadSettings | null | undefined;
 
 
@@ -243,6 +245,9 @@ function buildTableModulation(
   );
 }
 
+/** What a track plays: a phrase and the block it is kept in. `id` = the track (0-7), `tsp` = the chain's transpose in semitones. */
+export interface PlayedPhrase { id: number; pattern: Pattern; track: PhraseTrack; tsp: number }
+
 /** One scheduled hit: when it starts, and the voices it plays (the hit and its RET re-hits). */
 export interface ScheduledHit {
   when: number;
@@ -257,6 +262,22 @@ export interface StepMemory {
 
 export class TrackerBridge {
   private provider: PadSettingsProvider | null = null;
+  /** The phrase each track is on while a song, a chain or a phrase plays (step 2); null = all eight tracks of one block. */
+  private phrases: ((trackIndex: number) => PlayedPhrase | null) | null = null;
+  /** The transpose of the row being played. */
+  private transpose = 0;
+
+  setPhrases(phrases: ((trackIndex: number) => PlayedPhrase | null) | null): void {
+    this.phrases = phrases;
+  }
+
+  private phraseOn(patternIndex: number, trackIndex: number): PlayedPhrase | null {
+    if (this.phrases) return this.phrases(trackIndex);
+    const pattern = projectController.getState().tracker.patterns[patternIndex];
+    const track = pattern?.tracks.find(({ id }) => id === trackIndex);
+    return track ? { id: trackIndex, pattern, track, tsp: 0 } : null;
+  }
+
   private activeGateVoices = new Map<string, (time?: number) => void>();
   /** The last note each track played, for FX-only steps and note-only bends (Stage 4.7). */
   /** T2c: voices started by the latest RMX repeat on each track, faded out by the next repeat. */
@@ -318,7 +339,7 @@ export class TrackerBridge {
     const sound = soundOffsets(cells);
     if (sound) change.sound = sound;
     if (isNote) {
-      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note), glide: this.glideSeconds(cells, last.padId, tickSeconds) };
+      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note) + this.transpose, glide: this.glideSeconds(cells, last.padId, tickSeconds) };
     }
     const bend = toVoiceFxCommand(cells.find(([code]) => code === 'BND')?.[0], cellValue('BND'));
     if (bend?.value !== undefined) change.bendBy = { semitones: bend.value, glide: Math.max(tickSeconds, stepDuration / 2) };
@@ -466,7 +487,8 @@ export class TrackerBridge {
       noteSlice = slice;
     }
     const sliceIndex = explicitSlice ?? noteSlice;
-    const semitoneOffset = noteSlice !== undefined ? 0 : noteToSemitoneOffset(note);
+    // A chain's transpose moves the note, not which slice plays.
+    const semitoneOffset = noteSlice !== undefined ? 0 : noteToSemitoneOffset(note) + this.transpose;
     const legacyMode = event?.playMode ?? settings?.playbackMode ?? 'one-shot';
     const isReversed = Boolean(event?.isReversed);
     const triggerMode = event?.triggerMode ??
@@ -804,7 +826,7 @@ export class TrackerBridge {
     const stored = track.steps[row % track.steps.length];
     if (!stored) return null;
     // Variation (Stage 4.4e-6c; M8 forms since the M8 alignment): seeded per track, rolled per loop and step.
-    const seed = trackSeed(track.steps, pattern.seed ?? defaultPatternSeed(projectController.getState().tracker.patterns.indexOf(pattern)), track.id);
+    const seed = trackSeed(track.steps, track.seed ?? pattern.seed ?? defaultPatternSeed(projectController.getState().tracker.patterns.indexOf(pattern)), track.id);
     const random = seededRandom(seed, pass, track.id, row);
     // CHA / NTH: X lets the hit and the lanes to the left through, Y the lanes to the right.
     const { hit, lanes } = gatedLanes(phraseGates(stored, pass, (salt) => seededUnit(seed, pass, track.id, row, salt)));
@@ -828,45 +850,45 @@ export class TrackerBridge {
    */
   readGrooves(patternIndex: number, tracks: ReadonlySet<number>, rows: readonly number[], passes: readonly number[]): { song?: number; tracks: Map<number, number> } {
     const found: { song?: number; tracks: Map<number, number> } = { tracks: new Map() };
-    const pattern = projectController.getState().tracker.patterns[patternIndex];
     const groove = (raw: unknown) => (typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(GROOVE_COUNT - 1, Math.round(raw))) : 0);
-    for (const track of pattern?.tracks ?? []) {
-      if (!tracks.has(track.id) || track.steps.length === 0) continue;
-      const row = rows[track.id] % track.steps.length;
+    for (const id of tracks) {
+      const on = this.phraseOn(patternIndex, id);
+      if (!on || on.track.steps.length === 0) continue;
+      const { pattern, track } = on;
+      const row = rows[id] % track.steps.length;
       const cells = track.steps[row];
       if (!cells || !([cells.fx, cells.fx2, cells.fx3] as unknown[]).some((code) => code === 'GRV' || code === 'GGR' || code === 'RND' || code === 'RNL')) continue;
-      const played = this.playedRow(pattern, track, row, passes[track.id], [...this.laneMemoryFor(track.id)] as LaneMemory);
+      const played = this.playedRow(pattern, track, row, passes[id], [...this.laneMemoryFor(id)] as LaneMemory);
       if (!played) continue;
       const { stored, lanes, step } = played;
       const lane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('GGR');
       if (found.song === undefined && lane >= 0 && lanes[lane]) found.song = groove([stored.fxValue, stored.fx2Value, stored.fx3Value][lane]);
       const codes: unknown[] = [step.fx, step.fx2, step.fx3];
       const own = codes.indexOf('GRV');
-      if (own >= 0) found.tracks.set(track.id, groove([step.fxValue, step.fx2Value, step.fx3Value][own]));
+      if (own >= 0) found.tracks.set(id, groove([step.fxValue, step.fx2Value, step.fx3Value][own]));
     }
     return found;
   }
 
   /** The HOP a track is about to come to on pass `pass` (FF = stop), when CHA / NTH let it through; it changes nothing. */
   readHop(patternIndex: number, trackIndex: number, row: number, pass: number): number | undefined {
-    const pattern = projectController.getState().tracker.patterns[patternIndex];
-    const track = pattern?.tracks[trackIndex];
-    const cells = track?.steps[row];
-    if (!pattern || !track || !cells) return undefined;
+    const on = this.phraseOn(patternIndex, trackIndex);
+    const cells = on?.track.steps[row];
+    if (!on || !cells) return undefined;
     const lane = ([cells.fx, cells.fx2, cells.fx3] as unknown[]).indexOf('HOP');
     if (lane < 0) return undefined;
-    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(track.id) ?? [])] as LaneMemory);
+    const played = this.playedRow(on.pattern, on.track, row, pass, [...(this.laneMemories.get(trackIndex) ?? [])] as LaneMemory);
     if (!played?.lanes[lane]) return undefined;
     const raw = [cells.fxValue, cells.fx2Value, cells.fx3Value][lane];
     return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0;
   }
 
-  /** A row as it plays on pass `pass`, for the nudge lane; it changes nothing the transport uses. */
-  peekRow(patternIndex: number, trackIndex: number, row: number, pass: number): { hit: boolean; lanes: readonly boolean[]; step: TrackerStepItem } | null {
+  /** A row of the phrase in `slot` as track `trackIndex` plays it on pass `pass`, for the nudge lane; it changes nothing the transport uses. */
+  peekRow(patternIndex: number, slot: number, row: number, pass: number, trackIndex = slot): { hit: boolean; lanes: readonly boolean[]; step: TrackerStepItem } | null {
     const pattern = projectController.getState().tracker.patterns[patternIndex];
-    const track = pattern?.tracks[trackIndex];
+    const track = pattern?.tracks[slot];
     if (!pattern || !track) return null;
-    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(track.id) ?? [])] as LaneMemory);
+    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(trackIndex) ?? [])] as LaneMemory);
     return played && { hit: played.hit, lanes: played.lanes, step: played.step };
   }
 
@@ -889,9 +911,7 @@ export class TrackerBridge {
     feel?: { readonly times: readonly number[]; readonly lengths: readonly number[]; readonly tableSteps: readonly number[]; readonly pulls: readonly { readonly reach: number; readonly limit: number }[] },
   ): void {
     const state = projectController.getState();
-    const pattern =
-      state.tracker.patterns[patternIndex] ?? state.tracker.patterns[state.settings.activePatternIndex];
-    if (!pattern) return;
+    const block = state.tracker.patterns[patternIndex] ? patternIndex : state.settings.activePatternIndex;
 
     const effectiveDuration =
       typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0.125;
@@ -902,26 +922,28 @@ export class TrackerBridge {
     let stepSendFx: SendFxChange | undefined;
     let stepMixerFx: MixerFxChange | undefined;
 
-    for (let trackIdx = 0; trackIdx < pattern.tracks.length; trackIdx++) {
-      const track = pattern.tracks[trackIdx];
-      if (!track || !allowedTracks.has(track.id)) continue;
+    for (let id = 0; id < TRACKS; id++) {
+      const on = allowedTracks.has(id) ? this.phraseOn(block, id) : null;
+      if (!on) continue;
+      const { pattern, track } = on;
+      this.transpose = on.tsp;
 
       const inRmxRange =
-        rmxScope !== undefined && track.id >= rmxScope.firstTrack && track.id <= rmxScope.lastTrack;
-      const effectiveStepIdx = inRmxRange ? rmxScope.trackSteps?.[track.id] ?? rmxScope.stepIndex : trackRows?.[track.id] ?? stepIndex;
-      const trackPass = trackPasses?.[track.id] ?? pass;
+        rmxScope !== undefined && id >= rmxScope.firstTrack && id <= rmxScope.lastTrack;
+      const effectiveStepIdx = inRmxRange ? rmxScope.trackSteps?.[id] ?? rmxScope.stepIndex : trackRows?.[id] ?? stepIndex;
+      const trackPass = trackPasses?.[id] ?? pass;
       if (!track.steps || track.steps.length === 0) continue;
-      const played = this.playedRow(pattern, track, effectiveStepIdx, trackPass, this.laneMemoryFor(track.id));
+      const played = this.playedRow(pattern, track, effectiveStepIdx, trackPass, this.laneMemoryFor(id));
       if (!played) continue;
       const { stored, hit, lanes, random } = played;
       let { step, events } = played;
       // TBX (M8 alignment): an aux table is held on the track from its step until TBX 00 (table id 0)
       // or another TBX; every hit on the track runs it. PLAY starts with none.
       if (hit && !inRmxRange && typeof stored.tableId === 'number') {
-        if (stored.tableId === 0) this.heldTbx.delete(track.id);
-        else this.heldTbx.set(track.id, stored.tableId);
+        if (stored.tableId === 0) this.heldTbx.delete(id);
+        else this.heldTbx.set(id, stored.tableId);
       }
-      if (typeof step.tableId !== 'number' || step.tableId === 0) step = { ...step, tableId: this.heldTbx.get(track.id) ?? null };
+      if (typeof step.tableId !== 'number' || step.tableId === 0) step = { ...step, tableId: this.heldTbx.get(id) ?? null };
       // RMX (step 3b-2) reads the cells after RND / RNL, so a random restart row works.
       if (!inRmxRange) {
         const cells: readonly [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
@@ -929,7 +951,7 @@ export class TrackerBridge {
         const rmxCell = cells.find(([code]) => code === 'RMX');
         if (rmxCell) {
           const value = byte(rmxCell[1]);
-          this.remixes.push({ track: track.id, x: value >> 4, y: value & 0x0f });
+          this.remixes.push({ track: id, x: value >> 4, y: value & 0x0f });
         }
       }
       const hitRandom = firstLaneRandomLeft(step);
@@ -953,10 +975,10 @@ export class TrackerBridge {
         // T2c: re-fire the grabbed step on each tick; each repeat fades the previous one out over a
         // short tail, so at most two repeats sound per track.
         const tickSeconds = effectiveDuration / RMX_EIGHTHS_PER_STEP;
-        let voices = this.rmxRepeatVoices.get(track.id);
+        let voices = this.rmxRepeatVoices.get(id);
         if (!voices) {
           voices = [];
-          this.rmxRepeatVoices.set(track.id, voices);
+          this.rmxRepeatVoices.set(id, voices);
         }
         for (let hit = 0; hit < hitTicks.length; hit++) {
           const hitTime = stepTime + hitTicks[hit] * tickSeconds;
@@ -966,7 +988,7 @@ export class TrackerBridge {
           this.rmxCapture = voices;
           this.rmxOnGrid = true;
           try {
-            this.fireStep(step, events, hitTime, track.id, effectiveDuration, boundary, effectiveStepIdx, random);
+            this.fireStep(step, events, hitTime, id, effectiveDuration, boundary, effectiveStepIdx, random);
           } finally {
             this.rmxCapture = null;
             this.rmxOnGrid = false;
@@ -974,8 +996,9 @@ export class TrackerBridge {
         }
         continue;
       }
-      this.fireStep(step, events, feel?.times[track.id] ?? stepTime, track.id, feel?.lengths[track.id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.tableSteps[track.id], feel?.pulls[track.id]);
+      this.fireStep(step, events, feel?.times[id] ?? stepTime, id, feel?.lengths[id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.tableSteps[id], feel?.pulls[id]);
     }
+    this.transpose = 0;
     // A replayed step's delay and mixer moves already happened.
     if (this.replayFrom !== null && stepTime < this.replayFrom) return;
     if (stepSendFx) audioEngine.scheduleSendDelayChange(stepSendFx, stepTime);

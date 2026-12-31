@@ -58,8 +58,12 @@ function pageOf(steps: readonly TrackerStepItem[], plays: number): TrackerStepIt
   return rows;
 }
 
-/** Every phrase as phrases of 16 rows. Phrases that were 16 steps in 4/4 without LOOP or HOP keep every row as it is. */
-export function splitPhrases(state: ProjectState): void {
+/**
+ * Every phrase as phrases of 16 rows. Phrases that were 16 steps in 4/4 without LOOP or HOP keep every row as it is.
+ * Returns, per phrase that had a LOOP, how many of its parts each looping track plays before it goes round.
+ */
+export function splitPhrases(state: ProjectState): Map<number, (number | undefined)[]> {
+  const loopPages = new Map<number, (number | undefined)[]>();
   const { patterns } = state.tracker;
   let nextId = patterns.reduce((most, { id }) => Math.max(most, id), 0) + 1;
   const parts: Pattern[] = [];
@@ -75,6 +79,9 @@ export function splitPhrases(state: ProjectState): void {
       const plays = (loops ?? length) - from;
       return { ...kept, steps: structuredClone(pageOf(track.steps.slice(from), plays <= 0 ? PHRASE_STEPS : plays)) };
     });
+    const looped = pattern.tracks.map((track: PhraseTrack & { loop?: unknown }) =>
+      (typeof track.loop === 'number' && track.loop < length ? Math.ceil(track.loop / PHRASE_STEPS) : undefined));
+    if (looped.some((count) => count !== undefined)) loopPages.set(index, looped);
     for (let page = 1; page < pages; page++) {
       parts.push({
         id: nextId++, name: `${pattern.name} (part ${page + 1})`, length: PHRASE_STEPS, tracks: tracksOf(page),
@@ -86,4 +93,5 @@ export function splitPhrases(state: ProjectState): void {
     delete saved.meter;
   });
   patterns.push(...parts);
+  return loopPages;
 }
