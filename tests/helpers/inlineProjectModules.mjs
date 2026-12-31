@@ -36,6 +36,11 @@ const phraseMigration = buildSync({
   entryPoints: [new URL('../../src/project/phraseMigration.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm', logLevel: 'error',
 }).outputFiles[0].text;
 
+// The FLOW column's cells (2026-12-31).
+const tableFlow = buildSync({
+  entryPoints: [new URL('../../src/project/tableFlow.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm', logLevel: 'error',
+}).outputFiles[0].text;
+
 // Controller tests import projectController.ts as a data: URL, so its relative
 // imports must be rewritten to inlined data: URLs before loading.
 export function inlineProjectModules(controllerSource) {
@@ -54,5 +59,6 @@ export function inlineProjectModules(controllerSource) {
     .replace("'./m8CommandMigration'", `'${dataUrl(withGrid(compile('m8CommandMigration.ts')))}'`)
     .replace("'./savedMeter'", `'${dataUrl(compile('savedMeter.ts'))}'`)
     .replace("'./phraseMigration'", `'${dataUrl(phraseMigration)}'`)
+    .replace("'./tableFlow'", `'${dataUrl(tableFlow)}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

@@ -315,3 +315,53 @@
   .fx-panel .phr-full :is(.is-song, .is-chain) { --size: 30px; --beam: 'SPM8x Big Beam', monospace; }
   .fx-panel .phr-lcd .phrase-row > .song-cell.is-length { font: 400 20px/1 'SPM8x Big Beam Small', monospace; }
 }
+
+/* ===== TABLE (owner 2026-12-31, from the approved mock-up): the M8's table view in the phrase's type. ===== */
+.fx-panel .table-lcd { overflow: hidden; }
+.fx-panel .table-lcd-grid { position: relative; flex: 1; min-height: 0; overflow: hidden; container-type: size; touch-action: none; }
+.fx-panel .table-lcd :is(.table-lcd-header, .table-lcd-row) { position: relative; display: grid; grid-template-columns: 52px 62px 46px repeat(3, minmax(0, 1fr)); column-gap: 8px; padding: 0 8px; }
+.fx-panel .table-lcd-header { align-items: center; height: 24px; height: max(24px, calc(100cqh - 16 * round(down, calc((100cqh - 24px) / 16), 1px))); max-height: 40px; border-bottom: 1px solid #44475a; color: var(--ph-title); font: 400 10px/1 'SPM8x Big Solid', monospace; }
+.fx-panel .table-lcd-header > span:nth-child(n+2) { padding-left: 14px; }
+.fx-panel .table-lcd-row { height: calc((100cqh - 24px) / 16); height: round(down, calc((100cqh - 24px) / 16), 1px); border-bottom: 1px solid #1d1e27; color: var(--ph-empty); }
+.fx-panel .table-lcd-row[data-silent] { opacity: .45; }
+.fx-panel .table-lcd-row > div { position: relative; display: flex; align-items: center; gap: calc(6 * var(--u)); min-width: 0; padding-left: 14px; overflow: hidden; }
+.fx-panel .table-lcd-row > div.is-on { background: #343148; }
+.fx-panel .table-lcd-row > div.is-on::before { content: '>'; position: absolute; left: 1px; font: 400 calc(var(--size) * .66)/1 'SPM8x Big Solid', monospace; color: var(--ph-early); }
+.fx-panel .table-lcd-row > div.is-picked { box-shadow: inset 0 0 0 1px var(--ph-inst); }
+.fx-panel .table-lcd-row :is(.drag-pick, .nudge-value, .nudge-value > span, .nudge-value > input), .fx-panel .table-lcd-number { font-family: var(--beam); font-size: var(--size); font-weight: 400; line-height: 1; letter-spacing: 0; text-shadow: none; }
+.fx-panel .table-lcd-row .nudge-value { height: 100%; color: inherit; background: transparent; border: 0; }
+.fx-panel .table-lcd-row .nudge-value > [role='spinbutton'] { display: inline-flex; align-items: center; height: 100%; min-width: 0; padding: 0; }
+.fx-panel .table-lcd-row :is(.is-n, .is-v) .nudge-value, .fx-panel .table-lcd-row :is(.is-n, .is-v) .nudge-value > [role='spinbutton'] { width: 100%; }
+.fx-panel .table-lcd .nudge-value > input { width: 60px; color: var(--ph-text); background: #15161c; }
+.fx-panel .table-lcd .drag-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; font-size: 16px; pointer-events: none; }
+.fx-panel .table-lcd-row .drag-pick { flex: none; color: inherit; }
+.fx-panel .table-lcd-row .drag-pick:only-child { flex: 1; }
+.fx-panel .table-lcd-row > .is-n.has-value { color: var(--ph-text); }
+.fx-panel .table-lcd-row > .is-v.has-value { color: var(--ph-vol); }
+.fx-panel .table-lcd-row > .is-fx1.has-value { color: var(--ph-fx1); }
+.fx-panel .table-lcd-row > .is-fx2.has-value { color: var(--ph-fx2); }
+.fx-panel .table-lcd-row > .is-fx3.has-value { color: var(--ph-fx3); }
+.fx-panel .table-lcd-number { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ph-step); touch-action: none; }
+.fx-panel .table-lcd-number.is-beat { color: var(--ph-text); }
+.fx-panel .table-lcd-number.is-picked { background: var(--ph-inst); color: #050506; }
+/* A FLOW cell of an old save that has no place in the FX columns still plays, so its row says so. */
+.fx-panel .table-lcd-number small { font: 400 10px/1.1 'SPM8x Big Solid', monospace; color: var(--ph-late); text-align: left; }
+.fx-panel .table-lcd .phr-title .drag-pick { color: var(--ph-text); }
+.fx-panel .table-lcd .phr-title :is(.drag-pick, .nudge-value, .nudge-value > span, .phr-field > b) { font: 400 20px/1 'SPM8x Big Beam Small', monospace; }
+.fx-panel .table-lcd .phr-title .nudge-value { height: 25px; background: transparent; border: 0; color: var(--ph-text); }
+.fx-panel .table-lcd .phr-title .nudge-value > [role='spinbutton'] { min-width: 0; padding: 0; }
+.fx-panel .table-lcd .phr-title .table-used em { font: 400 10px/1 'SPM8x Big Solid', monospace; color: var(--ph-step); }
+.fx-panel .table-lcd .phr-tools button.is-go { background: var(--ph-early); color: #050506; }
+.fx-panel .table-lcd .phr-tools button:disabled { color: var(--ph-empty); }
+@media (orientation: portrait) {
+  .fx-panel .table-lcd .table-used { display: none; }
+  .fx-panel .phr-full.table-lcd .phr-foot .phr-foot-msg:not(.is-alert) { max-height: 38px; font-size: 12px; line-height: 1.04; }
+}
+@container (min-width: 1000px) and (min-height: 456px) {
+  .fx-panel .table-lcd-row { --beam: 'SPM8x Big Beam', monospace; --size: 30px; --u: 1.5px; }
+  .fx-panel .table-lcd-row .phrase-cursor { --cursor: 30px; }
+  .fx-panel .table-lcd :is(.table-lcd-header, .table-lcd-row) { grid-template-columns: 74px 104px 84px repeat(3, minmax(0, 1fr)); column-gap: 12px; }
+  .fx-panel .table-lcd-header { font-size: 20px; }
+  .fx-panel .table-lcd-header > span:nth-child(n+2), .fx-panel .table-lcd-row > div { padding-left: 20px; }
+  .fx-panel .table-lcd-grid > .phrase-cursor { --cursor: 30px; }
+}

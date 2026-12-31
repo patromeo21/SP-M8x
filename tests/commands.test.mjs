@@ -31,13 +31,14 @@ test('pickers only offer commands that work today, in the cells that can run the
   assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'TIC', 'GGR', 'GRV', 'RMX', 'HOP', 'REP', 'RTO']);
   // Step 6b (owner 2026-12-15): PM and LOF retired; BC is the per-hit degrade.
   assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'BC', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'TIC', 'GGR', 'GRV', 'RMX', 'HOP', 'REP', 'RTO']);
-  assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'RND', 'RNL', 'TIC', 'HOP', 'REP', 'RTO']);
+  assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'RND', 'RNL', 'TIC', 'HOP', 'REP', 'RTO', 'THO']);
   assert.ok(!codes('table', 2).includes('NTH') && !codes('table', 2).includes('SED'), 'NTH and SED are phrase-only');
   assert.ok(!codes('phrase', 1).includes('EA3'), 'EA3/EA4 are kept for old saves but not offered');
   assert.ok(!COMMANDS.some((command) => ['FL', 'DL', 'PS', 'LF'].includes(command.code)), 'old names are gone (Stage 4.4e-6a)');
   assert.ok(!COMMANDS.some((command) => ['PM', 'LOF'].includes(command.code)), 'PM and LOF are retired (step 6b)');
   assert.ok(!codes('phrase', 1).includes('ET1'), 'mod restarts are table-only (Stage 4.4e-5)');
-  assert.deepEqual(codes('table', 'flow'), ['TIC', 'THO']);
+  // The FLOW column is gone (owner 2026-12-31, as on the M8): THO sits in the FX columns with TIC and HOP.
+  assert.deepEqual(codes('table', 'flow'), []);
   assert.deepEqual(codes('phrase', 'tblx'), ['TBL', 'TBX']);
   // TIC joined the phrase on 2026-12-31 (owner): the speed of the TBX beside it.
   assert.ok(!codes('phrase', 1).includes('THO'), 'table hops never show in the phrase');

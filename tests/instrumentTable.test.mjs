@@ -342,7 +342,7 @@ test('each FX column has its own playhead: HOP and TIC move one column only (Sta
 test('column flow commands are validated (Stage 4.4d-3)', () => {
   projectController.updatePadTableStep('D3', 0, { fx2Flow: { code: 'HOP', value: 512, count: 15 } });
   assert.deepEqual(projectController.getPadInstrumentTable('D3').steps[0].fx2Flow, { code: 'HOP', value: 512, count: 15 });
-  for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 255 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 1 }]) {
+  for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 255 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 513 }, { code: 'THO', value: 1, count: 1 }]) {
     assert.throws(() => projectController.updatePadTableStep('D3', 0, { fx1Flow: bad }), /Table/);
   }
 });

@@ -14,7 +14,6 @@ import {
 import type { PadSlot } from '../sampler/usePadBank';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import { euclidPlan } from './euclidPattern';
-import { InstrumentTableEditor } from './InstrumentTableEditor';
 import { EuclidPanel } from './EuclidPanel';
 import { PocketPanel } from './PocketPanel';
 import { feelOffset, leastPull, pullAt, type Pocket } from './pocket';
@@ -87,14 +86,6 @@ const PHRASE_GRID_TEMPLATE: React.CSSProperties = {
   alignItems: 'center',
 };
 
-const TABLE_GRID_TEMPLATE: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns:
-    '88px minmax(72px, 0.9fr) minmax(96px, 1.1fr) minmax(110px, 1.4fr) minmax(76px, 0.9fr) minmax(76px, 0.9fr)',
-  columnGap: '6px',
-  alignItems: 'center',
-};
-
 /** Values that open under the rows of the LCD phrase views. */
 export type PhraseTool = 'euclid' | 'pocket';
 
@@ -106,14 +97,11 @@ export interface EditorProps {
   transportPlaying: boolean;
   transportPaused: boolean;
   transportBusy: boolean;
-  mode: 'phrase' | 'table';
   /** Where the playing track is, for the small phrase's FOLLOW; without it the screens' own place shows. */
   place?: TrackPlace | null;
   linkedPad?: { padId: string; name: string; playMode: string; sliActive?: boolean; sliceMarkers?: number[] };
   recordedTakeTracks?: ReadonlySet<number>;
   onTrackViewed?: (trackIndex: number) => void;
-  /** Plays a pad with its instrument table, without recording (Stage 4.4c-2). */
-  onAuditionPad?: (padId: string) => void;
   /**
    * 'lcd': the main panel's small PHRASE overlay (CSS step 3b): LCD look, every step in one scroll.
    * 'lcd-full': the full ⤢ phrase view (CSS step 3c): LCD header line (phrase, track and
@@ -212,7 +200,7 @@ function listSoundTables(): { number: number; label: string }[] {
 /** The phrase on screen: its number, and where it is in the song and saved. */
 interface ShownPhrase { number: number; songRow: number; chainRow: number; patternIndex: number; slot: number }
 
-/** The phrase the selected track plays at the screens' place (or at `place`, while FOLLOW goes along), or the TABLE page. */
+/** The phrase the selected track plays at the screens' place (or at `place`, while FOLLOW goes along). */
 export function PhraseTableEditor(props: EditorProps) {
   const [, refresh] = useState(0);
   useEffect(() => projectController.subscribe(() => refresh((count) => count + 1)), []);
@@ -222,8 +210,6 @@ export function PhraseTableEditor(props: EditorProps) {
   const phrase: ShownPhrase | null = props.place ? { number: props.place.phrase, songRow: props.place.row, chainRow: props.place.chainRow, ...phraseSlot(props.place.phrase) }
     : viewed && { ...viewed, songRow: row };
   if (phrase && patterns[phrase.patternIndex]) return <PhraseEditor {...props} phrase={phrase} />;
-  // The table page works without one.
-  if (props.mode === 'table') return <PhraseEditor {...props} phrase={{ number: phraseNumber(0, track), songRow: row, chainRow: 0, patternIndex: 0, slot: track }} />;
   return (
     <section className={`phrase-panel ${props.look === 'lcd' ? 'phr-lcd phr-small' : props.look === 'lcd-full' ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col font-mono text-xs`}>
       {props.look === 'lcd-full' && (
@@ -243,17 +229,9 @@ export function PhraseTableEditor(props: EditorProps) {
 
 function PhraseEditor({
   slots, activeStep, delayedSteps, transportPlaying, transportPaused,
-  transportBusy, mode, phrase, linkedPad,
-  recordedTakeTracks, onTrackViewed, onAuditionPad, look = 'default', openTool = null, recording = false, onReadyPads,
+  transportBusy, phrase, linkedPad,
+  recordedTakeTracks, onTrackViewed, look = 'default', openTool = null, recording = false, onReadyPads,
 }: EditorProps & { phrase: ShownPhrase }) {
-  // One TABLE view (Stage 4.4d-2): the selected pad's own table, or a free table from the pool.
-  const [tableView, setTableView] = useState<'sound' | number>('sound');
-  // ⇄ memory (2026-12-08): the last free table opened, so ⇄ can always flip back to it.
-  const [lastFreeTable, setLastFreeTable] = useState<number | null>(null);
-  useEffect(() => {
-    if (typeof tableView === 'number') setLastFreeTable(tableView);
-  }, [tableView]);
-  const [tableId, setTableId] = useState<number | null>(null);
   const [trackIndex, setTrackIndex] = useState(() => projectController.getSelectedTrackIndex());
   const [selectedClearPadIds, setSelectedClearPadIds] = useState<string[]>([]);
   const [clearStatus, setClearStatus] = useState('');
@@ -277,9 +255,6 @@ function PhraseEditor({
     if (rerollTimer.current !== null) window.clearTimeout(rerollTimer.current);
     rerollTimer.current = window.setTimeout(() => { rerollTimer.current = null; setRerollFlash(false); }, 450);
   };
-  const tables = projectController.getTables();
-  const selectedFree = typeof tableView === 'number' ? tables.find((item) => item.id === tableView) : undefined;
-  void tableId;
   const populatedPads = useMemo(() => Object.values(slots).filter((slot) => Boolean(slot.sampleKey || slot.buffer)), [slots]);
   // Each track's own row while playing (GRV drift, HOP, RMX, step 3b-2): the cursor follows the track on screen.
   const [trackRow, setTrackRow] = useState(-1);
@@ -314,8 +289,6 @@ function PhraseEditor({
     setPickedInLane(false);
     setFocusedPhraseStepIndex(stepIndex);
     if (padId) setFocusedPadId(padId);
-    const step = pattern?.tracks[slot]?.steps[stepIndex];
-    if (typeof step?.tableId === 'number') setTableId(step.tableId);
   };
 
   const toggleClearPad = (padId: string) => {
@@ -334,16 +307,6 @@ function PhraseEditor({
   };
 
   if (!pattern) return <p role="alert">Active phrase is unavailable.</p>;
-
-  const effectiveLinkedPad = focusedPadId && slots[focusedPadId]
-    ? {
-        padId: focusedPadId,
-        name: slots[focusedPadId].name || focusedPadId,
-        playMode: linkedPad?.playMode ?? 'one-shot',
-        sliActive: linkedPad?.sliActive,
-        sliceMarkers: linkedPad?.sliceMarkers,
-      }
-    : linkedPad;
 
   // EUCLID pad: its own pick, else the pad in use. An empty pad says so and leaves EUCLID where it was, else on the
   // phrase's focused pad or the first loaded one.
@@ -528,7 +491,7 @@ function PhraseEditor({
   return (
     // Touching the rows takes the bottom line's last message away, so the help for that cell can show.
     <section {...commandHelpHandlers} onPointerDownCapture={(event) => { if (full && clearStatus && event.target instanceof Element && event.target.closest('.phrase-grid-scroll')) setClearStatus(''); }}
-      className={`${mode === 'phrase' ? 'phrase-panel' : 'table-panel'} ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} ${small && (euclidOpen || pocketOpen) ? 'has-euclid' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
+      className={`phrase-panel ${look === 'lcd' ? 'phr-lcd phr-small' : full ? 'phr-lcd phr-full' : ''} ${small && (euclidOpen || pocketOpen) ? 'has-euclid' : ''} relative flex-1 min-h-0 flex flex-col gap-2 p-3 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl font-mono text-xs overflow-visible`}>
       <CommandHelpLine />
       <div className="phrase-toolbar flex flex-wrap items-center gap-2">
         <label className="control-block">TRK <select aria-label="Phrase track" className={fieldClass} value={trackIndex}
@@ -553,7 +516,6 @@ function PhraseEditor({
             ))}
           </>
         )}
-        {mode === 'phrase' ? (
           <>
             <span className="control-block">PHR {toHex(phrase.number)}</span>
             <button type="button" className={buttonClass} aria-label="New phrase" disabled={recording} onClick={addPhrase}>＋</button>
@@ -567,47 +529,6 @@ function PhraseEditor({
               {selectedClearPadIds.length > 0 ? `CLR PHR (${selectedClearPadIds.length})` : 'CLR PHR'}
             </button>
           </>
-        ) : (
-          <>
-            <label className="control-block">TABLE <select aria-label="Table" className={fieldClass} value={String(tableView)}
-              onChange={(event) => setTableView(event.target.value === 'sound' ? 'sound' : Number(event.target.value))}>
-              <option value="sound">SOUND{effectiveLinkedPad ? ` ${effectiveLinkedPad.padId}` : ''}</option>
-              {tables.map((item) => (
-                <option key={item.id} value={item.id}>{freeTableLabel(item.id)}{(item.start ?? 'grid') === 'grid' ? ' GRID' : ''}</option>
-              ))}
-            </select></label>
-            {(() => {
-              // Table identity (Stage 4.6d): ⇄ jumps between the sound table and the free table the
-              // focused step runs; ＋ makes a new free table and puts it in the focused step's TBX.
-              const focusedStep = focusedPhraseStepIndex === null ? undefined : track.steps[focusedPhraseStepIndex];
-              const stepFreeTable = typeof focusedStep?.tableId === 'number'
-                ? focusedStep.tableId
-                : typeof focusedStep?.tbl === 'number' && focusedStep.tbl >= FREE_TABLE_BASE ? focusedStep.tbl - FREE_TABLE_BASE + 1 : null;
-              const exists = (id: number | null): id is number => id !== null && tables.some((item) => item.id === id);
-              // The focused step's free table wins; otherwise the last free table opened.
-              const swapTo: 'sound' | number | null = tableView === 'sound'
-                ? (exists(stepFreeTable) ? stepFreeTable : exists(lastFreeTable) ? lastFreeTable : null)
-                : 'sound';
-              return (
-                <>
-                  <button type="button" className={buttonClass} disabled={swapTo === null}
-                    aria-label={swapTo === 'sound' ? 'Switch to the sound table' : swapTo === null ? 'Open or make a free table first' : `Switch to table ${freeTableLabel(swapTo)}`}
-                    onClick={() => { if (swapTo !== null) setTableView(swapTo); }}>⇄</button>
-                  <button type="button" className={buttonClass}
-                    aria-label={focusedPhraseStepIndex === null ? 'New free table' : `New free table in the TBX of step ${focusedPhraseStepIndex + 1}`}
-                    onClick={() => {
-                      const id = projectController.createTable(trackIndex);
-                      // TBX has its own column, so the step keeps any TBL it has.
-                      if (focusedPhraseStepIndex !== null && focusedStep) {
-                        projectController.updateStep(patternIndex, focusedPhraseStepIndex, { tableId: id }, slot);
-                      }
-                      setTableView(id);
-                    }}>＋</button>
-                </>
-              );
-            })()}
-          </>
-        )}
       </div>
 
       <div className="multi-pad-clear-scope flex flex-wrap items-center gap-1 text-[10px]" aria-label="Clear only these pads">
@@ -635,7 +556,7 @@ function PhraseEditor({
         {clearStatus && <span role="status" className="text-amber-300 ml-1">{clearStatus}</span>}
       </div>
 
-      {full && mode === 'phrase' && (
+      {full && (
         <FullHead pattern={pattern} phrase={phrase} chain={state.tracker.song?.[phrase.songRow]?.[trackIndex] ?? 0} trackIndex={trackIndex} slots={slots}
           cursorStep={transportPlaying ? cursorStep : focusedPhraseStepIndex ?? -1}
           recordedTakeTracks={recordedTakeTracks} onTrack={openTrack}
@@ -643,7 +564,6 @@ function PhraseEditor({
           zoom={laneZoom} laneStep={laneStep} mttMs={mttMs} onLaneZoom={(zoom) => (zoom === 'bar' ? setLaneZoom('bar') : showLaneStep(laneStep, zoom))}
           onLaneStep={showLaneStep} onNudge={nudgeHit} />
       )}
-      {mode === 'phrase' ? (
         <PhraseRows
           key={`${phrase.number}-${trackIndex}`}
           pattern={pattern} patternIndex={patternIndex} trackIndex={slot} slots={slots}
@@ -653,32 +573,18 @@ function PhraseEditor({
           focusedPadId={focusedPadId} onFocusStepPad={handleFocusPhraseStepPad} small={small}
           full={full} loop={loop} toolOpen={full && (euclidOpen || pocketOpen)} pickedInLane={pickedInLane} onReadyPads={onReadyPads}
         />
-      ) : tableView === 'sound' ? (
-        effectiveLinkedPad ? (
-          <InstrumentTableEditor key={effectiveLinkedPad.padId}
-            target={{ kind: 'pad', padId: effectiveLinkedPad.padId, padName: effectiveLinkedPad.name }}
-            auditionPadId={effectiveLinkedPad.padId} onAudition={onAuditionPad} />
-        ) : (
-          <p className="text-zinc-400">Select a pad to edit its sound table.</p>
-        )
-      ) : selectedFree ? (
-        <InstrumentTableEditor key={`free-${selectedFree.id}`} target={{ kind: 'free', tableId: selectedFree.id }}
-          auditionPadId={effectiveLinkedPad?.padId} onAudition={onAuditionPad} />
-      ) : (
-        <p className="text-zinc-400">Create a reusable table, then assign it to a phrase step.</p>
-      )}
-      {(full || small) && mode === 'phrase' && euclidOpen && euclidPadId && (
+      {(full || small) && euclidOpen && euclidPadId && (
         <EuclidPanel padId={euclidPadId} padName={slots[euclidPadId]?.name ?? ''} trackIndex={trackIndex} length={pattern.length}
           steps={euclidStepsNow} hits={euclidHitsNow} rot={euclidRotNow} busy={recording || euclidLoading}
           onPad={euclidSet((direction: 1 | -1) => setEuclidPad(loadedIds[(loadedIds.indexOf(euclidPadId) + direction + loadedIds.length) % loadedIds.length] ?? euclidPadId))}
           onSteps={euclidSet((next: number) => { setEuclidSteps(next); setEuclidHits((hitsNow) => Math.min(hitsNow, next)); })}
           onHits={euclidSet(setEuclidHits)} onRot={euclidSet(setEuclidRot)} onApply={() => { void applyEuclid(); }} />
       )}
-      {(full || small) && mode === 'phrase' && pocketOpen && (
+      {(full || small) && pocketOpen && (
         <PocketPanel trackIndex={trackIndex} sound={trackSound(pattern, slot, slots)} pocket={pocket ?? {}} pullable={pullable} unitMs={mttMs * clockScale} onTrack={turnTrack} onPocket={setPocket} charge={pass?.view.charge ?? null} />
       )}
-      {small && mode === 'phrase' && openTool && <div className="phr-foot" aria-label={`${openTool.toUpperCase()} message`}>{pocketOpen && swingKeys}{footMessage}</div>}
-      {full && mode === 'phrase' && (
+      {small && openTool && <div className="phr-foot" aria-label={`${openTool.toUpperCase()} message`}>{pocketOpen && swingKeys}{footMessage}</div>}
+      {full && (
         <div className="phr-foot" aria-label="Phrase tools">
           <span className="phr-bank" role="group" aria-label="Phrase tool bank">
             <button type="button" className={euclidOpen || pocketOpen ? '' : 'on'} aria-pressed={!euclidOpen && !pocketOpen} onClick={() => openTab('tools')}>EDIT</button>

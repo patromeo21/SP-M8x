@@ -21,6 +21,7 @@ import {
   type Chain, type ChainPhrase,
 } from '../tracker/songGrid';
 import { splitPhrases } from './phraseMigration';
+import { moveProjectFlow } from './tableFlow';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
 import {
@@ -174,7 +175,8 @@ export interface TrackerStepItem {
 }
 
 /**
- * A table flow command (Stage 4.4d). TIC sets ticks per row from this row on (1-254);
+ * A table flow command (Stage 4.4d), of the FLOW column that left the screen on 2026-12-31 (tableFlow.ts moves what it
+ * held into the FX columns). TIC sets ticks per row from this row on (1-254);
  * THO jumps to a row number (1-512). Instrument tables only; GRID tables ignore them.
  */
 export type TableFlowCode = 'TIC' | 'THO';
@@ -186,9 +188,9 @@ export interface TableFlow {
 /**
  * A flow command in one FX column (Stage 4.4d-3). Each FX column has its own playhead:
  * TIC (1-254) sets that column's ticks per row; HOP sends only that column to row `value`
- * (1-512), `count` times per note (0 = every time). The FLOW column's TIC and THO move all columns.
+ * (1-512), `count` times per note (0 = every time); THO sends every column there, as on the M8.
  */
-export type TableColumnFlowCode = 'TIC' | 'HOP';
+export type TableColumnFlowCode = 'TIC' | 'HOP' | 'THO';
 export interface TableColumnFlow {
   code: TableColumnFlowCode;
   value: number;
@@ -913,6 +915,8 @@ function migrateProject(state: ProjectState): boolean {
     changed = true;
   }
   Object.assign(state.tracker, song ?? songFromPatterns(state.tracker.patterns, loopPages));
+  // The FLOW column is gone (owner 2026-12-31): what it held moves into the FX columns.
+  if (moveProjectFlow(state)) changed = true;
   return tablesChanged || changed;
 }
 
@@ -1060,9 +1064,9 @@ function sanitizeTableStepChanges(rawChanges: Partial<TableStep>): Partial<Table
   for (const key of ['fx1Flow', 'fx2Flow', 'fx3Flow'] as const) {
     if (changes[key] === undefined) continue;
     const flow = changes[key] as unknown as { code?: unknown; value?: unknown; count?: unknown } | null;
-    if (flow === null || typeof flow !== 'object') throw new Error('Table column flow must be TIC or HOP with a value.');
-    const max = flow.code === 'TIC' ? 254 : flow.code === 'HOP' ? MAX_TABLE_ROWS : 0;
-    if (max === 0) throw new Error('Table column flow must be TIC or HOP.');
+    if (flow === null || typeof flow !== 'object') throw new Error('Table column flow must be TIC, HOP or THO with a value.');
+    const max = flow.code === 'TIC' ? 254 : flow.code === 'HOP' || flow.code === 'THO' ? MAX_TABLE_ROWS : 0;
+    if (max === 0) throw new Error('Table column flow must be TIC, HOP or THO.');
     if (!Number.isInteger(flow.value) || (flow.value as number) < 1 || (flow.value as number) > max) {
       throw new Error(`Table ${String(flow.code)} must be 1 to ${max}.`);
     }
@@ -3009,6 +3013,20 @@ class ProjectController {
     const sanitizedChanges = sanitizeTableStepChanges(changes);
     Object.assign(step, sanitizedChanges);
     if (table) extendTableToRow(table, stepIndex);
+    this.notify();
+  }
+
+  /** Several rows of one table changed at once: a free table's as one undo step; a sound's own table, like the rest of the sound, is outside undo. */
+  public editTableRows(target: { padId: string } | { tableId: number }, rows: readonly (readonly [number, Partial<TableStep>])[]): void {
+    this.assertWritable();
+    const clean = rows.map(([index, changes]) => [index, sanitizeTableStepChanges(changes)] as const);
+    const table = 'padId' in target ? this.getPadInstrument(target.padId).table : this.getFreeTable(target.tableId);
+    if (!table || clean.length === 0) return;
+    if (clean.some(([index]) => !Number.isInteger(index) || !table.steps[index])) throw new Error('No such table row.');
+    for (const [index, changes] of clean) {
+      Object.assign(table.steps[index], changes);
+      extendTableToRow(table, index);
+    }
     this.notify();
   }
 

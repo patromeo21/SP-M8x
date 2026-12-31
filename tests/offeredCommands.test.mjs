@@ -39,8 +39,8 @@ test('phrase: every offered command goes in, on the step and on a stacked hit', 
 
 test('tables: every offered command goes in', () => {
   const id = pc.createTable();
-  // TIC and HOP are a column's flow in a table, kept in their own field.
-  for (const { code, lane, min, max } of offered('table').filter((item) => item.code !== 'TIC' && item.code !== 'HOP')) for (const value of [min, max]) {
+  // TIC, HOP and THO are a column's flow in a table, kept in their own field.
+  for (const { code, lane, min, max } of offered('table').filter((item) => !['TIC', 'HOP', 'THO'].includes(item.code))) for (const value of [min, max]) {
     pc.updateTableStep(id, 0, { [lane]: code, [`${lane}Value`]: value });
     const row = pc.getTables().find((table) => table.id === id).steps[0];
     assert.deepEqual([row[lane], row[`${lane}Value`]], [code, value], `${code} in ${lane}`);

@@ -440,6 +440,7 @@ function playRow(
     } else {
       const flow = column === 'fx1' ? step?.fx1Flow : column === 'fx2' ? step?.fx2Flow : step?.fx3Flow;
       if (flow?.code === 'TIC') head.rate = clampTic(flow.value);
+      else if (flow?.code === 'THO') jumpAll = Math.floor(flow.value) - 1;
       else if (flow?.code === 'HOP') {
         const count = flow.count ?? 0;
         const left = hopsLeft[index].get(head.row) ?? count;

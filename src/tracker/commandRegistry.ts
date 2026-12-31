@@ -13,7 +13,7 @@ export type CommandScope = 'track' | 'voice';
 export type CommandMode = 'relative' | 'absolute';
 export type CommandPlace = 'phrase' | 'table' | 'both';
 /** Which cells may hold it today: FX1-FX3, the table FLOW column, or the phrase TBL/X column. */
-export type CommandColumn = 1 | 2 | 3 | 'flow' | 'tblx';
+export type CommandColumn = 1 | 2 | 3 | 'tblx';
 
 export interface CommandInfo {
   /** Stored code. */
@@ -49,7 +49,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { code: 'ECH', name: 'Echo throw', group: 'Throws', valueKind: 'xy', help: 'Echo on this hit, locked to tempo. X: time (0 = 1/32, B = 5/16, F = 3/4). Y: feedback.', min: 0, max: 255, defaultValue: 0x73, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2], available: true },
   { code: 'BND', name: 'Bend', group: 'Note', help: 'Bends this hit up or down by -24 to +24 semitones (was PS).', min: -24, max: 24, defaultValue: 0, scope: 'voice', mode: 'relative', place: 'both', columns: [1, 2], available: true },
   { code: 'BC', name: 'Degrade', group: 'Throws', help: 'Degrades this hit: darker, driven and crushed, light grit to 4-bit crunch at FF.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'both', columns: [3], available: true },
-  { code: 'TIC', name: 'Table tick', group: 'Flow', help: 'Ticks per table row (06 = a step). Phrase: speed of the TBX here, or this hit\'s table.', min: 1, max: 254, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3, 'flow'], available: true },
+  { code: 'TIC', name: 'Table tick', group: 'Flow', help: 'Ticks per table row (06 = a step). Phrase: speed of the TBX here, or this hit\'s table.', min: 1, max: 254, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'GGR', name: 'Global groove', group: 'Flow', help: 'From this row on every track plays groove XX (00-1F). STOP: the song groove.', min: 0, max: 31, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'GRV', name: 'Track groove', group: 'Flow', help: 'From this row on this track plays groove XX (00-1F) on its own clock. STOP ends it.', min: 0, max: 31, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
   { code: 'RMX', name: 'Remix', group: 'Flow', valueKind: 'xy', help: 'Tracks to the left restart at row Y on this track\'s next step. X 0: all, 1-7: T1 to TX.', min: 0, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'phrase', columns: [1, 2, 3], available: true },
@@ -57,7 +57,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   // REP and RTO (owner 2026-12-31, as on the M8): two cells make a ramp.
   { code: 'REP', name: 'Repeat', group: 'Flow', help: 'Adds XX to this lane\'s last command on every step (table: row). 00 stops it.', min: -127, max: 127, defaultValue: 8, scope: 'track', mode: 'relative', place: 'both', columns: [1, 2, 3], available: true },
   { code: 'RTO', name: 'Repeat to', group: 'Flow', help: 'After REP: the value where the ramp stops and stays.', min: -127, max: 255, defaultValue: 0, scope: 'track', mode: 'absolute', place: 'both', columns: [1, 2, 3], available: true },
-  { code: 'THO', name: 'Table hop', group: 'Flow', help: 'Sends every column of the table to a row.', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: ['flow'], available: true },
+  { code: 'THO', name: 'Table hop', group: 'Flow', help: 'Sends every column of the table to a row.', min: 1, max: 512, defaultValue: 1, scope: 'voice', mode: 'absolute', place: 'table', columns: [1, 2, 3], available: true },
   { code: 'TBL', name: 'Table', group: 'Flow', help: 'This hit uses another table instead of the sound\'s own.', min: 0, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: ['tblx'], available: true },
   { code: 'TBX', name: 'Aux table', group: 'Flow', help: 'A free table runs on across this track\'s hits until TBX 00. TIC beside it: its speed.', min: 128, max: 255, defaultValue: 128, scope: 'voice', mode: 'absolute', place: 'phrase', columns: ['tblx'], available: true },
   // Approved, not built yet (each switches on in its own commit).

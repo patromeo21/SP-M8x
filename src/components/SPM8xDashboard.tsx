@@ -21,6 +21,7 @@ import { projectController, type PhraseTrack } from '../project/projectControlle
 import { toHex } from './hex';
 import { isOpenTrack, phraseSlot, phrasesOfPlan, savedPhrase, type PlayPlan, type TrackPlace } from '../tracker/songGrid';
 import { ChainScreen, SongScreen } from '../tracker/SongScreens';
+import { TableScreen } from '../tracker/TableScreen';
 import { PhraseTableEditor, type EditorProps } from '../tracker/PhraseTableEditor';
 import { chromaticNote } from '../sampler/chromatic';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
@@ -52,7 +53,7 @@ import { currentHitVelocity, fixedVelocity, isVelocityMode, setFixedVelocity, se
 import { isRecQuant, quantizeOnRows, REC_QUANT_OPTIONS, replaceWindowFor, saveRecBars, saveRecQuant, savedRecBars, savedRecQuant, type RecBars, type RecQuant } from '../tracker/recordQuantize';
 import { CALIBRATION_BEATS, CALIBRATION_LISTEN_BEATS, calibrationOffsetMs, recordOffsetSeconds, saveRecordOffsetMs, savedRecordOffsetMs } from '../tracker/recordOffset';
 
-export type WorkspaceTab = 'panel' | 'phrase' | 'table' | 'song' | 'mixer' | 'sampler';
+export type WorkspaceTab = 'panel' | 'phrase' | 'song' | 'mixer' | 'sampler';
 
 export interface SPM8xDashboardProps {
   initialTab?: WorkspaceTab;
@@ -782,15 +783,10 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
 
   /** The existing views, shared by their tabs and the PANEL's MENU frame (CSS step 3a, 2026-12-20). */
   const viewFor = (view: MenuPage, parts?: SamplerParts): React.ReactNode => {
-    if (view === 'table') return (
-      <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
-        transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="table"
-        linkedPad={linkedPad} onAuditionPad={auditionPad} />
-    );
     if (view === 'sampler' && parts) return <SamplerPage padBank={padBank} recorder={recorder} parts={parts} />;
     if (view === 'sampler') return <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} />;
     if (view === 'song') return <SongScreen onOpenChain={() => undefined} />;
-    if (view === 'groove') return null;
+    if (view === 'groove' || view === 'table') return null;
     return (
       <>
         <MixerTrackFaders />
@@ -899,7 +895,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[var(--bg-canvas)] border-b border-[var(--border-grid)] shrink-0">
         <h1 className="text-xs font-black tracking-widest text-[var(--accent-phrase)]">SP-M8x <span className="text-zinc-500 font-normal">v0.9.2</span></h1>
         <nav className="workspace-nav flex items-center space-x-1 bg-zinc-950 p-1 rounded-lg border border-[var(--border-grid)]">
-          {(['panel', 'phrase', 'table', 'song', 'mixer', 'sampler'] as const).map((tab) => (
+          {(['panel', 'phrase', 'song', 'mixer', 'sampler'] as const).map((tab) => (
             <button key={tab} type="button" aria-current={currentTab === tab ? 'page' : undefined} onClick={() => setCurrentTab(tab)}
               className={`px-3 py-1 text-[10px] font-bold tracking-wider rounded uppercase border ${currentTab === tab ? 'text-[var(--accent-phrase)] border-[var(--accent-phrase)] bg-cyan-950/40' : 'text-zinc-500 border-transparent'}`}>[ {tab} ]</button>
           ))}
@@ -927,7 +923,7 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
         </div>
       </header>
       {panelView && moreOpen && renderPanelMore()}
-      <main className={`workspace-main relative ${currentTab === 'table' ? 'workspace-main-table' : ''} ${panelView ? 'is-panel-main' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
+      <main className={`workspace-main relative ${panelView ? 'is-panel-main' : ''} flex-1 flex overflow-hidden p-3 gap-3 bg-[var(--bg-shell-deep)]`}>
         {currentTab === 'panel' ? (
           // CSS stage step 2: the v5 main panel, opened first; the other tabs stay until step 3 swaps the views.
           <MainPanel bpm={currentBpm} onBpmChange={handleBpmChange} onRevert={handleRevert} onTapTempo={handleTapTempo}
@@ -952,27 +948,28 @@ export const SPM8xDashboard: React.FC<SPM8xDashboardProps> = ({ initialTab = 'pa
             masterVolume={<MasterVolume />}
             renderSong={(onOpenChain) => <SongScreen onOpenChain={onOpenChain} />}
             renderChain={(onOpenPhrase) => <ChainScreen onOpenPhrase={onOpenPhrase} />}
+            renderTable={(pad) => <TableScreen key={pad.id} pad={pad} onAudition={auditionPad} />}
             renderPhrase={(openTool, place) => (
               <PhraseTableEditor look="lcd" place={place} openTool={openTool} recording={armed && (playing || starting)} onReadyPads={readyPads} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
-                transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
+                transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting}
                 linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             )}
             renderPhraseFull={(openTool) => (
               <PhraseTableEditor look="lcd-full" openTool={openTool} recording={armed && (playing || starting)} slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
-                transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
+                transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting}
                 linkedPad={linkedPad}
                 recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} onReadyPads={readyPads} />
             )} />
         ) : currentTab === 'phrase' ? (
           <div className="phrase-workspace">
             <PhraseTableEditor slots={padBank.slots} activeStep={visibleStep} delayedSteps={delayedSteps}
-              transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting} mode="phrase"
+              transportPlaying={playing} transportPaused={paused} transportBusy={playing || starting}
               linkedPad={linkedPad}
               recordedTakeTracks={recordedTakeTracks} onTrackViewed={clearViewedTakeTrack} />
             <SamplerWorkspace padBank={padBank} recorder={recorder} triggerPad={triggerPad} compact />
           </div>
-        ) : (currentTab === 'table' || currentTab === 'sampler') ? viewFor(currentTab) : (
+        ) : currentTab === 'sampler' ? viewFor(currentTab) : (
           <section className="workspace-secondary flex-1 p-4 bg-[var(--bg-canvas)] border border-[var(--border-grid)] rounded-xl">
             <h2 className="text-sm text-cyan-300 uppercase">{currentTab}</h2>
             {viewFor(currentTab === 'song' ? 'song' : 'mixer')}
