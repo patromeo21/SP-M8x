@@ -442,6 +442,7 @@ Smoke test at the end: groove feel, MTT nudges, loop wraps, takes, captures.
     - Slide down the row numbers for a range, then FILL (writes the values between its first and last row, like the M8's interpolate), CLEAR, DONE. Only on the table; for the phrase it is a suggestion, not approved.
     - PLAY on TABLE plays the phrase, as on the M8 (it played the song). EXIT goes back to the phrase. SOUND > TABLE opens the pad's own table. MENU opens on SAMPLER, as TABLE is a screen of its own. The old table pages are removed.
     - FLOW: THO is a command of the FX columns, like TIC and HOP. Saved FLOW cells move there on load, only where the table then plays the same (src/project/tableFlow.ts; 3,000 random tables identical). A TIC on a sound table's first row becomes the table's own TIC. One that cannot move stays saved, still plays, and shows on its row number.
+    - STOP and PAUSE now clear the row markers (one ran on for the length of the sample).
     - Found, not changed: UNDO covers free tables but not a sound's own table (nor the rest of the sound). Raise with the owner.
     - Measured: LPF -7F to 00 filled over 16 rows at TIC 06, one hit a bar: about 1,000 to 10,000 Hz, every bar. iPad test for the owner covers this branch, TBX and REP together.
   - REP AND RTO on feat/tbx-runs-on, on top of table step 2 (owner 2026-12-31: "Yes ... build REP + RTO"). Not owner-checked yet. Reverses parking REP on 2026-12-04. The M8's ramp: LPF -7F, then REP 08.

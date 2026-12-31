@@ -47,7 +47,7 @@ import { isVoiceCommand } from './commandRegistry';
 import { feelBpm } from './halfTime';
 import { clampMttToRow, M8_TICKS_PER_STEP, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
-import { freeTableKey, padTableKey, recordTableRun, recordTableVisits, soundTableKey } from './tablePlayhead';
+import { clearTableRuns, freeTableKey, padTableKey, recordTableRun, recordTableVisits, soundTableKey } from './tablePlayhead';
 import {
   applyRandomLeft,
   applyRandomReplay,
@@ -736,6 +736,8 @@ export class TrackerBridge {
 
   cancelPending(): void {
     this.stopAllGateVoices();
+    // STOP and PAUSE silence every sound, so no table row is playing any more.
+    clearTableRuns();
   }
 
   /** Plays a step's hits (its stacked events, or the step itself) at `time`. */
