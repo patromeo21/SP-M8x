@@ -37,7 +37,7 @@ import {
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
 import { feelBpm } from './halfTime';
-import { clampMttToRow, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, TICKS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
+import { clampMttToRow, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
 import {
@@ -302,12 +302,11 @@ export class TrackerBridge {
    * sound table). BC, mod and sampler commands need a note and do nothing here.
    */
   /** Glide ticks for a bend or legato note: the step's PSL, else PSL in row 1 of the pad's sound table. */
-  private glideSeconds(cells: readonly (readonly [unknown, unknown])[], padId: string, tickSeconds: number): number {
+  private glideSeconds(cells: readonly (readonly [unknown, unknown])[], padId: string, tickSeconds: number, stepDuration: number): number {
     const stepPsl = cells.find(([code]) => code === 'PSL');
     if (stepPsl) return (typeof stepPsl[1] === 'number' && Number.isFinite(stepPsl[1]) ? Math.max(0, stepPsl[1]) : 0) * tickSeconds;
-    // A sound table's PSL counts the table's ticks, which HALF leaves at the felt tempo.
-    const tableTick = projectController.getState().settings.halfTime ? tickSeconds * 2 : tickSeconds;
-    return (tablePslTicks(projectController.getPadInstrument(padId).table) ?? 0) * tableTick;
+    // A sound table's PSL counts the table's ticks.
+    return (tablePslTicks(projectController.getPadInstrument(padId).table) ?? 0) * this.tableTickFor(stepDuration);
   }
 
   private actOnRinging(step: TrackerStepItem, time: number, trackIndex: number, stepDuration: number): void {
@@ -339,7 +338,7 @@ export class TrackerBridge {
     const sound = soundOffsets(cells);
     if (sound) change.sound = sound;
     if (isNote) {
-      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note) + this.transpose, glide: this.glideSeconds(cells, last.padId, tickSeconds) };
+      change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note) + this.transpose, glide: this.glideSeconds(cells, last.padId, tickSeconds, stepDuration) };
     }
     const bend = toVoiceFxCommand(cells.find(([code]) => code === 'BND')?.[0], cellValue('BND'));
     if (bend?.value !== undefined) change.bendBy = { semitones: bend.value, glide: Math.max(tickSeconds, stepDuration / 2) };
@@ -385,8 +384,6 @@ export class TrackerBridge {
     stepIndex = 0,
     /** Seeded rolls for table RND (Stage 4.4e-6c); live and test calls may leave it out. */
     random?: () => number,
-    /** The step length tables count their ticks from: a POCKET moves a step without changing a table's speed. */
-    tableStep = stepDuration,
     /** POCKET's PULL: seconds back for a hit rounded up a whole step, and the furthest any may go. */
     pull?: { readonly reach: number; readonly limit: number },
   ): void {
@@ -535,7 +532,7 @@ export class TrackerBridge {
       audioEngine.changeVoiceAt(lastOnTrack.voiceId, when, {
         pitchTo: {
           semitones: (settings?.pitch ?? 0) + instrument.fineTune / 100 + semitoneOffset + (phrasePitch ?? 0) + (phraseCents ?? 0) / 100,
-          glide: this.glideSeconds(cells, padId, tickSeconds),
+          glide: this.glideSeconds(cells, padId, tickSeconds, safeDuration),
         },
         ...(Object.keys(phraseRest).length > 0 ? { sound: phraseRest } : {}),
       });
@@ -565,7 +562,7 @@ export class TrackerBridge {
     const tbxId = step.tableId;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
     const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
-    const tableTick = Math.max(0.001, tableStep) / TICKS_PER_STEP;
+    const tableTick = this.tableTickFor(safeDuration);
     const trackTable = buildTableModulation(tbxId, tableTick, instrument.tableTic, window, random);
     const instrumentTable = buildInstrumentTableModulation(
       ownTable,
@@ -703,6 +700,15 @@ export class TrackerBridge {
   private tickSecondsFor(stepDuration: number): number {
     return tickSecondsOf(this.straightStepSeconds ?? Math.max(0.001, stepDuration));
   }
+
+  /**
+   * Seconds per table tick (owner 2026-12-31, as on the M8): fixed at the tempo, so a table runs just as fast on a
+   * swung, POCKET or LOOPER step as on a straight one. HALF leaves it at the tempo the beat is felt at.
+   */
+  private tableTickFor(stepDuration: number): number {
+    const half = this.straightStepSeconds !== null && projectController.getState().settings.halfTime;
+    return this.tickSecondsFor(stepDuration) * (half ? 2 : 1);
+  }
   /**
    * Seconds a hit's MTT moves it on a row `stepDuration` long (groove parity A2): MTT counts 1/8 ticks,
    * a fixed time while the transport plays, up to one step of the row either way. With no transport
@@ -808,13 +814,12 @@ export class TrackerBridge {
     boundary: boolean,
     stepIndex: number,
     random: () => number,
-    tableStep = duration,
     pull?: { readonly reach: number; readonly limit: number },
   ): void {
     if (Array.isArray(events) && events.length > 0) {
-      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random, tableStep, pull);
+      for (const ev of events) this.triggerEvent(step, time, trackId, ev as BridgeStepEvent, duration, boundary, stepIndex, random, pull);
     } else {
-      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random, tableStep, pull);
+      this.triggerEvent(step, time, trackId, undefined, duration, boundary, stepIndex, random, pull);
     }
   }
 
@@ -907,8 +912,8 @@ export class TrackerBridge {
     trackPasses?: readonly number[],
     /** A track on its own groove clock (GRV): DJFX LOOPER repeats on the song clock keep going. */
     ownClock = false,
-    /** Each track's own start and length for this step, and the length its tables run on and PULL's way back (POCKET); unset = the step's. Mixer and delay moves stay on the step. */
-    feel?: { readonly times: readonly number[]; readonly lengths: readonly number[]; readonly tableSteps: readonly number[]; readonly pulls: readonly { readonly reach: number; readonly limit: number }[] },
+    /** Each track's own start and length for this step, and PULL's way back (POCKET); unset = the step's. Mixer and delay moves stay on the step. */
+    feel?: { readonly times: readonly number[]; readonly lengths: readonly number[]; readonly pulls: readonly { readonly reach: number; readonly limit: number }[] },
   ): void {
     const state = projectController.getState();
     const block = state.tracker.patterns[patternIndex] ? patternIndex : state.settings.activePatternIndex;
@@ -996,7 +1001,7 @@ export class TrackerBridge {
         }
         continue;
       }
-      this.fireStep(step, events, feel?.times[id] ?? stepTime, id, feel?.lengths[id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.tableSteps[id], feel?.pulls[id]);
+      this.fireStep(step, events, feel?.times[id] ?? stepTime, id, feel?.lengths[id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.pulls[id]);
     }
     this.transpose = 0;
     // A replayed step's delay and mixer moves already happened.

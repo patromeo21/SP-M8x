@@ -349,8 +349,8 @@ export class TrackerEngine {
   /** How far steps are planned without the extra reach for early hits. */
   private plainHorizon = Infinity;
   private replayTime = 0;
-  /** POCKET: each track's own start and length for the step being scheduled, and the length its tables run on. */
-  private readonly feel = { times: Array<number>(TRACK_COUNT).fill(0), lengths: Array<number>(TRACK_COUNT).fill(0), tableSteps: Array<number>(TRACK_COUNT).fill(0),
+  /** POCKET: each track's own start and length for the step being scheduled. */
+  private readonly feel = { times: Array<number>(TRACK_COUNT).fill(0), lengths: Array<number>(TRACK_COUNT).fill(0),
     pulls: Array.from({ length: TRACK_COUNT }, () => ({ reach: 0, limit: 0 })) };
   /** Edits waiting for the next bar line (EUCLID's APPLY while playing), one per key. */
   private readonly barEdits = new Map<string, () => void>();
@@ -2021,7 +2021,6 @@ export class TrackerEngine {
     if (plays) {
       this.feel.times[trackIndex] = from;
       this.feel.lengths[trackIndex] = lasts;
-      this.feel.tableSteps[trackIndex] = duration;
       this.feel.pulls[trackIndex] = NO_PULL;
       if (pocket?.pull) {
         const before = this.clockNeighbour(clock, count, row, -1);
@@ -2215,7 +2214,6 @@ export class TrackerEngine {
       }
       if (duration === 0) trackMask = 0;
       let felt = false;
-      const takes = this.grooveRows.filter((ticks) => ticks > 0).length;
       for (const trackIndex of [...songTracks, ...loopedTracks]) {
         const pocket = this.pocketFor(trackIndex, this.phraseOn(trackIndex)?.track.pocket);
         const from = this.feelTime(pocket, scheduledStep);
@@ -2228,8 +2226,6 @@ export class TrackerEngine {
           const { reach, limit } = pullAt(pocket, scheduledStep, this.grooveRows, this.pocketScale, before);
           this.setPull(trackIndex, from, { reach: this.positionsToSeconds(reach), limit: this.positionsToSeconds(limit) });
         }
-        // SWING replaces the groove, so its tables run on the even step.
-        this.feel.tableSteps[trackIndex] = pocket?.swing === undefined ? duration : this.positionsToSeconds(this.grooveCycle / takes);
       }
       trackerBridge.scheduleStep(
         phraseRow,
