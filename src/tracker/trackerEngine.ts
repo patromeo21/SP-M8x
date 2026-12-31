@@ -1434,7 +1434,8 @@ export class TrackerEngine {
       // On a row of 00 in the track's groove it only passes by.
       const clock = this.trackClocks[trackIndex];
       const own = this.ownGroove(trackIndex);
-      const rows = own !== undefined ? this.savedGroove(own) : (clock?.byPhrase ? undefined : clock?.positions) ?? (this.phraseOn(trackIndex)?.track.pocket?.swing === undefined ? this.groovePositions : undefined);
+      // On a groove the whole song shares it is on what the song plays now, a GGR's too.
+      const rows = own !== undefined && !this.sharesGroove(own) ? this.savedGroove(own) : (clock?.byPhrase ? undefined : clock?.positions) ?? (this.phraseOn(trackIndex)?.track.pocket?.swing === undefined ? this.groovePositions : undefined);
       if (rows && rows[this.trackRows[trackIndex] % rows.length] === 0) return;
     }
   }
