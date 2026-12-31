@@ -51,7 +51,7 @@ export function soundTableUsers(state: UsageState, padId: string): TableUsers {
   return { pads, steps };
 }
 
-/** Users of free table `tableId` (shown as T128 and up). */
+/** Users of free table `tableId` (shown as 80 and up). */
 export function freeTableUsers(state: UsageState, tableId: number): TableUsers {
   const number = freeTableNumber(tableId);
   return {

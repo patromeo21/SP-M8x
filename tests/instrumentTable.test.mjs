@@ -263,7 +263,7 @@ test('table flow commands are validated (Stage 4.4d)', () => {
 
 test('one table pool: free tables are numbered 128-255, shared by every track (Stage 4.4d-2)', () => {
   assert.equal(freeTableNumber(1), 128);
-  assert.equal(freeTableLabel(128), 'T255');
+  assert.equal(freeTableLabel(128), 'FF');
   const before = projectController.getTables().length;
   projectController.setSelectedTrackIndex(2);
   const id = projectController.createTable();
@@ -286,7 +286,7 @@ test('one table pool: free tables are numbered 128-255, shared by every track (S
   projectController.setSelectedTrackIndex(0);
 });
 
-test('a free TRIG table on a phrase step runs from the note at the sound\'s TIC (Stage 4.4d-2)', () => {
+test('a free table (TBX) runs from the note a row a step, or at the TIC beside it (owner 2026-12-31; was the sound\'s TIC)', () => {
   const originals = {
     getContext: audioEngine.getContext, getPadBuffer: audioEngine.getPadBuffer, triggerPad: audioEngine.triggerPad,
     getPadInstrument: projectController.getPadInstrument, getState: projectController.getState,
@@ -302,9 +302,12 @@ test('a free TRIG table on a phrase step runs from the note at the sound\'s TIC 
     projectController.getState = () => ({ settings: { bpm: 120, activePatternIndex: 0 }, sampler: { pads: { A1: {} } }, tracker: { tables: [freeTable] } });
     trackerBridge.setPadSettingsProvider(() => ({}));
     const tick = 0.125 / 6; // M8 ticks: 6 per step since Stage 6 step 3a (was 8)
-    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tableId: 9 }, 1, 0, undefined, 0.125, false, 5);
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tableId: 9, fx: 'TIC', fxValue: 2 }, 1, 0, undefined, 0.125, false, 5);
     assert.deepEqual(triggered[0].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 5], [2, -3], [4, 5]],
       'row 0 on the note whatever step it is on, then every 2 ticks, wrapping at LEN');
+    trackerBridge.triggerEvent({ instrumentId: 0, note: 'C-4', tableId: 9 }, 1, 0, undefined, 0.125, false, 5);
+    assert.deepEqual(triggered[1].modulation.slice(0, 3).map((c) => [Math.round(c.offset / tick), c.semitoneOffset]), [[0, 5], [6, -3], [12, 5]],
+      'without a TIC a row lasts one step, whatever the sound\'s own TIC (2) says');
   } finally {
     Object.assign(audioEngine, { getContext: originals.getContext, getPadBuffer: originals.getPadBuffer, triggerPad: originals.triggerPad });
     Object.assign(projectController, { getPadInstrument: originals.getPadInstrument, getState: originals.getState });

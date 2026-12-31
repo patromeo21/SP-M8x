@@ -28,9 +28,9 @@ test('pickers only offer commands that work today, in the cells that can run the
   const modRestarts = [...slots.map((n) => `ET${n}`), ...slots.map((n) => `LT${n}`)];
   // M8 alignment: RND re-plays its own lane (any lane), RNL is the old RND, phrase HOP, table CHA.
   // GGR (Stage 6 step 3b-1): the song groove switch; GRV and RMX (3b-2): a track's groove and the M8 re-sync. Phrase only.
-  assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'GGR', 'GRV', 'RMX', 'HOP']);
+  assert.deepEqual(codes('phrase', 1), [...sound, ...modAmounts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'TIC', 'GGR', 'GRV', 'RMX', 'HOP']);
   // Step 6b (owner 2026-12-15): PM and LOF retired; BC is the per-hit degrade.
-  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'BC', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'GGR', 'GRV', 'RMX', 'HOP']);
+  assert.deepEqual(codes('phrase', 3), [...sound, ...modAmounts, ...note, 'BC', ...send, ...mixer, 'CHA', 'NTH', 'RND', 'RNL', 'SED', ...chops, 'TIC', 'GGR', 'GRV', 'RMX', 'HOP']);
   assert.deepEqual(codes('table', 2), [...sound, ...modAmounts, ...modRestarts, 'BND', ...note, 'ECH', ...send, ...mixer, 'CHA', 'RND', 'RNL', 'TIC', 'HOP']);
   assert.ok(!codes('table', 2).includes('NTH') && !codes('table', 2).includes('SED'), 'NTH and SED are phrase-only');
   assert.ok(!codes('phrase', 1).includes('EA3'), 'EA3/EA4 are kept for old saves but not offered');
@@ -39,7 +39,8 @@ test('pickers only offer commands that work today, in the cells that can run the
   assert.ok(!codes('phrase', 1).includes('ET1'), 'mod restarts are table-only (Stage 4.4e-5)');
   assert.deepEqual(codes('table', 'flow'), ['TIC', 'THO']);
   assert.deepEqual(codes('phrase', 'tblx'), ['TBL', 'TBX']);
-  assert.ok(!codes('phrase', 1).includes('TIC'), 'table flow never shows in the phrase');
+  // TIC joined the phrase on 2026-12-31 (owner): the speed of the TBX beside it.
+  assert.ok(!codes('phrase', 1).includes('THO'), 'table hops never show in the phrase');
   assert.ok(COMMANDS.filter((command) => !command.available).every((command) => !codes('table', 1).includes(command.code)), 'unbuilt commands stay hidden');
 });
 

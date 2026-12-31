@@ -19,11 +19,11 @@ import { shownCellCode } from './commandRegistry';
 import {
   MAX_HOP_COUNT,
   freeTableLabel,
-  freeTableNumber,
   projectController,
   type TableStep,
 } from '../project/projectController';
 import { DEFAULT_TABLE_LENGTH, MAX_TABLE_ROWS, instrumentTableLength } from '../project/instruments';
+import { TBX_TIC } from './tableModulation';
 import { heardTime } from './timingGrid';
 
 const fieldClass = 'phrase-cell-control bg-zinc-950 border border-zinc-700 text-zinc-100 min-w-0';
@@ -61,7 +61,7 @@ interface TableAccess {
   setLength: (rows: number) => void;
 }
 
-function tableAccess(target: TableTarget, auditionPadId: string | undefined): TableAccess | null {
+function tableAccess(target: TableTarget): TableAccess | null {
   if (target.kind === 'pad') {
     const { padId } = target;
     const instrument = projectController.getPadInstrument(padId);
@@ -80,10 +80,9 @@ function tableAccess(target: TableTarget, auditionPadId: string | undefined): Ta
   }
   const table = projectController.getTables().find((item) => item.id === target.tableId);
   if (!table) return null;
-  const tic = auditionPadId ? projectController.getPadInstrument(auditionPadId).tableTic : 1;
   return {
-    title: `${freeTableLabel(table.id)} · FREE`,
-    tic,
+    title: `TABLE ${freeTableLabel(table.id)} · FREE`,
+    tic: TBX_TIC,
     steps: table.steps,
     length: instrumentTableLength(table),
     edit: (index, changes) => projectController.updateTableStep(table.id, index, changes),
@@ -201,10 +200,10 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
 
   const state = projectController.getState();
   const users = target.kind === 'pad' ? soundTableUsers(state, target.padId) : freeTableUsers(state, target.tableId);
-  const access = tableAccess(target, auditionPadId);
+  const access = tableAccess(target);
   if (!access) return <p className="text-zinc-400">That table no longer exists.</p>;
   const { length } = access;
-  const padName = target.kind === 'pad' ? target.padName : (target.kind === 'free' ? freeTableLabel(target.tableId) : '');
+  const padName = target.kind === 'pad' ? target.padName : (target.kind === 'free' ? `table ${freeTableLabel(target.tableId)}` : '');
   const pageCount = Math.max(1, Math.ceil(length / ROWS_PER_PAGE));
   const currentPage = Math.min(page, pageCount - 1);
   const firstRow = currentPage * ROWS_PER_PAGE;
@@ -219,8 +218,7 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
     <div className="instrument-table-editor flex-1 min-h-0 flex flex-col gap-2" aria-label={`Table for ${padName}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span role="status" className="text-cyan-300">
-          {access.title} · TIC {access.tic}
-          {target.kind === 'free' ? ` · TABLE ${freeTableNumber(target.tableId)}` : ''}
+          {access.title} · TIC {toHex(access.tic)}
         </span>
         <span className="text-zinc-400" aria-label="Table length">
           {length} ROWS · grows as you edit · shorten with HOP
@@ -235,10 +233,10 @@ export function InstrumentTableEditor({ target, auditionPadId, onAudition }: Ins
           onClick={() => setFollow((value) => !value)}>FOLLOW</button>
         <span role="status" aria-label="Table playheads" className={`tabular-nums text-[11px] ${playing ? 'text-zinc-100' : 'text-zinc-500'}`}>
           {playing ? '▶' : '■'}{' '}
-          <span className="text-amber-300">P {heads[0] === null ? '--' : heads[0] + 1}</span>{' · '}
-          <span className="text-cyan-300">FX1 {heads[1] === null ? '--' : heads[1] + 1}</span>{' · '}
-          <span className="text-fuchsia-300">FX2 {heads[2] === null ? '--' : heads[2] + 1}</span>{' · '}
-          <span className="text-emerald-300">FX3 {heads[3] === null ? '--' : heads[3] + 1}</span>
+          <span className="text-amber-300">P {heads[0] === null ? '--' : toHex(heads[0])}</span>{' · '}
+          <span className="text-cyan-300">FX1 {heads[1] === null ? '--' : toHex(heads[1])}</span>{' · '}
+          <span className="text-fuchsia-300">FX2 {heads[2] === null ? '--' : toHex(heads[2])}</span>{' · '}
+          <span className="text-emerald-300">FX3 {heads[3] === null ? '--' : toHex(heads[3])}</span>
         </span>
         {via && (
           <span role="status" aria-label="Playing via" className={`text-[10px] ${playing ? 'text-amber-200' : 'text-zinc-500'}`}>

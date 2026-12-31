@@ -45,7 +45,8 @@ export const DEFAULT_TABLE_LENGTH = 16;
 export const FREE_TABLE_BASE = 128;
 export const MAX_FREE_TABLES = 128;
 export const freeTableNumber = (tableId: number): number => FREE_TABLE_BASE - 1 + tableId;
-export const freeTableLabel = (tableId: number): string => `T${freeTableNumber(tableId)}`;
+/** Its name on every screen: the number in hex, as on the M8 (80-FF, owner 2026-12-31). */
+export const freeTableLabel = (tableId: number): string => freeTableNumber(tableId).toString(16).toUpperCase();
 /** Table speed in ticks per row, as on the M8 (TIC 01-FE). 1 = a row every tick. */
 export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
 

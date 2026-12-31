@@ -591,7 +591,7 @@ function PhraseEditor({
               return (
                 <>
                   <button type="button" className={buttonClass} disabled={swapTo === null}
-                    aria-label={swapTo === 'sound' ? 'Switch to the sound table' : swapTo === null ? 'Open or make a free table first' : `Switch to ${freeTableLabel(swapTo)}`}
+                    aria-label={swapTo === 'sound' ? 'Switch to the sound table' : swapTo === null ? 'Open or make a free table first' : `Switch to table ${freeTableLabel(swapTo)}`}
                     onClick={() => { if (swapTo !== null) setTableView(swapTo); }}>⇄</button>
                   <button type="button" className={buttonClass}
                     aria-label={focusedPhraseStepIndex === null ? 'New free table' : `New free table in the TBX of step ${focusedPhraseStepIndex + 1}`}
@@ -978,7 +978,7 @@ function PhraseRows({
                 ...(soundTables.length ? [{ label: 'SOUND TABLES', items: soundTables.map((item) => ({ value: String(item.number), code: lcdPad(item.label), name: slots[item.label]?.name })) }] : []),
                 ...(freeTables.length ? [{ label: 'FREE TABLES', items: freeTables.map((t) => ({ value: String(freeTableNumber(t.id)), code: freeTableLabel(t.id) })) }] : []),
               ] }),
-              format: (value) => (value === '' ? '---' : soundTables.find((item) => String(item.number) === value)?.label ?? `T${value}`),
+              format: (value) => (value === '' ? '---' : soundTables.find((item) => String(item.number) === value)?.label ?? Number(value).toString(16).toUpperCase()),
             })}
             {cell(`${index}.tbx`,
             <select aria-label={`Phrase TBX step ${index + 1}`} className={fieldClass}

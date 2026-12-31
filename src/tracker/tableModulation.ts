@@ -5,13 +5,13 @@
  * Shared by the phrase player and live pads so both read tables the same way.
  */
 
-import { mixerFxCommands, sendFxCommands } from '../fx/sendDelay';
+import { mergeMixerFx, mergeSendFx, mixerFxCommands, sendFxCommands } from '../fx/sendDelay';
 import type { PunchInCommand, VoiceModulation } from '../audio/audioEngine';
 import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation';
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { instrumentTableLength, type Instrument } from '../project/instruments';
 import { renameFxCell } from '../project/fxRenames';
-import { applyRandomLeft, applyRandomReplay, chancePasses, type LaneMemory } from './variation';
+import { applyRandomLeft, applyRandomReplay, chancePasses, seededUnit, type LaneMemory } from './variation';
 import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
 import { SUB_TICKS_PER_STEP } from './timingGrid';
 
@@ -325,13 +325,110 @@ function randomisedPitchVolume(step: TableStep, random: () => number): TableStep
   };
 }
 
+/** One column's playhead: the row it goes to at `tick`, the ticks a row lasts, and the row it is on. */
+interface Playhead { row: number; tick: number; rate: number; on: number | null }
+
+/** Where a table's four playheads are: pitch and volume (it also reads FLOW), FX1, FX2 and FX3. */
+interface Playheads {
+  readonly heads: Playhead[];
+  /** RND (M8 alignment): each FX column remembers the last command it played. */
+  readonly memories: LaneMemory[];
+  readonly hopsLeft: Map<number, number>[];
+}
+
+const newPlayheads = (tic: number): Playheads => ({
+  heads: COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic), on: null })),
+  memories: COLUMNS.map(() => []),
+  hopsLeft: COLUMNS.map(() => new Map()),
+});
+
+const copyPlayheads = ({ heads, memories, hopsLeft }: Playheads): Playheads => ({
+  heads: heads.map((head) => ({ ...head })), memories: memories.map((memory) => [...memory] as LaneMemory), hopsLeft: hopsLeft.map((hops) => new Map(hops)),
+});
+
+/** When the next playhead arrives on a row, in ticks. */
+const nextTick = ({ heads }: Playheads): number => Math.min(...heads.map((head) => head.tick));
+
+/** The rolls a column makes on arriving at `tick`; undefined = none, everything plays as written. */
+type RollsAt = (tick: number, column: number) => (() => number) | undefined;
+
 /**
- * TRIG tables (Stage 4.4d-3): four playheads start at row 0 on the note - one for pitch and
- * volume (it also reads the FLOW column) and one per FX column. The FLOW column's TIC sets every
- * column's rate and its THO sends every column to a row. An FX column's own TIC sets only its
- * rate, and its HOP sends only it to a row, `count` times per note (0 = always). THO beats HOP
- * on the same row. Rows wrap at the table length.
+ * Plays every column that arrives on a row now (Stage 4.4d-3). The FLOW column's TIC sets every column's rate and
+ * its THO sends every column to a row. An FX column's own TIC sets only its rate, and its HOP sends only it to a
+ * row, `count` times (0 = always). THO beats HOP on the same row. Rows wrap at the table length. `found` gets each
+ * change, its offset counted from tick `from`, and the tick its column leaves the row.
  */
+function playRow(
+  { heads, memories, hopsLeft }: Playheads,
+  steps: readonly TableStep[],
+  length: number,
+  tickSeconds: number,
+  from: number,
+  rollsAt: RollsAt,
+  found: (change: VoiceModulation, tick: number, leaves: number) => void,
+  onVisit?: (visit: TableVisit) => void,
+): void {
+  const wrap = (row: number) => ((row % length) + length) % length;
+  const now = Math.min(...heads.map((head) => head.tick));
+  let jumpAll: number | null = null;
+  COLUMNS.forEach((column, index) => {
+    const head = heads[index];
+    if (head.tick !== now) return;
+    const random = rollsAt(now, index);
+    onVisit?.({ column: index, row: head.row, tick: now - from });
+    head.on = head.row;
+    const step = steps[head.row];
+    // RNL rolls on the whole row, so an RNL in FX2 still reaches FX1's playhead; RNL in FX1
+    // randomises the pitch and volume column (X pitch, Y volume).
+    let source = step;
+    if (random && step) {
+      if ((column === 'fx1' && step.fx2 === 'RNL') || (column === 'fx2' && step.fx3 === 'RNL')) source = applyRandomLeft(step, random);
+      else if (column === 'nv' && step.fx === 'RNL') source = randomisedPitchVolume(step, random);
+    }
+    // CHA XX to the right of this column: chance this column plays the row (no rolls: it plays).
+    const chance = chanceToTheRight(step, index);
+    const skipped = chance !== undefined && random !== undefined && !chancePasses(chance, random());
+    let part = skipped ? undefined : columnPart(source, column);
+    if (part && column !== 'nv') part = applyRandomReplay(part, memories[index], random ?? (() => 0.5));
+    const change = tableRowToModulation(part, (now - from) * tickSeconds, tickSeconds);
+    // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
+    if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;
+    const hold = [toNoteCommand(part?.fx, part?.fxValue), toNoteCommand(part?.fx2, part?.fx2Value), toNoteCommand(part?.fx3, part?.fx3Value)]
+      .find((command) => command?.code === 'DEL')?.value ?? 0;
+    if (change) found(change, now, now + head.rate);
+    let next = head.row + 1;
+    if (column === 'nv') {
+      if (step?.flow?.code === 'TIC') {
+        const rate = clampTic(step.flow.value);
+        for (const other of heads) other.rate = rate;
+      } else if (step?.flow?.code === 'THO') {
+        jumpAll = Math.floor(step.flow.value) - 1;
+      }
+    } else {
+      const flow = column === 'fx1' ? step?.fx1Flow : column === 'fx2' ? step?.fx2Flow : step?.fx3Flow;
+      if (flow?.code === 'TIC') head.rate = clampTic(flow.value);
+      else if (flow?.code === 'HOP') {
+        const count = flow.count ?? 0;
+        const left = hopsLeft[index].get(head.row) ?? count;
+        if (count === 0 || left > 0) {
+          next = Math.floor(flow.value) - 1;
+          if (count > 0) hopsLeft[index].set(head.row, left - 1);
+        }
+      }
+    }
+    head.row = wrap(next);
+    head.tick = now + head.rate + hold;
+  });
+  if (jumpAll !== null) {
+    const target = wrap(jumpAll);
+    for (const head of heads) {
+      head.row = target;
+      head.tick = now + head.rate;
+    }
+  }
+}
+
+/** A table started at row 0 on a note: the changes it makes while the note lasts. */
 export function buildTrigTableChanges(
   steps: readonly TableStep[],
   length: number,
@@ -341,74 +438,144 @@ export function buildTrigTableChanges(
   onVisit?: (visit: TableVisit) => void,
   random?: () => number,
 ): VoiceModulation[] {
-  const wrap = (row: number) => ((row % length) + length) % length;
-  const heads = COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic) }));
-  // RND (M8 alignment): each FX column remembers the last command it played.
-  const memories: LaneMemory[] = COLUMNS.map(() => []);
-  const replayRolls = random ?? (() => 0.5);
-  const hopsLeft = COLUMNS.map(() => new Map<number, number>());
+  const at = newPlayheads(tic);
   const changes: VoiceModulation[] = [];
   const maxTicks = windowSeconds / tickSeconds;
   for (let guard = 0; guard < MAX_TABLE_CHANGES_PER_NOTE * 16; guard++) {
-    const now = Math.min(...heads.map((head) => head.tick));
-    if (now >= maxTicks) break;
-    let jumpAll: number | null = null;
-    COLUMNS.forEach((column, index) => {
-      const head = heads[index];
-      if (head.tick !== now) return;
-      onVisit?.({ column: index, row: head.row, tick: now });
-      const step = steps[head.row];
-      // RNL rolls on the whole row, so an RNL in FX2 still reaches FX1's playhead; RNL in FX1
-      // randomises the pitch and volume column (X pitch, Y volume).
-      let source = step;
-      if (random && step) {
-        if ((column === 'fx1' && step.fx2 === 'RNL') || (column === 'fx2' && step.fx3 === 'RNL')) source = applyRandomLeft(step, random);
-        else if (column === 'nv' && step.fx === 'RNL') source = randomisedPitchVolume(step, random);
-      }
-      // CHA XX to the right of this column: chance this column plays the row (no rolls: it plays).
-      const chance = chanceToTheRight(step, index);
-      const skipped = chance !== undefined && random !== undefined && !chancePasses(chance, random());
-      let part = skipped ? undefined : columnPart(source, column);
-      if (part && column !== 'nv') part = applyRandomReplay(part, memories[index], replayRolls);
-      const change = tableRowToModulation(part, now * tickSeconds, tickSeconds);
-      // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
-      if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;
-      if (change && changes.length < MAX_TABLE_CHANGES_PER_NOTE) changes.push(change);
-      const hold = [toNoteCommand(part?.fx, part?.fxValue), toNoteCommand(part?.fx2, part?.fx2Value), toNoteCommand(part?.fx3, part?.fx3Value)]
-        .find((command) => command?.code === 'DEL')?.value ?? 0;
-      let next = head.row + 1;
-      if (column === 'nv') {
-        if (step?.flow?.code === 'TIC') {
-          const rate = clampTic(step.flow.value);
-          for (const other of heads) other.rate = rate;
-        } else if (step?.flow?.code === 'THO') {
-          jumpAll = Math.floor(step.flow.value) - 1;
-        }
-      } else {
-        const flow = column === 'fx1' ? step?.fx1Flow : column === 'fx2' ? step?.fx2Flow : step?.fx3Flow;
-        if (flow?.code === 'TIC') head.rate = clampTic(flow.value);
-        else if (flow?.code === 'HOP') {
-          const count = flow.count ?? 0;
-          const left = hopsLeft[index].get(head.row) ?? count;
-          if (count === 0 || left > 0) {
-            next = Math.floor(flow.value) - 1;
-            if (count > 0) hopsLeft[index].set(head.row, left - 1);
-          }
-        }
-      }
-      head.row = wrap(next);
-      head.tick = now + head.rate + hold;
-    });
-    if (jumpAll !== null) {
-      const target = wrap(jumpAll);
-      for (const head of heads) {
-        head.row = target;
-        head.tick = now + head.rate;
-      }
-    }
+    if (nextTick(at) >= maxTicks) break;
+    playRow(at, steps, length, tickSeconds, 0, () => random, (change) => {
+      if (changes.length < MAX_TABLE_CHANGES_PER_NOTE) changes.push(change);
+    }, onVisit);
     if (changes.length >= MAX_TABLE_CHANGES_PER_NOTE) break;
   }
   return changes;
+}
+
+/** The speed a TBX table starts at: one row a step, as on the M8. */
+export const TBX_TIC = 6;
+
+/** What a running table has set so far: what a new hit starts with. */
+interface TableSettings {
+  readonly change: VoiceModulation;
+  /** A RET row the table is still on. */
+  readonly ringing: readonly { readonly retrigger: NonNullable<VoiceModulation['retrigger']>; readonly tick: number; readonly leaves: number }[];
+}
+
+/**
+ * TBX running on (owner 2026-12-31, as on the M8): a table that belongs to the track, not to one hit. Ticks count
+ * from its TBX. Never changed in place, so a copy kept for a replay stays what it was.
+ */
+export interface RunningTable {
+  readonly tic: number;
+  /** For its RND, RNL and CHA: a row rolls the same however often it is read. */
+  readonly seed: number;
+  readonly at: Playheads;
+  readonly settings: TableSettings;
+}
+
+export function startTable(tic: number, seed: number): RunningTable {
+  return { tic: clampTic(tic), seed, at: newPlayheads(tic), settings: { change: { offset: 0 }, ringing: [] } };
+}
+
+/** `now` over what was set before: each setting lasts until a later row changes it; what happens once is over. */
+function settle(before: VoiceModulation, now: VoiceModulation): VoiceModulation {
+  const { semitoneOffset, volume, fx, fx2, punchIn } = now;
+  const amounts = [...(before.mod ?? [])];
+  for (const { slot, kind, amount } of now.mod ?? []) {
+    if (amount === undefined) continue;
+    const old = amounts.findIndex((item) => item.slot === slot && item.kind === kind);
+    if (old >= 0) amounts.splice(old, 1);
+    amounts.push({ slot, kind, amount });
+  }
+  const sendFx = now.sendFx && { ...now.sendFx };
+  if (sendFx && before.sendFx) mergeSendFx(sendFx, before.sendFx);
+  const mixerFx = now.mixerFx && { ...now.mixerFx, ...(now.mixerFx.tracks ? { tracks: { ...now.mixerFx.tracks } } : {}) };
+  if (mixerFx && before.mixerFx) mergeMixerFx(mixerFx, before.mixerFx);
+  return {
+    ...before,
+    ...(semitoneOffset === undefined ? {} : { semitoneOffset }), ...(volume === undefined ? {} : { volume }),
+    ...(fx === undefined ? {} : { fx }), ...(fx2 === undefined ? {} : { fx2 }), ...(punchIn === undefined ? {} : { punchIn }),
+    ...(now.sound ? { sound: { ...before.sound, ...now.sound } } : {}),
+    ...(amounts.length ? { mod: amounts } : {}), ...(sendFx ? { sendFx } : {}), ...(mixerFx ? { mixerFx } : {}),
+  };
+}
+
+/** What was set before, less what a row arriving at the same moment sets anew. */
+function underRow(before: VoiceModulation, row: VoiceModulation): VoiceModulation {
+  const left: VoiceModulation = { ...before };
+  for (const key of ['semitoneOffset', 'volume', 'fx', 'fx2', 'punchIn'] as const) if (row[key] !== undefined) delete left[key];
+  if (left.sound && row.sound) {
+    const sound = Object.fromEntries(Object.entries(left.sound).filter(([field]) => !(field in (row.sound ?? {}))));
+    if (Object.keys(sound).length > 0) left.sound = sound;
+    else delete left.sound;
+  }
+  if (left.mod && row.mod) {
+    const mod = left.mod.filter(({ slot, kind }) => !row.mod?.some((item) => item.amount !== undefined && item.slot === slot && item.kind === kind));
+    if (mod.length > 0) left.mod = mod;
+    else delete left.mod;
+  }
+  return left;
+}
+
+const SAME_TICK = 1e-6;
+
+/**
+ * What a running table does to a hit that starts `tick` ticks after its TBX: at once everything it has set by then,
+ * then its rows as they come. `next` = the table there, to read later hits from.
+ */
+export function runningTableChanges(
+  running: RunningTable,
+  table: Pick<NonNullable<Instrument['table']>, 'steps' | 'length'>,
+  tick: number,
+  tickSeconds: number,
+  windowSeconds: number,
+  onVisit?: (visit: TableVisit) => void,
+): { changes: VoiceModulation[]; next: RunningTable } {
+  const { steps } = table;
+  const length = instrumentTableLength(table);
+  if (steps.length === 0 || !(tickSeconds > 0) || !(windowSeconds > 0)) return { changes: [], next: running };
+  const rollsAt: RollsAt = (at, column) => {
+    let roll = 0;
+    return () => seededUnit(running.seed, Math.round(at), column, 0, ++roll);
+  };
+  const at = copyPlayheads(running.at);
+  let { change, ringing } = running.settings;
+  while (nextTick(at) < tick - SAME_TICK) {
+    playRow(at, steps, length, tickSeconds, 0, rollsAt, (played, from, leaves) => {
+      change = settle(change, played);
+      ringing = [...ringing.filter((item) => item.leaves > from), ...(played.retrigger ? [{ retrigger: played.retrigger, tick: from, leaves }] : [])];
+    });
+  }
+  ringing = ringing.filter((item) => item.leaves > tick + SAME_TICK);
+  const next: RunningTable = { ...running, at: copyPlayheads(at), settings: { change, ringing } };
+  at.heads.forEach((head, column) => { if (head.on !== null && head.tick > tick + SAME_TICK) onVisit?.({ column, row: head.on, tick: 0 }); });
+  const changes: VoiceModulation[] = [];
+  for (const { retrigger, tick: from, leaves } of ringing) {
+    // One re-hit after so many ticks: what is left of the wait. Else re-hits until the row is over.
+    if (retrigger.count === undefined) changes.push({ offset: 0, retrigger: { ...retrigger, within: (leaves - tick) * tickSeconds } });
+    else if (retrigger.every > (tick - from) * tickSeconds + 1e-9) changes.push({ offset: 0, retrigger: { ...retrigger, every: retrigger.every - (tick - from) * tickSeconds } });
+  }
+  while (changes.length < MAX_TABLE_CHANGES_PER_NOTE && nextTick(at) < tick + windowSeconds / tickSeconds) {
+    playRow(at, steps, length, tickSeconds, tick, rollsAt, (played, from) => {
+      // A float error off the hit is on the hit: the engine starts a voice with what stands at exactly 0.
+      const onHit = from < tick + SAME_TICK;
+      if (onHit) change = underRow(change, played);
+      changes.push(onHit ? { ...played, offset: 0 } : played);
+    }, onVisit);
+  }
+  return { changes: Object.keys(change).length > 1 ? [change, ...changes] : changes, next };
+}
+
+/** The delay and mixer moves a hit has just been given are done: later hits leave them alone. */
+export function movesDone(running: RunningTable): RunningTable {
+  const { sendFx: _send, mixerFx: _mixer, ...change } = running.settings.change;
+  return { ...running, settings: { ...running.settings, change } };
+}
+
+/** TIC among a phrase step's or hit's cells: ticks per table row; the first lane wins. */
+export function phraseTic(cells: readonly (readonly [unknown, unknown])[]): number | undefined {
+  const value = cells.find(([code]) => code === 'TIC')?.[1];
+  return typeof value === 'number' && Number.isFinite(value) ? clampTic(value) : undefined;
 }
 
 /** Joins two change lists; the engine orders them by time. */

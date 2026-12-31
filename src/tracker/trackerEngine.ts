@@ -718,6 +718,8 @@ export class TrackerEngine {
     if (generation !== this.generation || !this.paused) return;
     this.playing = true;
     this.paused = false;
+    // The tempo may have changed while paused.
+    trackerBridge.setTempo?.(this.bpm);
     if (this.pausedDuringCountIn) {
       this.countInActive = true;
       this.countInStartTime = context.currentTime + 0.08;
@@ -1666,6 +1668,7 @@ export class TrackerEngine {
 
   /** Moves the tracks' own clocks and row history from the moment `from` to the moment `to`. */
   private moveTrackTimes(from: number, to: number): void {
+    trackerBridge.moveTableClock?.(from, to);
     for (let trackIndex = 0; trackIndex < TRACK_COUNT; trackIndex++) {
       const clock = this.trackClocks[trackIndex];
       const age = this.heldClockAges[trackIndex];

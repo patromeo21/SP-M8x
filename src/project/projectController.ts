@@ -108,8 +108,8 @@ const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
 /** Phrase HOP (M8): its row takes no time and plays nothing; the track goes on from row XX of its next pass. FF stops it. */
 /** Phrase flow cells: HOP, GGR (song groove, step 3b-1), GRV (a track's groove) and RMX (M8 re-sync, step 3b-2). */
-export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX';
-const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX';
+export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX' | 'TIC';
+const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX' || code === 'TIC';
 /** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
 export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
 const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
@@ -353,7 +353,7 @@ function emptyStep(): TrackerStepItem {
  * Commands that steer the track or the song from their row (HOP, GRV, GGR, RMX, SED, VT1-VT8, the DJ filter, the
  * delay). They are not the hit's, so they stay when EUCLID takes a hit away or puts a new one there.
  */
-const steersTrack = (code: unknown): boolean => isFlowCell(code) || isMixerCommand(code) || isSendCommand(code) || code === 'SED';
+const steersTrack = (code: unknown): boolean => (isFlowCell(code) && code !== 'TIC') || isMixerCommand(code) || isSendCommand(code) || code === 'SED';
 
 /**
  * A row without its hit (owner 2026-12-26, clean hits): MTT, VOL, slice, TBL and the hit's own FX go; commands that
@@ -367,7 +367,8 @@ function rowWithoutHit(step: TrackerStepItem, othersPlay = false): TrackerStepIt
   if (stillPlays && step.trig) row.trig = step.trig;
   for (const { code, value } of FX_LANES) {
     const cell = step[code];
-    if (steersTrack(cell) || (stillPlays && (cell === 'CHA' || cell === 'NTH'))) Object.assign(row, { [code]: cell, [value]: step[value] });
+    // TIC beside a TBX is that table's speed, so it stays with it.
+    if (steersTrack(cell) || (cell === 'TIC' && row.tableId !== undefined) || (stillPlays && (cell === 'CHA' || cell === 'NTH'))) Object.assign(row, { [code]: cell, [value]: step[value] });
   }
   return row;
 }

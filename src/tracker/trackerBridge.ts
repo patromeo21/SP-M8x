@@ -32,14 +32,21 @@ import {
   toPunchInCommand,
   toVoiceFxCommand,
   firstLaneOnly,
+  movesDone,
+  phraseTic,
+  runningTableChanges,
+  startTable,
+  TBX_TIC,
   type NoteCommand,
+  type RunningTable,
+  type TableVisit,
 } from './tableModulation';
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
 import { feelBpm } from './halfTime';
 import { clampMttToRow, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
-import { freeTableKey, padTableKey, recordTableRun, soundTableKey } from './tablePlayhead';
+import { freeTableKey, padTableKey, recordTableRun, recordTableVisits, soundTableKey } from './tablePlayhead';
 import {
   applyRandomLeft,
   applyRandomReplay,
@@ -224,26 +231,14 @@ function resolveTblTable(ref: number | null | undefined): { table: InstrumentTab
   };
 }
 
-function buildTableModulation(
-  tableId: number | null | undefined,
-  tickSeconds: number,
-  tableTic = 1,
-  windowSeconds = 0,
-  random?: () => number,
-): VoiceModulation[] | undefined {
-  if (tableId === null || tableId === undefined) return undefined;
-  const tables = projectController.getState().tracker.tables;
-  if (!Array.isArray(tables)) return undefined;
-  const table = tables.find((item) => item.id === tableId);
-  if (!table || !Array.isArray(table.steps) || table.steps.length === 0) return undefined;
-  // A free table runs from the note at the sound's TIC, like the sound's own table (Stage 4.4d-2).
-  return buildInstrumentTableModulation(
-    { tableTic, table: { start: 'trig', steps: table.steps, length: table.length } },
-    tickSeconds,
-    windowSeconds,
-    random,
-  );
-}
+/** TIC on a phrase row. */
+const stepTic = (step: TrackerStepItem): number | undefined => phraseTic([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]);
+
+/** Keeps a TBX table's rolls apart from its row's own (a salt for `seededUnit`). */
+const TBX_ROLLS = 0x7b;
+
+/** A track's TBX (owner 2026-12-31): the free table, the tick it started on, and how far it is. */
+interface HeldTable { readonly id: number; readonly start: number; running: RunningTable }
 
 /** What a track plays: a phrase and the block it is kept in. `id` = the track (0-7), `tsp` = the chain's transpose in semitones. */
 export interface PlayedPhrase { id: number; pattern: Pattern; track: PhraseTrack; tsp: number }
@@ -257,7 +252,7 @@ export interface ScheduledHit {
 /** See TrackerBridge.saveStepMemory. */
 export interface StepMemory {
   lanes: [number, LaneMemory][];
-  tables: [number, number][];
+  tables: [number, HeldTable][];
 }
 
 export class TrackerBridge {
@@ -292,7 +287,7 @@ export class TrackerBridge {
     this.rmxRepeatVoices.forEach((voices) => { voices.length = 0; });
   }
 
-  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; gateKey: string; legato: boolean; options: Parameters<typeof audioEngine.triggerPad>[1] }>();
+  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; gateKey: string; legato: boolean; options: Parameters<typeof audioEngine.triggerPad>[1]; ownTable: VoiceModulation[] | undefined; window: number }>();
 
   /**
    * FX-only steps and note-only bends (Stage 4.7). A step without a pad moves the note still
@@ -353,10 +348,11 @@ export class TrackerBridge {
       const single = every === 0;
       const gap = single ? retrigger.value >> 4 : every;
       let previous = last.voiceId;
+      const tableTick = this.tableTickFor(stepDuration);
       for (let hit = single ? 1 : 0; hit < (single ? 2 : 64) && hit * gap * tickSeconds < stepDuration - 1e-9; hit++) {
         const at = when + hit * gap * tickSeconds;
         audioEngine.killVoiceAt(previous, at);
-        const again = audioEngine.triggerPad(last.padId, { ...last.options, scheduledTime: at });
+        const again = audioEngine.triggerPad(last.padId, { ...last.options, scheduledTime: at, modulation: mergeVoiceModulation(last.ownTable, this.trackTableAt(hit * gap * tickSeconds, tableTick, last.window)) });
         if (!again) break;
         previous = again;
       }
@@ -559,11 +555,19 @@ export class TrackerBridge {
     );
     // TBX runs on every hit of the track, both hits of a stacked step included (owner 2026-12-24).
     // TBL replaces the sound's own table for the step's first hit only (Stage 4.4d-4).
-    const tbxId = step.tableId;
+    // A hit played without a transport step starts its TBX itself.
+    const alone = !this.trackTable && typeof step.tableId === 'number' && step.tableId !== 0;
+    if (alone) this.trackTable = { held: { id: step.tableId ?? 0, start: 0, running: startTable(stepTic(step) ?? TBX_TIC, 0) }, tick: 0, starts: true };
+    // A TIC on the step is its TBX's speed, else the speed of this hit's own table.
+    const cells: [unknown, unknown][] = event && !primary
+      ? [[event.fx, event.fxValue], [event.fx2, event.fx2Value], [event.fx3, event.fx3Value]]
+      : [[event?.fx ?? step.fx, event?.fxValue ?? step.fxValue], [event?.fx2 ?? step.fx2, event?.fx2Value ?? step.fx2Value], [event?.fx3 ?? step.fx3, event?.fx3Value ?? step.fx3Value]];
+    const ownTic = (primary && this.trackTable?.starts ? undefined : phraseTic(cells)) ?? instrument.tableTic;
     const tblTable = primary ? resolveTblTable(step.tbl) : undefined;
-    const ownTable = tblTable ? { tableTic: instrument.tableTic, table: tblTable.table } : instrument;
+    const ownTable = { tableTic: ownTic, table: tblTable ? tblTable.table : instrument.table };
     const tableTick = this.tableTickFor(safeDuration);
-    const trackTable = buildTableModulation(tbxId, tableTick, instrument.tableTic, window, random);
+    const visits: TableVisit[] = [];
+    const trackTable = this.trackTableAt(0, tableTick, window, (visit) => { if (visits.length < 4096) visits.push(visit); });
     const instrumentTable = buildInstrumentTableModulation(
       ownTable,
       tableTick,
@@ -608,7 +612,7 @@ export class TrackerBridge {
       this.rmxCapture?.push(voiceId);
       this.lastHits.set(trackIndex, {
         voiceId, padId, gateKey, legato: triggerMode === 'legato',
-        tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions,
+        tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions, ownTable: instrumentTable, window,
       });
     }
 
@@ -632,7 +636,8 @@ export class TrackerBridge {
         for (const time of times) {
           volume = Math.max(0, Math.min(1, volume * ramp));
           audioEngine.killVoiceAt(voices[voices.length - 1], time);
-          const again = audioEngine.triggerPad(padId, { ...triggerOptions, scheduledTime: time, volume });
+          // The sound's own table starts again with each re-hit; the TBX table goes on.
+          const again = audioEngine.triggerPad(padId, { ...triggerOptions, scheduledTime: time, volume, modulation: mergeVoiceModulation(instrumentTable, this.trackTableAt(time - when, tableTick, window)) });
           if (again) voices.push(again);
         }
       }
@@ -647,13 +652,12 @@ export class TrackerBridge {
       // PLAYING VIA (Stage 4.6d) names the pad and step driving each table.
       // The tick the tables above were built with, so the playheads show the row you hear.
       const via = `${padId} · STEP ${toHex(stepIndex)}`;
-      if (tblTable) recordTableRun(tblTable.key, tblTable.table, instrument.tableTic, when, tableTick, window, `${via} · TBL`);
-      else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, when, tableTick, window, via);
-      const freeTable = tbxId === null || tbxId === undefined
-        ? undefined
-        : projectController.getTables().find((item) => item.id === tbxId);
-      if (freeTable) recordTableRun(freeTableKey(freeTable.id), freeTable, instrument.tableTic, when, tableTick, window, `${via} · TBX`);
+      if (tblTable) recordTableRun(tblTable.key, tblTable.table, ownTic, when, tableTick, window, `${via} · TBL`);
+      else recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, ownTic, when, tableTick, window, via);
+      if (this.trackTable) recordTableVisits(freeTableKey(this.trackTable.held.id), visits, when, tableTick, window, `${via} · TBX`);
     }
+
+    if (alone) this.trackTable = null;
 
     if (voiceId && sustained) {
       this.activeGateVoices.set(gateKey, (releaseTime) => {
@@ -680,8 +684,44 @@ export class TrackerBridge {
   }
 
   /** Plays a step's hits (its stacked events, or the step itself) at `time`. */
-  /** TBX held per track (M8 alignment): the free table id each track's hits run beside their own. */
-  private heldTbx = new Map<number, number>();
+  /** TBX per track: the free table that runs on beside its hits' own tables until TBX 00 or another TBX. */
+  private heldTbx = new Map<number, HeldTable>();
+  /** The TBX table of the step being played: where it is on that step, and whether its TBX is on this very step. */
+  private trackTable: { readonly held: HeldTable; readonly tick: number; readonly starts: boolean } | null = null;
+
+  /**
+   * The table ticks since PLAY: `tick` at `time`, `seconds` apart from there. The transport moves it on a resume and
+   * a tempo change, so a table running since long before goes on from the row it was on.
+   */
+  private tableClock = { time: 0, tick: 0, seconds: 0 };
+
+  private tableTicksAt(time: number, seconds: number): number {
+    const clock = this.tableClock;
+    // Hits a float error apart are on one tick.
+    return Math.round((clock.tick + (time - clock.time) / (clock.seconds || seconds)) * 1e6) / 1e6;
+  }
+
+  /** What was due at `from` is due at `to`, at the tempo set by now. */
+  moveTableClock(from: number, to: number): void {
+    const seconds = this.straightStepSeconds === null ? 0 : this.tableTickFor(0);
+    this.tableClock = { time: to, tick: this.tableTicksAt(from, seconds || 1), seconds };
+  }
+
+  /** What the step's TBX table does to a voice that starts `later` seconds into its hit. */
+  private trackTableAt(later: number, tickSeconds: number, window: number, onVisit?: (visit: TableVisit) => void): VoiceModulation[] | undefined {
+    if (!this.trackTable) return undefined;
+    const { held, tick } = this.trackTable;
+    const table = projectController.getState().tracker.tables?.find((item) => item.id === held.id);
+    if (!table || !Array.isArray(table.steps) || table.steps.length === 0) return undefined;
+    const { changes, next } = runningTableChanges(held.running, table, tick + later / tickSeconds, tickSeconds, window, onVisit);
+    if (later === 0) held.running = movesDone(next);
+    return changes.length > 0 ? changes : undefined;
+  }
+
+  /** Puts the step's table on for the hits played at `time`. */
+  private runTrackTable(held: HeldTable | undefined, time: number, duration: number, starts: boolean): void {
+    this.trackTable = held ? { held, tick: starts ? 0 : Math.max(0, this.tableTicksAt(time, this.tableTickFor(duration)) - held.start), starts } : null;
+  }
 
   /**
    * Groove parity A (owner 2026-12-18): the length of a straight (06) step at the transport's tempo.
@@ -767,19 +807,21 @@ export class TrackerBridge {
   saveStepMemory(): StepMemory {
     return {
       lanes: [...this.laneMemories].map(([track, memory]) => [track, [...memory] as LaneMemory]),
-      tables: [...this.heldTbx],
+      tables: [...this.heldTbx].map(([track, held]) => [track, { ...held }]),
     };
   }
 
   restoreStepMemory(memory: StepMemory): void {
     this.laneMemories = new Map(memory.lanes.map(([track, lanes]) => [track, [...lanes] as LaneMemory]));
-    this.heldTbx = new Map(memory.tables);
+    this.heldTbx = new Map(memory.tables.map(([track, held]) => [track, { ...held }]));
   }
 
   /** Forgets what RND would re-play and held TBX tables; the transport calls this on PLAY. */
   resetVariationMemory(): void {
     this.laneMemories.clear();
     this.heldTbx.clear();
+    this.trackTable = null;
+    this.tableClock = { time: 0, tick: 0, seconds: this.straightStepSeconds === null ? 0 : this.tableTickFor(0) };
     this.remixes = [];
   }
 
@@ -846,7 +888,7 @@ export class TrackerBridge {
     }
     // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
     step = applyRandomLeft(applyRandomReplay(step, memory, random), random);
-    return { stored, random, hit, lanes, step, events };
+    return { stored, random, seed, hit, lanes, step, events };
   }
 
   /**
@@ -940,15 +982,22 @@ export class TrackerBridge {
       if (!track.steps || track.steps.length === 0) continue;
       const played = this.playedRow(pattern, track, effectiveStepIdx, trackPass, this.laneMemoryFor(id));
       if (!played) continue;
-      const { stored, hit, lanes, random } = played;
+      const { stored, hit, lanes, random, seed } = played;
       let { step, events } = played;
-      // TBX (M8 alignment): an aux table is held on the track from its step until TBX 00 (table id 0)
-      // or another TBX; every hit on the track runs it. PLAY starts with none.
-      if (hit && !inRmxRange && typeof stored.tableId === 'number') {
-        if (stored.tableId === 0) this.heldTbx.delete(id);
-        else this.heldTbx.set(id, stored.tableId);
+      // TBX (owner 2026-12-31): a table starts on the track here and runs on across its hits until TBX 00 (table id 0)
+      // or another TBX; PLAY starts with none. TBX 00 stops it even when the row's chance fails.
+      const tbx = typeof stored.tableId === 'number' && (hit || stored.tableId === 0) ? stored.tableId : undefined;
+      let started: HeldTable | undefined;
+      if (tbx) {
+        const tic = stepTic(step) ?? TBX_TIC;
+        started = { id: tbx, start: this.tableTicksAt(stepTime, this.tableTickFor(effectiveDuration)), running: startTable(tic, Math.floor(seededUnit(seed, trackPass, id, effectiveStepIdx, TBX_ROLLS) * 0x100000000)) };
       }
-      if (typeof step.tableId !== 'number' || step.tableId === 0) step = { ...step, tableId: this.heldTbx.get(id) ?? null };
+      if (!inRmxRange) {
+        if (tbx === 0) this.heldTbx.delete(id);
+        else if (started) this.heldTbx.set(id, started);
+      }
+      // The LOOPER repeats a step with the TBX on it from its top; the track's own table goes on meanwhile.
+      const running = started ?? (tbx === 0 ? undefined : this.heldTbx.get(id));
       // RMX (step 3b-2) reads the cells after RND / RNL, so a random restart row works.
       if (!inRmxRange) {
         const cells: readonly [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
@@ -992,6 +1041,7 @@ export class TrackerBridge {
           voices.length = 0;
           this.rmxCapture = voices;
           this.rmxOnGrid = true;
+          this.runTrackTable(running, hitTime, effectiveDuration, started !== undefined);
           try {
             this.fireStep(step, events, hitTime, id, effectiveDuration, boundary, effectiveStepIdx, random);
           } finally {
@@ -1001,9 +1051,11 @@ export class TrackerBridge {
         }
         continue;
       }
+      this.runTrackTable(running, stepTime, effectiveDuration, started !== undefined);
       this.fireStep(step, events, feel?.times[id] ?? stepTime, id, feel?.lengths[id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.pulls[id]);
     }
     this.transpose = 0;
+    this.trackTable = null;
     // A replayed step's delay and mixer moves already happened.
     if (this.replayFrom !== null && stepTime < this.replayFrom) return;
     if (stepSendFx) audioEngine.scheduleSendDelayChange(stepSendFx, stepTime);

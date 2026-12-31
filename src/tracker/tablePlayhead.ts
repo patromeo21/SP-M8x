@@ -19,12 +19,19 @@ interface TableRun {
   via?: string;
 }
 
-const runs = new Map<string, TableRun>();
+/** Per table, oldest first: hits are planned ahead, so the one still heard stays until the next one starts. */
+const runs = new Map<string, TableRun[]>();
+const KEPT_RUNS = 64;
+
+function keepRun(key: string, run: TableRun): void {
+  const before = (runs.get(key) ?? []).filter((item) => item.start < run.start);
+  runs.set(key, [...before.slice(1 - KEPT_RUNS), run]);
+}
 
 export const padTableKey = (padId: string): string => `pad:${padId}`;
 export const freeTableKey = (tableId: number): string => `free:${tableId}`;
 
-/** Records the timeline of a TRIG table started at audio time `start`. The newest note wins. */
+/** Records the timeline of a TRIG table started at audio time `start`. The newest note heard wins. */
 export function recordTableRun(
   key: string,
   table: { start?: string; steps: TableStep[]; length?: number } | null | undefined,
@@ -38,7 +45,12 @@ export function recordTableRun(
   if (!Number.isFinite(start) || !(tickSeconds > 0) || !(windowSeconds > 0)) return;
   const visits = buildTrigTableTimeline(table.steps, instrumentTableLength(table), tic, tickSeconds, windowSeconds);
   if (visits.length === 0) return;
-  runs.set(key, { start, end: start + windowSeconds, tickSeconds, visits, ...(via ? { via } : {}) });
+  keepRun(key, { start, end: start + windowSeconds, tickSeconds, visits, ...(via ? { via } : {}) });
+}
+
+/** The same for a table that runs on (TBX): the rows it passes while a hit sounds, from the one it is on. */
+export function recordTableVisits(key: string, visits: TableVisit[], start: number, tickSeconds: number, windowSeconds: number, via: string): void {
+  if (visits.length > 0 && Number.isFinite(start)) keepRun(key, { start, end: start + windowSeconds, tickSeconds, visits, via });
 }
 
 /**
@@ -47,8 +59,9 @@ export function recordTableRun(
  * so a paused view stays on its page.
  */
 export function tableRowsAt(key: string, now: number): { rows: (number | null)[]; playing: boolean; via?: string } | null {
-  const run = runs.get(key);
-  if (!run) return null;
+  const planned = runs.get(key);
+  if (!planned) return null;
+  const run = [...planned].reverse().find((item) => item.start <= now) ?? planned[0];
   const playing = now >= run.start && now < run.end;
   const at = Math.min(now, run.end) - run.start;
   const rows: (number | null)[] = [null, null, null, null];
