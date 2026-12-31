@@ -289,7 +289,8 @@
 /* ===== SONG and CHAIN (step 2, owner 2026-12-30, from the approved mock-up) ===== */
 .fx-panel .phr-lcd .song-number { font: 400 20px/1 'SPM8x Big Beam Small', monospace; color: var(--ph-text); }
 .fx-panel .phr-lcd .song-row-number { display: flex; align-items: center; color: var(--ph-step); touch-action: pan-y; }
-.fx-panel .phr-lcd .song-row-number.is-beat { color: var(--ph-text); }
+.fx-panel .phr-lcd .phrase-row > button.song-row-number { color: var(--ph-step); width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.fx-panel .phr-lcd :is(.song-row-number, .phrase-row > button.song-row-number).is-beat { color: var(--ph-text); }
 .fx-panel .phr-full .is-song :is(.phrase-grid-header, .phrase-row) { display: grid; grid-template-columns: 52px repeat(8, minmax(0, 1fr)) !important; column-gap: 6px !important; align-items: center; }
 .fx-panel .phr-full .is-chain :is(.phrase-grid-header, .phrase-row) { display: grid; grid-template-columns: 52px 150px 150px minmax(0, 1fr) !important; column-gap: 6px !important; align-items: center; }
 .fx-panel .phr-lcd :is(.is-song, .is-chain) .phrase-grid-header > span:not(:first-child) { padding-left: 16px; }

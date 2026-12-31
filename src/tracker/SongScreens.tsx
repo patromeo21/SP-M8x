@@ -164,7 +164,9 @@ const SongRow = memo(function SongRow({ row, cells, lengths, cursor, playing, cl
   };
   return (
     <div className="phrase-row">
-      <span className={`song-row-number ${row % 4 === 0 ? 'is-beat' : ''}`}>{toHex(row)}</span>
+      {/* Moves the > here and puts nothing in, to play or record from an empty row (owner 2026-12-31). */}
+      <button type="button" aria-label={`Go to song row ${toHex(row)}`} className={`song-row-number ${row % 4 === 0 ? 'is-beat' : ''}`}
+        onClick={() => projectController.setView({ row, chainRow: 0 })}>{toHex(row)}</button>
       {chains.map((chain, track) => (
         <NumberCell key={track} label={`Song row ${toHex(row)} T${track + 1}`} value={chain} filled={chain > 0}
           shown={chain === 0 ? '--' : steps?.[track] ?? toHex(chain)} tone={steps && chain > 0 ? 'is-length' : 'is-chain'}
