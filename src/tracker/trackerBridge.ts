@@ -26,6 +26,7 @@ import {
   noteWindowSeconds,
   tableRowToModulation,
   soundOffsets,
+  type SoundOffsets,
   tablePslTicks,
   modCommands,
   toNoteCommand,
@@ -44,12 +45,13 @@ import {
 import type { PlyMode, TriggerMode } from '../types';
 import { isVoiceCommand } from './commandRegistry';
 import { feelBpm } from './halfTime';
-import { clampMttToRow, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
+import { clampMttToRow, M8_TICKS_PER_STEP, MTT_PER_STEP, RMX_EIGHTHS_PER_STEP, tickSeconds as tickSecondsOf } from './timingGrid';
 import { GROOVE_COUNT } from './grooves';
 import { freeTableKey, padTableKey, recordTableRun, recordTableVisits, soundTableKey } from './tablePlayhead';
 import {
   applyRandomLeft,
   applyRandomReplay,
+  applyRepeat,
   defaultPatternSeed,
   firstLaneRandomLeft,
   gatedLanes,
@@ -58,7 +60,11 @@ import {
   seededUnit,
   trackSeed,
   withoutLanes,
+  noteRepeats,
+  rampValue,
   type LaneMemory,
+  type LaneRamp,
+  type LaneRepeat,
 } from './variation';
 import { modCommandsToSlots } from '../audio/modulation';
 import { noteName } from '../sampler/sliceMapping';
@@ -231,11 +237,43 @@ function resolveTblTable(ref: number | null | undefined): { table: InstrumentTab
   };
 }
 
+/** The FX cells a hit of a stack or a recorded hit holds itself. */
+const ownCells = (event: BridgeStepEvent) => ({
+  ...(event.fx ? { fx: event.fx, fxValue: event.fxValue } : {}), ...(event.fx2 ? { fx2: event.fx2, fx2Value: event.fx2Value } : {}), ...(event.fx3 ? { fx3: event.fx3, fx3Value: event.fx3Value } : {}),
+});
+
 /** TIC on a phrase row. */
 const stepTic = (step: TrackerStepItem): number | undefined => phraseTic([[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]]);
 
 /** Keeps a TBX table's rolls apart from its row's own (a salt for `seededUnit`). */
 const TBX_ROLLS = 0x7b;
+
+/** What a hit's sound was before the phrase's own commands (`moved`), so a ramp counts from the sound itself. */
+interface HitSound { readonly volume: number; readonly pan: number; readonly lowpassHz: number; readonly highpassHz: number; readonly resonance: number; readonly moved: SoundOffsets }
+
+/** `offsets` as voice settings. */
+const soundSettings = (base: HitSound, offsets: SoundOffsets) => ({
+  volume: Math.max(0, Math.min(1, base.volume + (offsets.volume ?? 0))),
+  pan: Math.max(-1, Math.min(1, base.pan + (offsets.pan ?? 0))),
+  lowpassHz: Math.max(80, Math.min(20000, base.lowpassHz * 2 ** (offsets.lowpassOctaves ?? 0))),
+  highpassHz: Math.max(20, Math.min(8000, base.highpassHz * 2 ** (offsets.highpassOctaves ?? 0))),
+  resonance: Math.max(0, Math.min(1, base.resonance + (offsets.resonance ?? 0))),
+});
+
+/** The change that brings a ringing voice from what its hit set to `offsets`, counted from the sound itself. */
+function soundFrom(base: HitSound, offsets: SoundOffsets): SoundOffsets {
+  const from = soundSettings(base, base.moved);
+  const to = soundSettings(base, offsets);
+  return {
+    ...(offsets.volume === undefined ? {} : { volume: to.volume - from.volume }),
+    ...(offsets.pan === undefined ? {} : { pan: to.pan - from.pan }),
+    ...(offsets.lowpassOctaves === undefined ? {} : { lowpassOctaves: Math.log2(to.lowpassHz / from.lowpassHz) }),
+    ...(offsets.highpassOctaves === undefined ? {} : { highpassOctaves: Math.log2(to.highpassHz / from.highpassHz) }),
+    ...(offsets.resonance === undefined ? {} : { resonance: to.resonance - from.resonance }),
+    ...(offsets.semitones === undefined ? {} : { semitones: offsets.semitones - (base.moved.semitones ?? 0) }),
+    ...(offsets.cents === undefined ? {} : { cents: offsets.cents - (base.moved.cents ?? 0) }),
+  };
+}
 
 /** A track's TBX (owner 2026-12-31): the free table, the tick it started on, and how far it is. */
 interface HeldTable { readonly id: number; readonly start: number; running: RunningTable }
@@ -252,6 +290,7 @@ export interface ScheduledHit {
 /** See TrackerBridge.saveStepMemory. */
 export interface StepMemory {
   lanes: [number, LaneMemory][];
+  repeats: [number, (LaneRepeat | undefined)[]][];
   tables: [number, HeldTable][];
 }
 
@@ -287,7 +326,7 @@ export class TrackerBridge {
     this.rmxRepeatVoices.forEach((voices) => { voices.length = 0; });
   }
 
-  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; gateKey: string; legato: boolean; options: Parameters<typeof audioEngine.triggerPad>[1]; ownTable: VoiceModulation[] | undefined; window: number }>();
+  private lastHits = new Map<number, { voiceId: string; padId: string; tuning: number; gateKey: string; legato: boolean; options: Parameters<typeof audioEngine.triggerPad>[1]; ownTable: VoiceModulation[] | undefined; window: number; when: number; sound: HitSound }>();
 
   /**
    * FX-only steps and note-only bends (Stage 4.7). A step without a pad moves the note still
@@ -305,7 +344,7 @@ export class TrackerBridge {
   }
 
   private actOnRinging(step: TrackerStepItem, time: number, trackIndex: number, stepDuration: number): void {
-    const last = this.lastHits.get(trackIndex);
+    let last = this.lastHits.get(trackIndex);
     if (!last || !audioEngine.hasVoice(last.voiceId)) return;
     const cells: [unknown, unknown][] = [[step.fx, step.fxValue], [step.fx2, step.fx2Value], [step.fx3, step.fx3Value]];
     const note = typeof step.note === 'string' ? step.note.trim() : '';
@@ -330,8 +369,10 @@ export class TrackerBridge {
       return typeof cell[1] === 'number' && Number.isFinite(cell[1]) ? cell[1] : 0;
     };
     const change: Parameters<typeof audioEngine.changeVoiceAt>[2] = {};
-    const sound = soundOffsets(cells);
-    if (sound) change.sound = sound;
+    // A command typed here moves the note from where its hit started; a REP goes on from the sound itself.
+    const sound = soundOffsets(cells.filter((_, lane) => !this.ramps[lane]));
+    const ramped = soundOffsets(cells.filter((_, lane) => this.ramps[lane]));
+    if (sound || ramped) change.sound = { ...(ramped && soundFrom(last.sound, ramped)), ...sound };
     if (isNote) {
       change.pitchTo = { semitones: last.tuning + noteToSemitoneOffset(note) + this.transpose, glide: this.glideSeconds(cells, last.padId, tickSeconds, stepDuration) };
     }
@@ -349,6 +390,19 @@ export class TrackerBridge {
       const gap = single ? retrigger.value >> 4 : every;
       let previous = last.voiceId;
       const tableTick = this.tableTickFor(stepDuration);
+      if (ramped) {
+        // The re-hits start where the ramp is.
+        const moved = { ...last.sound.moved, ...ramped };
+        const { volume, pan, lowpassHz, highpassHz, resonance } = soundSettings(last.sound, moved);
+        last = {
+          ...last, sound: { ...last.sound, moved },
+          options: {
+            ...last.options, volume, pan, lowpassHz, highpassHz, resonance,
+            semitoneOffset: (last.options?.semitoneOffset ?? 0) + (moved.semitones ?? 0) - (last.sound.moved.semitones ?? 0),
+            fineTuneCents: (last.options?.fineTuneCents ?? 0) + (moved.cents ?? 0) - (last.sound.moved.cents ?? 0),
+          },
+        };
+      }
       for (let hit = single ? 1 : 0; hit < (single ? 2 : 64) && hit * gap * tickSeconds < stepDuration - 1e-9; hit++) {
         const at = when + hit * gap * tickSeconds;
         audioEngine.killVoiceAt(previous, at);
@@ -612,7 +666,8 @@ export class TrackerBridge {
       this.rmxCapture?.push(voiceId);
       this.lastHits.set(trackIndex, {
         voiceId, padId, gateKey, legato: triggerMode === 'legato',
-        tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions, ownTable: instrumentTable, window,
+        tuning: (settings?.pitch ?? 0) + instrument.fineTune / 100, options: triggerOptions, ownTable: instrumentTable, window, when,
+        sound: { volume: velocityNorm, pan: instrument.pan, lowpassHz: instrument.lowpassHz, highpassHz: instrument.highpassHz, resonance: instrument.resonance, moved: phraseSound ?? {} },
       });
     }
 
@@ -787,6 +842,41 @@ export class TrackerBridge {
     return memory;
   }
 
+  /** REP: how each lane of a track goes on; cleared when the transport starts. */
+  private laneRepeats = new Map<number, (LaneRepeat | undefined)[]>();
+  /** The lanes REP moves on the row being played. */
+  private ramps: readonly (LaneRamp | undefined)[] = [];
+
+  private laneRepeatsFor(trackId: number): (LaneRepeat | undefined)[] {
+    let repeats = this.laneRepeats.get(trackId);
+    if (!repeats) {
+      repeats = [];
+      this.laneRepeats.set(trackId, repeats);
+    }
+    return repeats;
+  }
+
+  /** REP between two rows: the sound the row left ringing, the delay and the mixer move a bit on every tick. */
+  private glideRamps(trackId: number, time: number, length: number): void {
+    if (!this.ramps.some((ramp) => ramp && rampValue(ramp, 0) !== undefined)) return;
+    const last = this.lastHits.get(trackId);
+    const ringing = last && audioEngine.hasVoice(last.voiceId) ? last : undefined;
+    for (let tick = 1; tick < M8_TICKS_PER_STEP; tick++) {
+      const at = time + (tick * length) / M8_TICKS_PER_STEP;
+      if (this.replayFrom !== null && at < this.replayFrom) continue;
+      const cells = this.ramps.flatMap((ramp): [string, number][] => {
+        const value = ramp && rampValue(ramp, tick / M8_TICKS_PER_STEP);
+        return ramp && value !== undefined && value !== rampValue(ramp, (tick - 1) / M8_TICKS_PER_STEP) ? [[ramp.code, value]] : [];
+      });
+      const sound = soundOffsets(cells);
+      if (sound && ringing && at > ringing.when) audioEngine.changeVoiceAt(ringing.voiceId, at, { sound: soundFrom(ringing.sound, sound) });
+      const sendFx = sendFxCommands(cells);
+      if (sendFx) audioEngine.scheduleSendDelayChange(sendFx, at);
+      const mixerFx = mixerFxCommands(cells);
+      if (mixerFx) audioEngine.scheduleMixerChange(mixerFx, at);
+    }
+  }
+
   /** The hits scheduled since the transport last asked: when each one starts, with its re-hits' voices. */
   private scheduledHits: ScheduledHit[] = [];
 
@@ -807,18 +897,22 @@ export class TrackerBridge {
   saveStepMemory(): StepMemory {
     return {
       lanes: [...this.laneMemories].map(([track, memory]) => [track, [...memory] as LaneMemory]),
+      repeats: [...this.laneRepeats].map(([track, repeats]) => [track, [...repeats]]),
       tables: [...this.heldTbx].map(([track, held]) => [track, { ...held }]),
     };
   }
 
   restoreStepMemory(memory: StepMemory): void {
     this.laneMemories = new Map(memory.lanes.map(([track, lanes]) => [track, [...lanes] as LaneMemory]));
+    this.laneRepeats = new Map(memory.repeats.map(([track, repeats]) => [track, [...repeats]]));
     this.heldTbx = new Map(memory.tables.map(([track, held]) => [track, { ...held }]));
   }
 
   /** Forgets what RND would re-play and held TBX tables; the transport calls this on PLAY. */
   resetVariationMemory(): void {
     this.laneMemories.clear();
+    this.laneRepeats.clear();
+    this.ramps = [];
     this.heldTbx.clear();
     this.trackTable = null;
     this.tableClock = { time: 0, tick: 0, seconds: this.straightStepSeconds === null ? 0 : this.tableTickFor(0) };
@@ -867,9 +961,9 @@ export class TrackerBridge {
 
   /**
    * A row as it plays this time round: CHA / NTH decide its hit and lanes, RND and RNL fill theirs. The rolls
-   * are seeded, so reading a row twice gives the same answer; `memory` is what RND re-plays.
+   * are seeded, so reading a row twice gives the same answer; `memory` is what RND re-plays, `repeats` what REP goes on from.
    */
-  private playedRow(pattern: Pattern, track: PhraseTrack, row: number, pass: number, memory: LaneMemory) {
+  private playedRow(pattern: Pattern, track: PhraseTrack, row: number, pass: number, memory: LaneMemory, repeats: (LaneRepeat | undefined)[]) {
     const stored = track.steps[row % track.steps.length];
     if (!stored) return null;
     // Variation (Stage 4.4e-6c; M8 forms since the M8 alignment): seeded per track, rolled per loop and step.
@@ -887,8 +981,20 @@ export class TrackerBridge {
       events = undefined;
     }
     // RND re-plays its lane's last command; RNL randomises the cell to its left (FX1: the hit).
+    // REP first: it goes on with the lane's last command, and its value counts as typed on this row.
+    const first = events?.[0] as BridgeStepEvent | undefined;
+    const typed = first ? { ...step, ...ownCells(first) } : step;
+    const { cells, ramps } = applyRepeat(typed, repeats);
+    if (cells !== typed) {
+      // Only the lanes REP and RTO wrote, on the row and on the hit that reads it.
+      const written = Object.fromEntries((['fx', 'fxValue', 'fx2', 'fx2Value', 'fx3', 'fx3Value'] as const)
+        .filter((key) => cells[key] !== typed[key]).map((key) => [key, cells[key]])) as Partial<TrackerStepItem>;
+      step = { ...step, ...written };
+      if (first && events) events = [{ ...first, ...written }, ...events.slice(1)];
+    }
     step = applyRandomLeft(applyRandomReplay(step, memory, random), random);
-    return { stored, random, seed, hit, lanes, step, events };
+    noteRepeats(events?.[0] ? { ...step, ...ownCells(events[0] as BridgeStepEvent) } : step, ramps, repeats);
+    return { stored, random, seed, hit, lanes, step, events, ramps };
   }
 
   /**
@@ -905,7 +1011,7 @@ export class TrackerBridge {
       const row = rows[id] % track.steps.length;
       const cells = track.steps[row];
       if (!cells || !([cells.fx, cells.fx2, cells.fx3] as unknown[]).some((code) => code === 'GRV' || code === 'GGR' || code === 'RND' || code === 'RNL')) continue;
-      const played = this.playedRow(pattern, track, row, passes[id], [...this.laneMemoryFor(id)] as LaneMemory);
+      const played = this.playedRow(pattern, track, row, passes[id], [...this.laneMemoryFor(id)] as LaneMemory, [...this.laneRepeatsFor(id)]);
       if (!played) continue;
       const { stored, lanes, step } = played;
       const lane = ([stored.fx, stored.fx2, stored.fx3] as unknown[]).indexOf('GGR');
@@ -924,7 +1030,7 @@ export class TrackerBridge {
     if (!on || !cells) return undefined;
     const lane = ([cells.fx, cells.fx2, cells.fx3] as unknown[]).indexOf('HOP');
     if (lane < 0) return undefined;
-    const played = this.playedRow(on.pattern, on.track, row, pass, [...(this.laneMemories.get(trackIndex) ?? [])] as LaneMemory);
+    const played = this.playedRow(on.pattern, on.track, row, pass, [...(this.laneMemories.get(trackIndex) ?? [])] as LaneMemory, [...(this.laneRepeats.get(trackIndex) ?? [])]);
     if (!played?.lanes[lane]) return undefined;
     const raw = [cells.fxValue, cells.fx2Value, cells.fx3Value][lane];
     return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(255, Math.round(raw))) : 0;
@@ -935,7 +1041,7 @@ export class TrackerBridge {
     const pattern = projectController.getState().tracker.patterns[patternIndex];
     const track = pattern?.tracks[slot];
     if (!pattern || !track) return null;
-    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(trackIndex) ?? [])] as LaneMemory);
+    const played = this.playedRow(pattern, track, row, pass, [...(this.laneMemories.get(trackIndex) ?? [])] as LaneMemory, [...(this.laneRepeats.get(trackIndex) ?? [])]);
     return played && { hit: played.hit, lanes: played.lanes, step: played.step };
   }
 
@@ -980,9 +1086,13 @@ export class TrackerBridge {
       const effectiveStepIdx = inRmxRange ? rmxScope.trackSteps?.[id] ?? rmxScope.stepIndex : trackRows?.[id] ?? stepIndex;
       const trackPass = trackPasses?.[id] ?? pass;
       if (!track.steps || track.steps.length === 0) continue;
-      const played = this.playedRow(pattern, track, effectiveStepIdx, trackPass, this.laneMemoryFor(id));
+      const repeats = this.laneRepeatsFor(id);
+      const played = this.playedRow(pattern, track, effectiveStepIdx, trackPass, this.laneMemoryFor(id), inRmxRange ? [...repeats] : repeats);
+      // Under the LOOPER a REP goes on along the track's own rows, so it is where it would have been afterwards.
+      if (inRmxRange) this.playedRow(pattern, track, trackRows?.[id] ?? stepIndex, trackPass, [...this.laneMemoryFor(id)] as LaneMemory, repeats);
       if (!played) continue;
       const { stored, hit, lanes, random, seed } = played;
+      this.ramps = played.ramps;
       let { step, events } = played;
       // TBX (owner 2026-12-31): a table starts on the track here and runs on across its hits until TBX 00 (table id 0)
       // or another TBX; PLAY starts with none. TBX 00 stops it even when the row's chance fails.
@@ -1053,8 +1163,10 @@ export class TrackerBridge {
       }
       this.runTrackTable(running, stepTime, effectiveDuration, started !== undefined);
       this.fireStep(step, events, feel?.times[id] ?? stepTime, id, feel?.lengths[id] ?? effectiveDuration, boundary, effectiveStepIdx, random, feel?.pulls[id]);
+      this.glideRamps(id, feel?.times[id] ?? stepTime, feel?.lengths[id] ?? effectiveDuration);
     }
     this.transpose = 0;
+    this.ramps = [];
     this.trackTable = null;
     // A replayed step's delay and mixer moves already happened.
     if (this.replayFrom !== null && stepTime < this.replayFrom) return;

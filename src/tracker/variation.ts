@@ -201,6 +201,77 @@ export function firstLaneRandomLeft(cells: FxCells): number | undefined {
   return typeof cells.fxValue === 'number' && Number.isFinite(cells.fxValue) ? Math.max(0, Math.min(255, Math.round(cells.fxValue))) : 0;
 }
 
+/** REP and RTO: the command a lane played last and how it goes on. Never changed in place, so a copied list stays as it was. */
+export interface LaneRepeat { readonly code: string; readonly value: number; readonly by: number; readonly limit?: number }
+/** A lane REP moved on this row: its value now, and where the next row takes it. */
+export interface LaneRamp { readonly code: string; readonly value: number; readonly next: number }
+
+const emptyCell = (code: unknown): boolean => typeof code !== 'string' || code === '' || code === '00' || code === 'OFF';
+
+function repeated({ code, value, by, limit }: LaneRepeat): number {
+  const info = commandInfo(code);
+  const next = Math.max(info?.min ?? 0, Math.min(info?.max ?? 255, value + by));
+  if (limit === undefined || (by > 0 ? value > limit : value < limit)) return next;
+  return by > 0 ? Math.min(next, limit) : Math.max(next, limit);
+}
+
+/**
+ * REP XX (owner 2026-12-31, as on the M8): from its row on, the lane's last command plays on every row, XX higher
+ * each time, over new hits too. REP 00 or another command in the lane stops it; RTO XX is the value it stays at.
+ * The cells come back with the command and its value written in.
+ */
+export function applyRepeat<T extends FxCells>(cells: T, repeats: (LaneRepeat | undefined)[]): { cells: T; ramps: (LaneRamp | undefined)[] } {
+  const ramps: (LaneRamp | undefined)[] = [];
+  let next: FxCells | null = null;
+  PAIRS.forEach(([codeKey, valueKey], lane) => {
+    const code = cells[codeKey];
+    const raw = cells[valueKey];
+    const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : undefined;
+    const own = code === 'REP' || code === 'RTO';
+    if (!own && !emptyCell(code)) {
+      repeats[lane] = undefined;
+      return;
+    }
+    let repeat = repeats[lane];
+    if (repeat && code === 'REP') repeat = { code: repeat.code, value: repeat.value, by: value ?? 0 };
+    else if (repeat && code === 'RTO') repeat = { ...repeat, limit: value ?? 0 };
+    if (own) {
+      next ??= { ...cells };
+      delete next[codeKey];
+      delete next[valueKey];
+    }
+    if (repeat && repeat.by !== 0) {
+      repeat = { ...repeat, value: repeated(repeat) };
+      next ??= { ...cells };
+      next[codeKey] = repeat.code;
+      next[valueKey] = repeat.value;
+      ramps[lane] = { code: repeat.code, value: repeat.value, next: repeated(repeat) };
+    }
+    repeats[lane] = repeat;
+  });
+  return { cells: (next ?? cells) as T, ramps };
+}
+
+/** What a row played (after RND and RNL) is what a REP after it goes on from. */
+export function noteRepeats(cells: FxCells, ramps: readonly (LaneRamp | undefined)[], repeats: (LaneRepeat | undefined)[]): void {
+  PAIRS.forEach(([codeKey, valueKey], lane) => {
+    const code = cells[codeKey];
+    if (ramps[lane] || !replayable(code)) return;
+    const value = cells[valueKey];
+    repeats[lane] = { code, value: typeof value === 'number' && Number.isFinite(value) ? value : commandInfo(code)?.defaultValue ?? 0, by: 0 };
+  });
+}
+
+/** Commands that move between rows too, a bit every tick, as on the M8: sound, delay and mixer values. */
+const GLIDING = new Set(['Sound', 'Send', 'Mixer']);
+
+/** Where a ramp is `share` (0 to 1) of the way through its row, in whole values; undefined for commands that only jump. */
+export function rampValue(ramp: LaneRamp, share: number): number | undefined {
+  const info = commandInfo(ramp.code);
+  if (!info || !GLIDING.has(info.group) || info.valueKind === 'xy' || ramp.next === ramp.value) return undefined;
+  return ramp.value + Math.trunc((ramp.next - ramp.value) * share + Math.sign(ramp.next - ramp.value) * 1e-9);
+}
+
 /** Last command that played in each lane of one track (or table column), for RND. */
 export type LaneMemory = ([string, number | undefined] | undefined)[];
 

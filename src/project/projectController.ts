@@ -108,8 +108,8 @@ const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
 /** Phrase HOP (M8): its row takes no time and plays nothing; the track goes on from row XX of its next pass. FF stops it. */
 /** Phrase flow cells: HOP, GGR (song groove, step 3b-1), GRV (a track's groove) and RMX (M8 re-sync, step 3b-2). */
-export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX' | 'TIC';
-const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX' || code === 'TIC';
+export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX' | 'TIC' | 'REP' | 'RTO';
+const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX' || code === 'TIC' || code === 'REP' || code === 'RTO';
 /** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
 export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
 const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
@@ -433,6 +433,10 @@ function sanitizeFxSlotValue(value: unknown, code?: unknown): number | undefined
   }
   const [min, max] = code === 'BND'
     ? [-24, 24]
+    : code === 'REP'
+    ? [-127, 127]
+    : code === 'RTO'
+    ? [-127, 255]
     : isSoundCommand(code)
       ? SOUND_COMMAND_RANGES[code]
       : isModCommand(code)

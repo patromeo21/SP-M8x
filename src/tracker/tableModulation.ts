@@ -11,7 +11,7 @@ import { MAX_LFO_WINDOW_SECONDS, type ModRowCommand } from '../audio/modulation'
 import type { VoiceFxCommand } from '../fx/VoiceFxPool';
 import { instrumentTableLength, type Instrument } from '../project/instruments';
 import { renameFxCell } from '../project/fxRenames';
-import { applyRandomLeft, applyRandomReplay, chancePasses, seededUnit, type LaneMemory } from './variation';
+import { applyRandomLeft, applyRandomReplay, applyRepeat, chancePasses, noteRepeats, rampValue, seededUnit, type LaneMemory, type LaneRamp, type LaneRepeat } from './variation';
 import type { PunchInSlotFxCode, TableStep } from '../project/projectController';
 import { SUB_TICKS_PER_STEP } from './timingGrid';
 
@@ -326,28 +326,41 @@ function randomisedPitchVolume(step: TableStep, random: () => number): TableStep
 }
 
 /** One column's playhead: the row it goes to at `tick`, the ticks a row lasts, and the row it is on. */
-interface Playhead { row: number; tick: number; rate: number; on: number | null }
+interface Playhead {
+  row: number; tick: number; rate: number; on: number | null;
+  /** REP: the row's ramp, moving a bit on every tick `from` its start until the next row; `done` ticks are played. */
+  glide: { readonly ramp: LaneRamp; readonly from: number; readonly ticks: number; readonly done: number } | null;
+}
 
 /** Where a table's four playheads are: pitch and volume (it also reads FLOW), FX1, FX2 and FX3. */
 interface Playheads {
   readonly heads: Playhead[];
   /** RND (M8 alignment): each FX column remembers the last command it played. */
   readonly memories: LaneMemory[];
+  /** REP: how each FX column's last command goes on. */
+  readonly repeats: (LaneRepeat | undefined)[][];
   readonly hopsLeft: Map<number, number>[];
 }
 
 const newPlayheads = (tic: number): Playheads => ({
-  heads: COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic), on: null })),
+  heads: COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic), on: null, glide: null })),
   memories: COLUMNS.map(() => []),
+  repeats: COLUMNS.map(() => []),
   hopsLeft: COLUMNS.map(() => new Map()),
 });
 
-const copyPlayheads = ({ heads, memories, hopsLeft }: Playheads): Playheads => ({
+const copyPlayheads = ({ heads, memories, repeats, hopsLeft }: Playheads): Playheads => ({
+  repeats: repeats.map((lanes) => [...lanes]),
   heads: heads.map((head) => ({ ...head })), memories: memories.map((memory) => [...memory] as LaneMemory), hopsLeft: hopsLeft.map((hops) => new Map(hops)),
 });
 
-/** When the next playhead arrives on a row, in ticks. */
-const nextTick = ({ heads }: Playheads): number => Math.min(...heads.map((head) => head.tick));
+/** When a playhead does something next: a tick of its ramp, or its next row. */
+const dueTick = ({ tick, glide }: Playhead): number => (glide ? glide.from + glide.done + 1 : tick);
+
+/** When the next playhead does something, in ticks. */
+const nextTick = ({ heads }: Playheads): number => Math.min(...heads.map(dueTick));
+
+const EMPTY_PART: TableStep = { pitch: null, volume: null };
 
 /** The rolls a column makes on arriving at `tick`; undefined = none, everything plays as written. */
 type RollsAt = (tick: number, column: number) => (() => number) | undefined;
@@ -359,7 +372,7 @@ type RollsAt = (tick: number, column: number) => (() => number) | undefined;
  * change, its offset counted from tick `from`, and the tick its column leaves the row.
  */
 function playRow(
-  { heads, memories, hopsLeft }: Playheads,
+  { heads, memories, repeats, hopsLeft }: Playheads,
   steps: readonly TableStep[],
   length: number,
   tickSeconds: number,
@@ -369,11 +382,23 @@ function playRow(
   onVisit?: (visit: TableVisit) => void,
 ): void {
   const wrap = (row: number) => ((row % length) + length) % length;
-  const now = Math.min(...heads.map((head) => head.tick));
+  const now = Math.min(...heads.map(dueTick));
   let jumpAll: number | null = null;
   COLUMNS.forEach((column, index) => {
     const head = heads[index];
-    if (head.tick !== now) return;
+    if (dueTick(head) !== now) return;
+    if (head.glide) {
+      const { ramp, ticks } = head.glide;
+      const done = head.glide.done + 1;
+      const value = rampValue(ramp, done / ticks);
+      if (value !== undefined && value !== rampValue(ramp, (done - 1) / ticks)) {
+        const [codeKey, valueKey] = FX_KEYS[index - 1];
+        const moved = tableRowToModulation({ ...EMPTY_PART, [codeKey]: ramp.code, [valueKey]: value }, (now - from) * tickSeconds, tickSeconds);
+        if (moved) found(moved, now, head.tick);
+      }
+      head.glide = done + 1 < ticks ? { ...head.glide, done } : null;
+      return;
+    }
     const random = rollsAt(now, index);
     onVisit?.({ column: index, row: head.row, tick: now - from });
     head.on = head.row;
@@ -389,7 +414,15 @@ function playRow(
     const chance = chanceToTheRight(step, index);
     const skipped = chance !== undefined && random !== undefined && !chancePasses(chance, random());
     let part = skipped ? undefined : columnPart(source, column);
-    if (part && column !== 'nv') part = applyRandomReplay(part, memories[index], random ?? (() => 0.5));
+    let ramp: LaneRamp | undefined;
+    if (column !== 'nv') {
+      // A HOP holds REP where it is; any other row without a command lets it go on.
+      const holds = (column === 'fx1' ? step?.fx1Flow : column === 'fx2' ? step?.fx2Flow : step?.fx3Flow)?.code === 'HOP';
+      const { cells, ramps } = holds ? { cells: part, ramps: [] } : applyRepeat(part ?? EMPTY_PART, repeats[index]);
+      part = cells && applyRandomReplay(cells, memories[index], random ?? (() => 0.5));
+      if (part) noteRepeats(part, ramps, repeats[index]);
+      ramp = ramps[index - 1];
+    }
     const change = tableRowToModulation(part, (now - from) * tickSeconds, tickSeconds);
     // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
     if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;
@@ -418,12 +451,14 @@ function playRow(
     }
     head.row = wrap(next);
     head.tick = now + head.rate + hold;
+    if (ramp && rampValue(ramp, 0) !== undefined && head.rate + hold > 1) head.glide = { ramp, from: now, ticks: head.rate + hold, done: 0 };
   });
   if (jumpAll !== null) {
     const target = wrap(jumpAll);
     for (const head of heads) {
       head.row = target;
       head.tick = now + head.rate;
+      head.glide = null;
     }
   }
 }
