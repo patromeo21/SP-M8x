@@ -678,8 +678,8 @@ export function MainPanel(props: PanelControls) {
       {(menuPage || screen) && (
         <MenuFrame page={menuPage ?? lastMenuPage.current} onPage={goToPage}
           onExit={exitScreen}
-          onPath={!menuPage && (screen === 'chain' || (screen === 'phrase' && phraseFromChain)) ? (part) => setScreen(part === 0 ? 'song' : 'chain') : undefined}
-          title={menuPage ? undefined : screen === 'song' ? 'SONG' : screen === 'chain' ? 'SONG › CHAIN' : phraseFromChain ? 'SONG › CHAIN › PHRASE' : 'PHRASE › FULL'} list={menuPage ? undefined : false} onGroove={menuPage ? undefined : props.onOpenGroove}
+          onPath={!menuPage && (screen === 'chain' || screen === 'phrase') ? (part) => setScreen(part === 0 ? 'song' : 'chain') : undefined}
+          title={menuPage ? undefined : screen === 'song' ? 'SONG' : screen === 'chain' ? 'SONG › CHAIN' : 'SONG › CHAIN › PHRASE'} list={menuPage ? undefined : false} onGroove={menuPage ? undefined : props.onOpenGroove}
           needPads={picking || (menuSound && soundPage === 'PAD')}
           body={menuPage ? props.renderMenuPage(menuPage, {
             sound: soundBay, sliOn: sliShown, onSlice: (slice) => sli.handleTriggerPad(pad.id, undefined, 0, undefined, slice, false),
