@@ -226,6 +226,16 @@ export function PhraseTableEditor(props: EditorProps) {
   if (props.mode === 'table') return <PhraseEditor {...props} phrase={{ number: phraseNumber(0, track), songRow: row, chainRow: 0, patternIndex: 0, slot: track }} />;
   return (
     <section className={`phrase-panel ${props.look === 'lcd' ? 'phr-lcd phr-small' : props.look === 'lcd-full' ? 'phr-lcd phr-full' : ''} relative flex-1 min-h-0 flex flex-col font-mono text-xs`}>
+      {props.look === 'lcd-full' && (
+        <div className="phr-head"><div className="phr-title">
+          <span className="phr-field">SONG ROW <b className="song-number">{toHex(row)}</b></span>
+          <span className="phr-field phr-tracks">
+            {Array.from({ length: 8 }, (_, index) => (
+              <button key={index} type="button" aria-pressed={index === track} className={index === track ? 'on' : ''} onClick={() => projectController.setSelectedTrackIndex(index)}>T{index + 1}</button>
+            ))}
+          </span>
+        </div></div>
+      )}
       <p className="song-empty" role="status">T{track + 1} HAS NOTHING TO PLAY ON SONG ROW {toHex(row)}. GIVE IT A CHAIN ON SONG.</p>
     </section>
   );
@@ -347,6 +357,8 @@ function PhraseEditor({
   const euclidTrack = euclidOpen && euclidPadId ? projectController.assignedPadTrack(euclidPadId) : null;
   useEffect(() => {
     if (euclidTrack === null || euclidTrack === projectController.getSelectedTrackIndex()) return;
+    // A track with nothing to play here has no phrase to show.
+    if (!projectController.getViewedPhrase(euclidTrack)) return;
     projectController.setSelectedTrackIndex(euclidTrack);
     onTrackViewed?.(euclidTrack);
     // Only a pad change moves the view; a T key pressed afterwards stays.

@@ -154,7 +154,7 @@ export function NudgeValue({ value, min, max, defaultValue, label, onChange, onE
       {typing ? (
         <input autoFocus type="text" inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
           aria-label={`${label} type hex`} className="w-10 bg-zinc-900 text-center uppercase"
-          value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commitDraft}
+          value={draft} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={commitDraft}
           onKeyDown={(e) => { if (e.key === 'Enter') commitDraft(); if (e.key === 'Escape') setTyping(false); }} />
       ) : (
         <span role="spinbutton" tabIndex={disabled ? -1 : 0} aria-label={`${label} value`}
