@@ -32,7 +32,7 @@ import { defaultPatternSeed } from './variation';
 import { NudgeValue } from '../components/NudgeValue';
 import { DragPick, type DragPickProps } from '../components/DragPick';
 import type { PickGroup } from '../components/LcdPicker';
-import { firstPlace, lastUsed, nextPlace, phraseNumber, phrasesAt, phraseSlot, savedPhrase, type TrackPlace } from './songGrid';
+import { chainPhrases, firstPlace, lastUsed, nextPlace, phraseNumber, phrasesAt, phraseSlot, savedPhrase, songCell, type TrackPlace } from './songGrid';
 import { passesTrig, trackerEngine } from './trackerEngine';
 import { useHeardPlaces } from './useHeardPlaces';
 import { clampMtt, clampMttToRow, MTT_EARLIEST, MTT_LATEST, MTT_PER_STEP, MTT_PER_TICK, mttHex, mttRowLimits, parseMtt } from './timingGrid';
@@ -506,6 +506,9 @@ function PhraseEditor({
     const added = projectController.addPhrase();
     setClearStatus(added === null ? 'THIS CHAIN IS FULL: 16 PHRASES' : `PHRASE ${toHex(added)} IS NEXT IN T${trackIndex + 1}'S CHAIN`);
   };
+  // ◂ PHR / PHR ▸ (owner 2026-12-31, the M8's OPTION + up / down): the phrase before or after this one in its chain.
+  const chainLength = chainPhrases(projectController.getState().tracker, songCell(projectController.getState().tracker, phrase.songRow, trackIndex)).length;
+  const stepPhrase = (by: 1 | -1) => { setClearStatus(''); projectController.setView({ chainRow: phrase.chainRow + by }); };
   const swingKeys = (
     <span className="phr-tools" role="group" aria-label="SWING and LEAN count in">
       {([false, true] as const).map((eighths) => (
@@ -698,6 +701,8 @@ function PhraseEditor({
               {pocketOpen && swingKeys}
               {!euclidOpen && !pocketOpen && (
                 <span className="phr-tools">
+                  <button type="button" aria-label="Previous phrase in the chain" disabled={phrase.chainRow === 0} onClick={() => stepPhrase(-1)}><i>◂</i>PHR</button>
+                  <button type="button" aria-label="Next phrase in the chain" disabled={phrase.chainRow >= chainLength - 1} onClick={() => stepPhrase(1)}>PHR<i>▸</i></button>
                   <button type="button" aria-label="New phrase" disabled={recording} onClick={addPhrase}>+PHR</button>
                   <button type="button" className={rerollFlash ? 'on' : ''}
                     aria-label={`Re-roll this phrase's random seed (CHA, NTH, RND); seed ends ${seedTag}`} onClick={reroll}>RE-ROLL {seedTag}</button>

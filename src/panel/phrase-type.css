@@ -208,6 +208,7 @@
 .fx-panel .phr-full .phr-tools button { height: 100%; padding: 0 9px; border: 0; background: #1d1e27; color: var(--ph-text); font: 400 10px/1 'SPM8x Big Solid', monospace; text-shadow: none; }
 .fx-panel .phr-full .phr-tools button b { font-weight: 400; color: var(--ph-inst); }
 .fx-panel .phr-full .phr-tools button.on { background: var(--ph-inst); color: #050506; }
+.fx-panel .phr-full .phr-tools button > i { display: inline-block; width: 13px; font: 700 20px/10px 'Barlow Condensed', sans-serif; vertical-align: -1px; }
 .fx-panel :is(.phr-full, .phr-small) .phr-foot-msg { margin-left: auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; font: 600 15px/1.2 'Barlow Condensed', sans-serif; color: var(--ph-step); }
 .fx-panel .euclid-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: 194px 1fr 1fr 1fr 84px; gap: 8px; padding: 8px; background: #050506; border-top: 2px solid var(--ph-title); }
 .fx-panel .euclid-panel button { min-height: 48px; padding: 0; border: 0; border-radius: 3px; background: #1d1e27; color: var(--ph-cursor); font: 400 20px/1 'SPM8x Big Solid', monospace; }
@@ -237,6 +238,8 @@
   .fx-panel .is-zoomed .nl-track { height: 57px; }
   .fx-panel :is(.phr-field, .phr-title select, .phr-title button) { height: 34px; }
   .fx-panel :is(.phr-full, .phr-small) .phr-foot { height: 40px; }
+  .fx-panel .phr-full .phr-foot .phr-foot-msg:not(.is-alert) { max-height: 36px; font-size: 13px; text-align: right; }
+  .fx-panel .phr-full .phr-foot .phr-foot-msg:not(.is-alert), .fx-panel .phr-full .phr-foot .phr-foot-msg:not(.is-alert) > * { white-space: normal !important; }
 }
 
 /* ===== CSS step 4k (owner 2026-12-25; both orientations 2026-12-26) ===== */

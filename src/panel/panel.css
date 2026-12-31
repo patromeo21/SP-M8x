@@ -403,6 +403,7 @@
   background: linear-gradient(180deg, var(--slate-1) 0%, var(--slate-2) 100%); border: 1.5px solid #4c535e; border-radius: 8px;
   box-shadow: inset 0 2px 7px rgba(0,0,0,.75), 0 1px 0 rgba(255,255,255,.4); }
 .fx-panel .crumb { font-size: 13px; font-weight: 800; letter-spacing: 1.2px; color: var(--silk); }
+.fx-panel .crumb button { appearance: none; -webkit-appearance: none; height: 40px; margin: 0 -8px; padding: 0 8px; border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .fx-panel .crumb span { color: #7de0ff; }
 .fx-panel .mstat { margin-left: auto; display: flex; gap: 6px; align-items: center; font-family: var(--font-lcd); font-size: 11px; color: var(--silk-dim); }
 .fx-panel .mstat-t { display: inline-flex; align-items: center; gap: 3px; }

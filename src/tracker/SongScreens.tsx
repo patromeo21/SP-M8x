@@ -260,6 +260,17 @@ export function ChainScreen({ onOpenPhrase }: { onOpenPhrase: () => void }) {
     say(`PHRASE ${toHex(phrase)} COPIED TO ${toHex(copy)}`);
   };
   const touch = (row: number) => projectController.setView({ chainRow: row });
+  // ◂ CHN / CHN ▸ (owner 2026-12-31, the M8's OPTION + up / down): this track's chain before or after this one in the song.
+  const rowsWithChain = (state.tracker.song ?? []).flatMap((cells, row) => (cells[track] > 0 ? [row] : []));
+  const above = rowsWithChain.filter((row) => row < songRow).pop();
+  const below = rowsWithChain.find((row) => row > songRow);
+  const go = (row: number | undefined) => { if (row !== undefined) projectController.setView({ row, chainRow: 0 }); };
+  const steps = (
+    <>
+      <button type="button" aria-label="Previous chain in the song" disabled={above === undefined} onClick={() => go(above)}><i>◂</i>CHN</button>
+      <button type="button" aria-label="Next chain in the song" disabled={below === undefined} onClick={() => go(below)}>CHN<i>▸</i></button>
+    </>
+  );
   const title = (
     <>
       <span className="phr-field">CHAIN <b className="song-number">{toHex(chain)}</b></span>
@@ -272,10 +283,10 @@ export function ChainScreen({ onOpenPhrase }: { onOpenPhrase: () => void }) {
       </span>
     </>
   );
-  if (chain === 0) return <Screen label="Chain" title={title} hint=""><p className="song-empty" role="status">T{track + 1} HAS NO CHAIN ON SONG ROW {toHex(songRow)}</p></Screen>;
+  if (chain === 0) return <Screen label="Chain" title={title} hint="" tools={<span className="phr-tools">{steps}</span>}><p className="song-empty" role="status">T{track + 1} HAS NO CHAIN ON SONG ROW {toHex(songRow)}</p></Screen>;
   return (
     <Screen label={`Chain ${toHex(chain)}`} title={title} hint={note || (cloning ? 'Tap the phrase to copy.' : 'Tap a phrase to open it. The first -- ends the chain.')}
-      tools={<span className="phr-tools"><CloneKey kind="clone" on={cloning} onPress={setCloning}>CLONE</CloneKey></span>}>
+      tools={<span className="phr-tools">{steps}<CloneKey kind="clone" on={cloning} onPress={setCloning}>CLONE</CloneKey></span>}>
       <div className="phrase-grid-scroll is-chain" aria-label="Chain rows">
         <div className="phrase-grid-header"><span>ROW</span><span>PHRASE</span><span>TSP</span></div>
         {Array.from({ length: CHAIN_ROWS }, (_, row) => {

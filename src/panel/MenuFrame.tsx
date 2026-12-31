@@ -4,7 +4,7 @@
  * QUANT, VEL, SNAP and HOLD · PADS (the pads pop up while held). Only pages that exist today are
  * listed; the step 5 pages and the value column join in step 5, CHAIN / LIVE in Stage 7.
  */
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import type { BankId } from '../project/projectController';
 import { BANKS } from '../sampler/usePadBank';
 import { MixStrip } from './MixStrip';
@@ -62,6 +62,8 @@ export interface MenuFrameProps {
   canUndo: boolean;
   onUndo: () => void;
   onMenu?: () => void;
+  /** Tapping an earlier part of the title's path goes back there (owner 2026-12-31). */
+  onPath?: (part: number) => void;
   /** GROOVE beside SOUND (owner 2026-12-30): the window opens over this view, so CLOSE comes back here. */
   onGroove?: () => void;
   /** Step 4a: the header strip is gone, so these sit in the frame. */
@@ -93,7 +95,9 @@ export function MenuFrame(props: MenuFrameProps) {
     <div className="menu open" role="dialog" aria-label={props.title ?? `Menu: ${NAMES[props.page]}`}>
       <header className="mbar">
         {props.title
-          ? <span className="crumb">{path.slice(0, -1).map((part) => `${part} › `)}{path.length > 1 ? <span>{path.at(-1)}</span> : props.title}</span>
+          ? <span className="crumb">{path.slice(0, -1).map((part, index) => (props.onPath
+            ? <Fragment key={part}><button type="button" aria-label={`Back to ${part}`} onClick={() => props.onPath?.(index)}>{part}</button> › </Fragment>
+            : `${part} › `))}{path.length > 1 ? <span>{path.at(-1)}</span> : props.title}</span>
           : <span className="crumb">MENU › <span>{NAMES[props.page]}</span></span>}
         {props.onMenu && <button type="button" className="btn" onClick={props.onMenu}>MENU</button>}
         {mixKey && <button type="button" className={`btn icy ${mixShown ? 'active' : ''}`} aria-pressed={mixShown} aria-label="Quick mix: track levels and mutes" onClick={() => setMixShown((shown) => !shown)}>MIX</button>}
