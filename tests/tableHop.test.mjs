@@ -19,8 +19,22 @@ test('a three note arp with THO on row 3 is an even roll of three', () => {
   assert.deepEqual(ticks(play(rows, 2, 14), pitch), [[0, 0], [2, 3], [4, 7], [6, 0], [8, 3], [10, 7], [12, 0]]);
 });
 
-test('HOP loops its own column evenly; the others run on', () => {
-  const rows = [row({ pitch: 1, fx: 'PAN', fxValue: 1 }), row({ pitch: 2, fx: 'PAN', fxValue: 2 }), row({ pitch: 3, fx1Flow: flow('HOP', 0) })];
+test('N and V go with FX1, as on the M8: its HOP, its TIC and its DEL; FX2 and FX3 keep to themselves', () => {
+  // The M8 arp: 00 03 07 0C, HOP 00 in FX1 on row 4, TIC 0C on FX1's last row.
+  const arp = pad16([row({ pitch: 0, volume: 127 }), row({ pitch: 3 }), row({ pitch: 7 }), row({ pitch: 12, volume: 64 }), row({ fx1Flow: flow('HOP', 0) })]);
+  arp[15] = row({ fx1Flow: { code: 'TIC', value: 12 } });
+  const changes = buildTrigTableChanges(arp, 16, 1, TICK, 65 * TICK);
+  assert.deepEqual(ticks(changes, pitch), [[0, 0], [12, 3], [24, 7], [36, 12], [48, 0], [60, 3]]);
+  assert.deepEqual(ticks(changes, (item) => item.volume).map(([tick]) => tick), [0, 36, 48]);
+  const held = [row({ pitch: 1, fx: 'DEL', fxValue: 2, fx2: 'PAN', fx2Value: 1 }), row({ pitch: 2, fx2: 'PAN', fx2Value: 2 })];
+  assert.deepEqual(ticks(play(held, 1, 5), pitch), [[0, 1], [3, 2]]);
+  assert.deepEqual(ticks(play(held, 1, 5), pan), [[0, 1], [1, 2]]);
+  const counted = [row({ pitch: 1 }), row({ fx1Flow: flow('HOP', 0, 1) }), row({ pitch: 3 })];
+  assert.deepEqual(ticks(play(counted, 1, 6), pitch), [[0, 1], [1, 1], [2, 3]]);
+});
+
+test('HOP in FX2 loops its own column evenly; the others run on', () => {
+  const rows = [row({ pitch: 1, fx2: 'PAN', fx2Value: 1 }), row({ pitch: 2, fx2: 'PAN', fx2Value: 2 }), row({ pitch: 3, fx2Flow: flow('HOP', 0) })];
   const changes = play(rows, 3, 15);
   assert.deepEqual(ticks(changes, pan), [[0, 1], [3, 2], [6, 1], [9, 2], [12, 1]]);
   assert.deepEqual(ticks(changes, pitch), [[0, 1], [3, 2], [6, 3]]);
@@ -65,7 +79,7 @@ test('5,000 random tables: each plays like the same table with its jumps written
       const at = r(16); const to = r(16);
       if (to === at) continue;
       jumps += 1;
-      rows[at] = all ? row({ fx1Flow: flow('THO', to) }) : row({ pitch: at, fx1Flow: flow('HOP', to) });
+      rows[at] = all ? row({ fx1Flow: flow('THO', to) }) : row({ pitch: 99, fx1Flow: flow('HOP', to) });
     }
     const tic = 1 + r(5);
     const target = (at) => { const cell = rows[at].fx1Flow; return cell ? cell.value - 1 : undefined; };
@@ -80,7 +94,7 @@ test('5,000 random tables: each plays like the same table with its jumps written
     if (lost) continue;
     const changes = play(rows, tic, 60);
     assert.deepEqual(ticks(changes, pan), want, `table ${k}`);
-    assert.deepEqual(ticks(changes, pitch), all ? want.map(([tick, pan1]) => [tick, pan1 - 1]) : Array.from({ length: Math.ceil(60 / tic) }, (_, n) => [n * tic, n % 16]), `pitch ${k}`);
+    assert.deepEqual(ticks(changes, pitch), want.map(([tick, pan1]) => [tick, pan1 - 1]), `pitch ${k}`);
   }
   assert.ok(jumps > 5000);
 });

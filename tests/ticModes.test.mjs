@@ -116,7 +116,7 @@ test('TIC 00: every hit plays the next row and stays on it; PLAY starts at the t
 
 test('TIC 00: a THO in the table takes no time, a HOP moves its own column', async () => {
   project({ phrases: { 1: every(2) }, ...one });
-  own(0, [{ pitch: 1, fx: 'PAN', fxValue: 1 }, { pitch: 2, fx: 'PAN', fxValue: 2 }, { pitch: 3, fx1Flow: { code: 'HOP', value: 1, count: 0 } }, { pitch: 4 }, { fx2Flow: { code: 'THO', value: 1 } }]);
+  own(0, [{ pitch: 1, fx2: 'PAN', fx2Value: 1 }, { pitch: 2, fx2: 'PAN', fx2Value: 2 }, { pitch: 3, fx2Flow: { code: 'HOP', value: 1, count: 0 } }, { pitch: 4 }, { fx1Flow: { code: 'THO', value: 1 } }]);
   await play(96);
   assert.deepEqual(first().slice(0, 6), [1, 2, 3, 4, 1, 2]);
   const pans = hits.map(({ mods }) => mods.find(({ sound }) => sound?.pan)?.sound.pan).map((pan) => pan && Math.round(pan * 64));
@@ -138,8 +138,8 @@ test('TIC FC, FD and FE: octave, velocity and note pick the row', async () => {
   own(0xfe);
   await play(60);
   assert.deepEqual(first().slice(0, 5), [0, 2, 11, 12, 6], '16 rows, C-4 on the first');
-  // The manual's tip: HOP 00 on row 0C leaves 12 rows, one a note, in every octave. N has no HOP, so THO here.
-  pc.updatePadTableStep('A1', 12, { fx1Flow: { code: 'THO', value: 1 } });
+  // The manual's tip: HOP 00 on row 0C leaves 12 rows, one a note, in every octave. N goes with FX1.
+  pc.updatePadTableStep('A1', 12, { fx1Flow: { code: 'HOP', value: 1, count: 0 } });
   await play(60);
   assert.deepEqual(first().slice(0, 5), [0, 2, 11, 0, 2]);
   // A chain's transpose moves the note.
@@ -158,7 +158,7 @@ test('TIC FF: 200 rows a second at any tempo', async () => {
 
 test('a TIC on the last row is the column\'s speed from the start', async () => {
   project({ phrases: { 1: { 0: hit } }, ...one });
-  own(1, Array.from({ length: 16 }, (_, row) => ({ pitch: row, ...(row < 15 ? { fx: 'PAN', fxValue: row + 1 } : { fx1Flow: { code: 'TIC', value: 6 } }) })));
+  own(1, Array.from({ length: 16 }, (_, row) => ({ pitch: row, ...(row < 15 ? { fx2: 'PAN', fx2Value: row + 1 } : { fx2Flow: { code: 'TIC', value: 6 } }) })));
   await play(30);
   const at = (key) => hits[0].mods.filter((item) => key === 'pan' ? item.sound : item.semitoneOffset !== undefined).slice(0, 3).map(({ offset }) => Math.round(offset / TICK));
   assert.deepEqual([at('pan'), at('pitch')], [[0, 6, 12], [0, 1, 2]]);

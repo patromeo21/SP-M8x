@@ -383,7 +383,7 @@ export interface Playheads {
 /** A TIC on the table's last row sets its column's speed from the start, as on the M8. */
 function firstTic(tic: number, steps: readonly TableStep[], length: number, column: number): number {
   const last = steps[length - 1];
-  const own = column === 0 ? undefined : column === 1 ? last?.fx1Flow : column === 2 ? last?.fx2Flow : last?.fx3Flow;
+  const own = column <= 1 ? last?.fx1Flow : column === 2 ? last?.fx2Flow : last?.fx3Flow;
   const flow = own?.code === 'TIC' ? own : last?.flow?.code === 'TIC' ? last.flow : undefined;
   return clampTic(flow ? flow.value : tic);
 }
@@ -402,6 +402,14 @@ const copyPlayheads = ({ heads, memories, repeats, hopsLeft }: Playheads): Playh
   repeats: repeats.map((lanes) => [...lanes]),
   heads: heads.map((head) => ({ ...head })), memories: memories.map((memory) => [...memory] as LaneMemory), hopsLeft: hopsLeft.map((hops) => new Map(hops)),
 });
+
+/** N and V go with FX1, as on the M8 (owner 2026-12-31): its HOP, TIC and DEL are theirs too. */
+function followFx1([notes, fx1]: readonly Playhead[]): void {
+  notes.row = fx1.row;
+  notes.tick = fx1.tick;
+  notes.rate = fx1.rate;
+  notes.glide = null;
+}
 
 /** When a playhead does something next: a tick of its ramp, or its next row. */
 const dueTick = ({ tick, glide }: Playhead): number => (glide ? glide.from + glide.done + 1 : tick);
@@ -423,7 +431,7 @@ function arrive(steps: readonly TableStep[], length: number, column: number, row
   let at = ((row % length) + length) % length;
   for (let guard = 0; guard < length; guard++) {
     const step = steps[at];
-    const flow = column === 0 ? undefined : column === 1 ? step?.fx1Flow : column === 2 ? step?.fx2Flow : step?.fx3Flow;
+    const flow = column <= 1 ? step?.fx1Flow : column === 2 ? step?.fx2Flow : step?.fx3Flow;
     const all = tho && [step?.flow, step?.fx1Flow, step?.fx2Flow, step?.fx3Flow].find((item) => item?.code === 'THO');
     let next: number | undefined;
     if (all) next = Math.floor(all.value) - 1;
@@ -456,10 +464,17 @@ function jump({ heads, hopsLeft }: Playheads, steps: readonly TableStep[], lengt
   const arriving = (head: Playhead) => !head.glide && head.tick === now;
   // Two THOs that point at each other end somewhere on the way round.
   for (let guard = 0; guard <= length; guard++) {
-    heads.forEach((head, column) => {
-      if (arriving(head)) head.row = arrive(steps, length, column, head.row, hopsLeft[column], false);
-    });
-    const from = heads.findIndex((head, column) => arriving(head) && thoOn(steps[head.row], column) !== undefined);
+    const sender = () => heads.findIndex((head, column) => arriving(head) && thoOn(steps[head.row], column) !== undefined);
+    followFx1(heads);
+    // THO beats a HOP on the same row.
+    let from = sender();
+    if (from < 0) {
+      heads.forEach((head, column) => {
+        if (column > 0 && arriving(head)) head.row = arrive(steps, length, column, head.row, hopsLeft[column], false);
+      });
+      followFx1(heads);
+      from = sender();
+    }
     if (from < 0) return;
     const at = heads[from].row;
     const target = (((thoOn(steps[at], from) ?? at) % length) + length) % length;
@@ -478,7 +493,7 @@ function jump({ heads, hopsLeft }: Playheads, steps: readonly TableStep[], lengt
 /**
  * Plays every column that arrives on a row now (Stage 4.4d-3). The FLOW column's TIC sets every column's rate and
  * its THO sends every column to a row. An FX column's own TIC sets only its rate, and its HOP sends only it to a
- * row, `count` times (0 = always); both take no time (`jump`). Rows wrap at the table length. `found` gets each
+ * row (N and V go with FX1), `count` times (0 = always); both take no time (`jump`). Rows wrap at the table length. `found` gets each
  * change, its offset counted from tick `from`, and the tick its column leaves the row.
  */
 function playRow(
@@ -571,6 +586,7 @@ function playRow(
     if (ramp && rampValue(ramp, 0) !== undefined && ticks > 1 && Number.isFinite(ticks)) head.glide = { ramp, from: now, ticks, done: 0 };
   });
   if (held !== null) for (const head of heads) head.row = wrap(held);
+  followFx1(heads);
 }
 
 /** The row an octave, a velocity or a note points at: counted down the table from its top, through its HOPs. */

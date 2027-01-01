@@ -320,20 +320,20 @@ test('a free table (TBX) runs from the note a row a step, or at the TIC beside i
 test('each FX column has its own playhead: HOP and TIC move one column only (Stage 4.4d-3)', () => {
   const at = (changes, key) => changes.filter((c) => c[key] !== undefined).map((c) => [Math.round(c.offset * 1000), key === 'fx' ? c.fx.value : c[key]]).sort((a, b) => a[0] - b[0]);
   const fl = (value) => ({ fx: 'ECH', fxValue: value });
-  // FX1 loops rows 1-2 with HOP; pitch runs through all 4 rows.
+  // FX1 loops with HOP, and N and V go with it, as on the M8 (owner 2026-12-31; pitch ran on before).
   const steps = [row(1, null, fl(10)), row(2, null, { fx1Flow: { code: 'HOP', value: 1 } }), row(3), row(4)];
   const hop = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps } }, 0.01, 0.055);
-  assert.deepEqual(at(hop, 'semitoneOffset'), [[0, 1], [10, 2], [20, 3], [30, 4], [40, 1], [50, 2]], 'pitch ignores the FX1 HOP');
+  assert.deepEqual(at(hop, 'semitoneOffset'), [[0, 1], [10, 1], [20, 1], [30, 1], [40, 1], [50, 1]], 'pitch goes with the FX1 HOP');
   assert.deepEqual(at(hop, 'fx'), [[0, 10], [10, 10], [20, 10], [30, 10], [40, 10], [50, 10]], 'HOP 1 on row 2 is a loop of one row (owner 2026-12-31: a jump takes no time)');
   // HOP with a count jumps that many times, then runs on.
   const counted = [row(null, null, fl(1)), row(null, null, { fx1Flow: { code: 'HOP', value: 1, count: 1 } }), row(null, null, fl(3)), row()];
   const once = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps: counted } }, 0.01, 0.055);
   assert.deepEqual(at(once, 'fx'), [[0, 1], [10, 1], [20, 3], [40, 1], [50, 3]], 'HOP 1 x1 loops once, then goes straight on to row 3');
   // A column TIC slows only that column.
-  const slow = [row(5, null, { fx1Flow: { code: 'TIC', value: 3 }, fx2: 'ECH', fx2Value: 4 }), row(6, null, fl(20))];
+  const slow = [row(5, null, { fx2Flow: { code: 'TIC', value: 3 } }), row(6, null, { fx2: 'ECH', fx2Value: 20 })];
   const mixed = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps: slow } }, 0.01, 0.04);
   assert.deepEqual(at(mixed, 'semitoneOffset'), [[0, 5], [10, 6], [20, 5], [30, 6]], 'pitch keeps TIC 1');
-  assert.deepEqual(at(mixed, 'fx'), [[30, 20]], 'FX1 waits 3 ticks on row 1, then plays row 2');
+  assert.deepEqual(mixed.filter((c) => c.fx2).map((c) => [Math.round(c.offset * 1000), c.fx2.value]), [[30, 20]], 'FX2 waits 3 ticks on row 1, then plays row 2');
   // THO in the FLOW column moves every column, and wins over a HOP on the same row.
   const both = [row(1, null, fl(1)), row(2, null, { flow: { code: 'THO', value: 1 }, fx1Flow: { code: 'HOP', value: 3 } }), row(9, null, fl(9))];
   const tho = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 3, steps: both } }, 0.01, 0.035);
@@ -350,16 +350,16 @@ test('column flow commands are validated (Stage 4.4d-3)', () => {
 });
 
 test('the table window can read where each column is playing (Stage 4.4d-3b)', () => {
-  const table = { start: 'trig', length: 4, steps: [row(1), row(2, null, { fx1Flow: { code: 'HOP', value: 1 } }), row(3), row(4)] };
+  const table = { start: 'trig', length: 4, steps: [row(1), row(2, null, { fx2Flow: { code: 'HOP', value: 1 } }), row(3), row(4)] };
   playhead.recordTableRun('pad:T1', table, 1, 10, 0.01, 0.06);
   assert.deepEqual(playhead.tableRowsAt('pad:T1', 9.99).rows, [null, null, null, null], 'nothing before the note');
   assert.deepEqual(playhead.tableRowsAt('pad:T1', 10).rows, [0, 0, 0, 0], 'every column starts on row 1');
-  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.015).rows, [1, 0, 1, 1], 'FX1 hops back while the others run on, without stopping on the HOP');
-  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.025).rows, [2, 0, 2, 2]);
-  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.035).rows, [3, 0, 3, 3]);
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.015).rows, [1, 1, 0, 1], 'FX2 hops back while the others run on, without stopping on the HOP');
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.025).rows, [2, 2, 0, 2]);
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.035).rows, [3, 3, 0, 3]);
   const after = playhead.tableRowsAt('pad:T1', 11);
   assert.equal(after.playing, false, 'stopped after the note');
-  assert.deepEqual(after.rows, [1, 0, 1, 1], 'a stopped view stays where the playheads ended');
+  assert.deepEqual(after.rows, [1, 1, 0, 1], 'a stopped view stays where the playheads ended');
   playhead.recordTableRun('pad:T2', { start: 'trig', steps: [] }, 1, 0, 0.01, 1);
   assert.equal(playhead.tableRowsAt('pad:T2', 0.5), null, 'an empty table shows no playhead');
 });
@@ -529,12 +529,12 @@ test('sound commands add up: phrase values shift the hit, table rows carry only 
 });
 
 test('table DEL holds a column; table RET re-hits within its row (Stage 4.4e-4)', () => {
-  const steps = [row(1, null, { fx: 'DEL', fxValue: 2 }), row(2, null, { fx: 'ECH', fxValue: 9 })];
+  const steps = [row(1, null, { fx2: 'DEL', fx2Value: 2 }), row(2, null, { fx2: 'ECH', fx2Value: 9 })];
   const changes = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps } }, 0.01, 0.045);
-  const fx = changes.filter((c) => c.fx).map((c) => Math.round(c.offset * 1000));
+  const fx = changes.filter((c) => c.fx2).map((c) => Math.round(c.offset * 1000));
   const pitch = changes.filter((c) => c.semitoneOffset !== undefined).map((c) => Math.round(c.offset * 1000));
   assert.deepEqual(pitch, [0, 10, 20, 30, 40], 'pitch runs on');
-  assert.deepEqual(fx, [30], 'FX1 waits 2 extra ticks on row 1 before reaching row 2');
+  assert.deepEqual(fx, [30], 'FX2 waits 2 extra ticks on row 1 before reaching row 2');
   const ret = buildInstrumentTableModulation({ tableTic: 8, table: { start: 'trig', length: 1, steps: [row(null, null, { fx: 'RET', fxValue: 0x02 })] } }, 0.01, 0.05);
   assert.deepEqual(ret[0].retrigger, { every: 0.02, ramp: 0, within: 0.08 }, 'RET 02 on a TIC 8 row: every 2 ticks within the 8-tick row');
 });
