@@ -90,8 +90,12 @@ export function CommandValue({ code, value, label, onChange, place = 'table' }: 
   /** Phrase cells use a command's phrase range where it has one (phrase HOP 00-FF). */
   place?: 'phrase' | 'table';
 }) {
+  // A screen that closes under the finger ends the slide too.
+  useEffect(() => () => projectController.endSlide(), []);
   const info = commandInfo(code);
   if (!info) return null;
+  const slide = (next: number) => { projectController.beginSlide(); onChange(next); };
+  const slid = () => projectController.endSlide();
   const current = value ?? info.defaultValue;
   // Hex nudge boxes (2026-12-08): display only; the saved value is the same number as before.
   if (info.valueKind === 'xy') {
@@ -101,9 +105,9 @@ export function CommandValue({ code, value, label, onChange, place = 'table' }: 
     return (
       <span className="flex items-center gap-0.5 shrink-0">
         <NudgeValue label={`${label} X`} value={x} min={0} max={15} digits={1} defaultValue={(fallback >> 4) & 15}
-          onChange={(next) => onChange(next * 16 + y)} />
+          onChange={(next) => slide(next * 16 + y)} onEditEnd={slid} />
         <NudgeValue label={`${label} Y`} value={y} min={0} max={15} digits={1} defaultValue={fallback & 15}
-          onChange={(next) => onChange(x * 16 + next)} />
+          onChange={(next) => slide(x * 16 + next)} onEditEnd={slid} />
       </span>
     );
   }
@@ -111,6 +115,6 @@ export function CommandValue({ code, value, label, onChange, place = 'table' }: 
   return (
     <NudgeValue label={label} value={Math.max(min, Math.min(max, current))} min={min} max={max}
       defaultValue={Math.max(min, Math.min(max, info.defaultValue))}
-      signed={min < 0} displayOffset={info.showsFrom0 ? -1 : 0} onChange={onChange} />
+      signed={min < 0} displayOffset={info.showsFrom0 ? -1 : 0} onChange={slide} onEditEnd={slid} />
   );
 }

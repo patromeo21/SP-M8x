@@ -5,7 +5,7 @@
 
 import { freshSidechain, isSidechainSettings, normalizeSidechain, type SidechainSettings } from '../fx/sidechain';
 import { DEFAULT_SEND_DELAY, MIXER_FX_CODES, SEND_FX_CODES, isSendDelaySettings, normalizeSendDelay, type SendDelaySettings } from '../fx/sendDelay';
-import { UndoRedoStack, type UndoableProjectData } from './undoStack';
+import { soundTableOf, UndoRedoStack, type UndoableProjectData } from './undoStack';
 import { validateStepEvent, type StepEvent } from './stepModel';
 import { renameFxCells } from './fxRenames';
 import { condPercentToCha } from './condToCha';
@@ -21,6 +21,7 @@ import {
   type Chain, type ChainPhrase,
 } from '../tracker/songGrid';
 import { splitPhrases } from './phraseMigration';
+import { keepSlowTics } from './ticModes';
 import { moveProjectFlow } from './tableFlow';
 import { validateConditionalTrig, type ConditionalTrig } from '../tracker/stepTypes';
 import { instrumentIdToPadId, padIdToInstrumentId } from '../sampler/padIds';
@@ -62,6 +63,7 @@ import {
   freeTableLabel as poolFreeTableLabel,
   instrumentTableLength,
   DEFAULT_TABLE_LENGTH,
+  TABLE_TIC_RANGE,
   validateTableTic,
   MAX_TABLE_ROWS,
   MOD_SLOT_COUNT,
@@ -109,8 +111,8 @@ const isVariationCommand = (code: unknown): code is VariationCommandCode =>
   code === 'CHA' || code === 'NTH' || code === 'RND' || code === 'RNL' || code === 'SED';
 /** Phrase HOP (M8): its row takes no time and plays nothing; the track goes on from row XX of its next pass. FF stops it. */
 /** Phrase flow cells: HOP, GGR (song groove, step 3b-1), GRV (a track's groove) and RMX (M8 re-sync, step 3b-2). */
-export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX' | 'TIC' | 'REP' | 'RTO';
-const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX' || code === 'TIC' || code === 'REP' || code === 'RTO';
+export type FlowCellCode = 'HOP' | 'GGR' | 'GRV' | 'RMX' | 'TIC' | 'THO' | 'REP' | 'RTO';
+const isFlowCell = (code: unknown): code is FlowCellCode => code === 'HOP' || code === 'GGR' || code === 'GRV' || code === 'RMX' || code === 'TIC' || code === 'THO' || code === 'REP' || code === 'RTO';
 /** Sampler commands (Stage 4.5c): SLI 1-128, STA 0-255, LEN 1-255, LOP 0-255, PLY 0-3. */
 export type SamplerCommandCode = 'SLI' | 'STA' | 'LEN' | 'LOP' | 'PLY';
 const SAMPLER_COMMAND_RANGES: Readonly<Record<SamplerCommandCode, readonly [number, number]>> = {
@@ -260,7 +262,7 @@ export interface PhraseTrack {
 }
 
 /** What a save's commands and phrases have been through, oldest first. */
-const COMMAND_SETS = ['m8-v1', 'm8-v2', 'm8-v3', 'm8-v4', 'm8-v5', 'm8-v6'] as const;
+const COMMAND_SETS = ['m8-v1', 'm8-v2', 'm8-v3', 'm8-v4', 'm8-v5', 'm8-v6', 'm8-v7'] as const;
 
 export interface ProjectSettings {
   bpm: number;
@@ -270,7 +272,7 @@ export interface ProjectSettings {
   padTrackDefaults?: 'bank-pairs-v1';
   /**
    * Commands saved in their M8 forms (M8 alignment, 2026-12-12); absent = convert once on load.
-   * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them); 'm8-v6' is 16-step phrases.
+   * 'm8-v2' adds TBX held per track (old TBX steps get a TBX 00 after them); 'm8-v6' is 16-step phrases, 'm8-v7' the TIC modes.
    */
   commandSet?: (typeof COMMAND_SETS)[number];
   /** Groove parity part 2: phrase MTT counts fixed 1/8 ticks. Absent = 48ths of a step, converted once on load. */
@@ -355,7 +357,7 @@ function emptyStep(): TrackerStepItem {
  * Commands that steer the track or the song from their row (HOP, GRV, GGR, RMX, SED, VT1-VT8, the DJ filter, the
  * delay). They are not the hit's, so they stay when EUCLID takes a hit away or puts a new one there.
  */
-const steersTrack = (code: unknown): boolean => (isFlowCell(code) && code !== 'TIC') || isMixerCommand(code) || isSendCommand(code) || code === 'SED';
+const steersTrack = (code: unknown): boolean => (isFlowCell(code) && code !== 'TIC' && code !== 'THO') || isMixerCommand(code) || isSendCommand(code) || code === 'SED';
 
 /**
  * A row without its hit (owner 2026-12-26, clean hits): MTT, VOL, slice, TBL and the hit's own FX go; commands that
@@ -369,8 +371,8 @@ function rowWithoutHit(step: TrackerStepItem, othersPlay = false): TrackerStepIt
   if (stillPlays && step.trig) row.trig = step.trig;
   for (const { code, value } of FX_LANES) {
     const cell = step[code];
-    // TIC beside a TBX is that table's speed, so it stays with it.
-    if (steersTrack(cell) || (cell === 'TIC' && row.tableId !== undefined) || (stillPlays && (cell === 'CHA' || cell === 'NTH'))) Object.assign(row, { [code]: cell, [value]: step[value] });
+    // TIC and THO beside a TBX are that table's speed and row, so they stay with it.
+    if (steersTrack(cell) || ((cell === 'TIC' || cell === 'THO') && row.tableId !== undefined) || (stillPlays && (cell === 'CHA' || cell === 'NTH'))) Object.assign(row, { [code]: cell, [value]: step[value] });
   }
   return row;
 }
@@ -905,7 +907,12 @@ function migrateProject(state: ProjectState): boolean {
     loopPages = splitPhrases(state);
     state.settings.commandSet = 'm8-v6';
     changed = true;
-  } else if (state.settings.commandSet !== 'm8-v6') {
+  }
+  if (state.settings.commandSet === 'm8-v6') {
+    keepSlowTics(state);
+    state.settings.commandSet = 'm8-v7';
+    changed = true;
+  } else if (state.settings.commandSet !== 'm8-v7') {
     throw new Error('Invalid command set marker.');
   }
   // The song (step 2): a save without one gets it from its phrases.
@@ -1055,20 +1062,20 @@ function sanitizeTableStepChanges(rawChanges: Partial<TableStep>): Partial<Table
   if (changes.flow !== undefined) {
     const flow = changes.flow as unknown as { code?: unknown; value?: unknown } | null;
     if (flow === null || typeof flow !== 'object') throw new Error('Table flow must be TIC or THO with a value.');
-    const max = flow.code === 'TIC' ? 254 : flow.code === 'THO' ? MAX_TABLE_ROWS : 0;
+    const max = flow.code === 'TIC' ? TABLE_TIC_RANGE.max : flow.code === 'THO' ? MAX_TABLE_ROWS : 0;
     if (max === 0) throw new Error('Table flow must be TIC or THO.');
-    if (!Number.isInteger(flow.value) || (flow.value as number) < 1 || (flow.value as number) > max) {
-      throw new Error(`Table ${String(flow.code)} must be 1 to ${max}.`);
+    if (!Number.isInteger(flow.value) || (flow.value as number) < (flow.code === 'TIC' ? TABLE_TIC_RANGE.min : 1) || (flow.value as number) > max) {
+      throw new Error(`Table ${String(flow.code)} must be ${flow.code === 'TIC' ? TABLE_TIC_RANGE.min : 1} to ${max}.`);
     }
   }
   for (const key of ['fx1Flow', 'fx2Flow', 'fx3Flow'] as const) {
     if (changes[key] === undefined) continue;
     const flow = changes[key] as unknown as { code?: unknown; value?: unknown; count?: unknown } | null;
     if (flow === null || typeof flow !== 'object') throw new Error('Table column flow must be TIC, HOP or THO with a value.');
-    const max = flow.code === 'TIC' ? 254 : flow.code === 'HOP' || flow.code === 'THO' ? MAX_TABLE_ROWS : 0;
+    const max = flow.code === 'TIC' ? TABLE_TIC_RANGE.max : flow.code === 'HOP' || flow.code === 'THO' ? MAX_TABLE_ROWS : 0;
     if (max === 0) throw new Error('Table column flow must be TIC, HOP or THO.');
-    if (!Number.isInteger(flow.value) || (flow.value as number) < 1 || (flow.value as number) > max) {
-      throw new Error(`Table ${String(flow.code)} must be 1 to ${max}.`);
+    if (!Number.isInteger(flow.value) || (flow.value as number) < (flow.code === 'TIC' ? TABLE_TIC_RANGE.min : 1) || (flow.value as number) > max) {
+      throw new Error(`Table ${String(flow.code)} must be ${flow.code === 'TIC' ? TABLE_TIC_RANGE.min : 1} to ${max}.`);
     }
     if (flow.count !== undefined && (flow.code !== 'HOP' || !Number.isInteger(flow.count) || (flow.count as number) < 0 || (flow.count as number) > MAX_HOP_COUNT)) {
       throw new Error(`Table HOP count must be 0 to ${MAX_HOP_COUNT}.`);
@@ -1118,6 +1125,7 @@ class ProjectController {
    * the arrangement: phrases, tables, grooves (and the song groove), BPM and the active phrase.
    */
   private snapshot: string | null = null;
+  private slideOpen = false;
   private takeDirty = false;
   /** The newest undo step is a committed take, so DISCARD can remove exactly that pass. */
   private lastStepIsTake = false;
@@ -1197,7 +1205,7 @@ class ProjectController {
         activePatternIndex: 0,
         trackVolumes: Array(TRACK_COUNT).fill(1),
         padTrackDefaults: 'bank-pairs-v1',
-        commandSet: 'm8-v6',
+        commandSet: 'm8-v7',
         mttUnits: 'ticks-v1',
         fxControls: {
           filterDrive: [...DEFAULT_MACRO_FX_CONTROLS.filterDrive],
@@ -1472,6 +1480,7 @@ class ProjectController {
     const copy = structuredClone(this.state.sampler.instruments[shared]);
     this.state.sampler.instruments[own] = { ...copy, id: own, name: this.state.sampler.instruments[own].name };
     map[padId] = own;
+    this.undoStack.newSounds([this.state.sampler.instruments[own]]);
     this.notify();
   }
 
@@ -1487,6 +1496,7 @@ class ProjectController {
     // Its choke group and voices come too; its track stays its own.
     const { chokeGroup, isPolyphonic } = this.state.sampler.pads[sourceId];
     this.state.sampler.pads[targetId] = { ...this.state.sampler.pads[targetId], chokeGroup, isPolyphonic };
+    this.undoStack.newSounds([this.state.sampler.instruments[own]]);
     this.notify();
   }
 
@@ -1502,11 +1512,13 @@ class ProjectController {
     const pad = this.state.sampler.pads[padId];
     if (own === null || !(padId in map) || !pad) throw new Error('Invalid pad ID.');
     const instruments = this.state.sampler.instruments;
+    const replaced = [own];
     for (const [otherId, shared] of Object.entries(map)) {
       const otherOwn = padIdToInstrumentId(otherId);
       if (otherId === padId || shared !== own || otherOwn === null) continue;
       instruments[otherOwn] = { ...structuredClone(instruments[own]), id: otherOwn, name: instruments[otherOwn].name };
       map[otherId] = otherOwn;
+      replaced.push(otherOwn);
     }
     map[padId] = own;
     instruments[own] = createInstrument(own, { name: instruments[own].name });
@@ -1514,6 +1526,7 @@ class ProjectController {
     delete freshPad.sliceNotes;
     this.state.sampler.pads[padId] = freshPad;
     for (let index = 0; index < this.state.tracker.patterns.length; index++) this.removePadSteps(index, padId);
+    this.undoStack.newSounds(replaced.map((id) => instruments[id]));
     this.notify(false);
   }
 
@@ -1722,7 +1735,7 @@ class ProjectController {
   private notify(recordHistory = true): void {
     if (recordHistory) {
       if (this.takeOpen) this.takeDirty = true;
-      else {
+      else if (!this.slideOpen) {
         this.undoStack.push(this.state);
         this.lastStepIsTake = false;
       }
@@ -1746,8 +1759,12 @@ class ProjectController {
       },
       tracker: { patterns, tables: snapshot.tracker.tables, chains: snapshot.tracker.chains, song: snapshot.tracker.song },
       // LINK / UNLINK (Stage 4.6a) undo with the pad-to-instrument map; sound settings are not undone.
+      // A sound's own table undoes like a free one (owner 2026-12-31).
       sampler: snapshot.sampler
-        ? { ...this.state.sampler, padInstruments: { ...snapshot.sampler.padInstruments } }
+        ? {
+            ...this.state.sampler, padInstruments: { ...snapshot.sampler.padInstruments },
+            instruments: this.state.sampler.instruments.map((instrument) => ({ ...instrument, ...soundTableOf(snapshot.sampler?.soundTables[instrument.id]) })),
+          }
         : this.state.sampler,
     };
     for (const key of ['halfTime', 'grooves', 'defaultGroove'] as const) if (candidate.settings[key] === undefined) delete candidate.settings[key];
@@ -1858,7 +1875,19 @@ class ProjectController {
   public isTakeOpen(): boolean { return this.takeOpen; }
   public lastChangeIsTake(): boolean { return this.lastStepIsTake; }
 
+  /** A value is being slid: it is heard at every move, and all of them are one undo step once `endSlide` is called. */
+  public beginSlide(): void {
+    this.slideOpen = true;
+  }
+
+  public endSlide(): void {
+    if (!this.slideOpen) return;
+    this.slideOpen = false;
+    this.notify();
+  }
+
   public undo(): boolean {
+    this.slideOpen = false;
     this.commitTake();
     if (this.readOnly || !this.undoStack.undo((snapshot) => this.restoreSnapshot(snapshot))) return false;
     this.lastStepIsTake = false;

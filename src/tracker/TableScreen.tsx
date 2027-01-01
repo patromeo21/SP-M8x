@@ -9,14 +9,14 @@ import { DragPick } from '../components/DragPick';
 import { toHex, toSignedHex } from '../components/hex';
 import type { PickGroup } from '../components/LcdPicker';
 import { NudgeValue } from '../components/NudgeValue';
-import { DEFAULT_TABLE_LENGTH, instrumentTableLength, MAX_FREE_TABLES, MAX_TABLE_ROWS, TABLE_TIC_RANGE } from '../project/instruments';
+import { DEFAULT_TABLE_LENGTH, DEFAULT_TABLE_TIC, instrumentTableLength, MAX_FREE_TABLES, MAX_TABLE_ROWS, TABLE_TIC_RANGE } from '../project/instruments';
 import { freeTableLabel, MAX_HOP_COUNT, projectController, type TableColumnFlow, type TableStep } from '../project/projectController';
 import { padIdToInstrumentId } from '../sampler/padIds';
 import { CommandHelpLine, CommandOptions, CommandValue, commandHelpHandlers, commandInfo, commandsFor, showCommandHelp } from './commands';
 import { shownCellCode } from './commandRegistry';
 import { LightSelect } from './LightSelect';
 import { fillBetween } from './tableFill';
-import { TBX_TIC } from './tableModulation';
+import { TBX_TIC, ticMode } from './tableModulation';
 import { freeTableKey, soundTableKey, tableRowsAt } from './tablePlayhead';
 import { freeTableUsers, soundTableUsers } from './tableUsage';
 import { heardTime } from './timingGrid';
@@ -184,12 +184,14 @@ export function TableScreen({ pad, onAudition }: { pad: { id: string; name: stri
   const pageName = (value: string) => `${toHex(Number(value) * PAGE)}-${toHex(Number(value) * PAGE + PAGE - 1)}`;
   const hint = range ? (filled ? 'FILL WRITES EVERY VALUE BETWEEN THE FIRST AND LAST ROW' : `PUT ONE COMMAND IN THE FIRST AND LAST ROW OF ${['N', 'V', 'FX1', 'FX2', 'FX3'][column]}, THEN FILL`) : '';
 
+  /** The bottom line says what a TIC without a speed does. */
+  const sayTic = (tic: number) => setNote(ticMode(tic) ? `TIC ${toHex(tic)}: ${ticMode(tic)}` : '');
   const flowValue = (index: number, lane: Lane, flow: TableColumnFlow) => {
     const label = `Table FX${lane.slot} row ${index + 1}`;
     const set = (next: TableColumnFlow) => edit(index, { [lane.flow]: next });
     // Rows count from 0, as on the M8; the saved row counts from 1.
-    if (flow.code !== 'HOP') return <NudgeValue label={`${label} ${flow.code}`} value={flow.value} min={1} max={flow.code === 'TIC' ? TABLE_TIC_RANGE.max : MAX_TABLE_ROWS} defaultValue={1} digits={2} displayOffset={flow.code === 'THO' ? -1 : 0}
-      onChange={() => undefined} onEditEnd={(value) => set({ ...flow, value })} />;
+    if (flow.code !== 'HOP') return <NudgeValue label={`${label} ${flow.code}`} value={flow.value} min={flow.code === 'TIC' ? TABLE_TIC_RANGE.min : 1} max={flow.code === 'TIC' ? TABLE_TIC_RANGE.max : MAX_TABLE_ROWS} defaultValue={1} digits={2} displayOffset={flow.code === 'THO' ? -1 : 0}
+      onChange={() => undefined} onEditEnd={(value) => { set({ ...flow, value }); if (flow.code === 'TIC') sayTic(value); }} />;
     // HOP XY: X times (0 = always) to row Y. A row past F needs two digits.
     return (
       <span className="flex">
@@ -224,7 +226,7 @@ export function TableScreen({ pad, onAudition }: { pad: { id: string; name: stri
             </DragPick>
           </span>
           <span className="phr-field">TIC {free ? <b title="Under a TBX a row lasts a step; a TIC beside the TBX changes it.">{toHex(TBX_TIC)}</b>
-            : <NudgeValue label="Table TIC" value={instrument.tableTic} min={TABLE_TIC_RANGE.min} max={TABLE_TIC_RANGE.max} digits={2} defaultValue={TABLE_TIC_RANGE.min} onChange={() => undefined} onEditEnd={(value) => projectController.setPadTableTic(pad.id, value)} />}</span>
+            : <NudgeValue label="Table TIC" value={instrument.tableTic} min={TABLE_TIC_RANGE.min} max={TABLE_TIC_RANGE.max} digits={2} defaultValue={DEFAULT_TABLE_TIC} onChange={() => undefined} onEditEnd={(value) => { projectController.setPadTableTic(pad.id, value); sayTic(value); }} />}</span>
           <span className="phr-field">ROWS
             <DragPick format={pageName} value={String(shownPage)} filled choices={Array.from({ length: pageCount }, (_, k) => String(k))} marked={false} onTouch={() => undefined} onPick={(value) => { setFollow(false); setRange(null); setPage(Number(value)); }}
               menu={() => ({ title: 'ROWS', tone: 'var(--ph-text)', top: [], groups: [{ label: '', items: Array.from({ length: pageCount }, (_, k) => ({ value: String(k), code: pageName(String(k)), name: k < pages ? '' : 'Longer' })) }] })}>

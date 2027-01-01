@@ -9,8 +9,8 @@ import { computeNormalizeGain, migrateNormalizeGain, NORMALIZE_TARGET_DB } from 
 import { projectController, type BankId } from '../project/projectController';
 import { resolveModulators, tickSeconds } from '../project/instruments';
 import { feelBpm } from '../tracker/halfTime';
-import { buildInstrumentTableModulation, noteWindowSeconds, tablePslTicks } from '../tracker/tableModulation';
-import { padTableKey, soundTableKey, recordTableRun } from '../tracker/tablePlayhead';
+import { buildInstrumentTableModulation, noteWindowSeconds, tablePslTicks, type TableHit } from '../tracker/tableModulation';
+import { livePadHits, padTableKey, soundTableKey, recordTableRun } from '../tracker/tablePlayhead';
 import { deletePads, legacyPlaybackMode, migrateStoredPad, readStoredAudio, readStoredPads, savePadSettings, saveSample, saveSlices, type StoredPad } from './padStorage';
 import { percentFromFrame, rangeFromPercent } from './sampleRange';
 import { gridSliceMarkers, gridSliceRanges, refitSliceMarkers, sliceRange } from './gridSlices';
@@ -536,12 +536,15 @@ export function usePadBank(): PadBankApi {
       const instrument = projectController.getPadInstrument(padId);
       const bpm = feelBpm(projectController.getState().settings);
       // The instrument's own table starts with the note (Stage 4.4b).
+      const tableHit: TableHit = { note: 48 + semitoneOffset, velocity: Math.round(hitVolume * VELOCITY_MAX), before: livePadHits.get(instrument.id) };
       const tableChanges = buildInstrumentTableModulation(
         instrument,
         tickSeconds(bpm),
         noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
           current.pitch + semitoneOffset, isLoop || sustained),
         Math.random, // live hits roll table RND freshly each time (Stage 4.4e-6c)
+        tableHit,
+        (after) => livePadHits.set(instrument.id, after),
       );
       const voiceId = audioEngine.triggerPad(padId, {
         sliceStart: start / buffer.sampleRate,
@@ -572,7 +575,7 @@ export function usePadBank(): PadBankApi {
         if (startedAt !== undefined) {
           recordTableRun(soundTableKey(padId, projectController.getPadLinkOwner(padId)), instrument.table, instrument.tableTic, startedAt, tickSeconds(bpm),
             noteWindowSeconds(((playThrough && resolvedSlice !== undefined ? buffer.length : end) - start) / buffer.sampleRate,
-              current.pitch + semitoneOffset, isLoop || sustained), `${padId} · LIVE`);
+              current.pitch + semitoneOffset, isLoop || sustained), `${padId} · LIVE`, tableHit);
         }
       }
       if (voiceId && onTriggered) {

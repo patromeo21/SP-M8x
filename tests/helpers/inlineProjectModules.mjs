@@ -45,7 +45,7 @@ const tableFlow = buildSync({
 // imports must be rewritten to inlined data: URLs before loading.
 export function inlineProjectModules(controllerSource) {
   return withGrid(controllerSource)
-    .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts'))}'`)
+    .replace("'./undoStack'", `'${dataUrl(compile('undoStack.ts').replace("'./instruments'", `'${dataUrl(instruments)}'`))}'`)
     .replace("'./stepModel'", `'${dataUrl(withGrid(compile('stepModel.ts')))}'`)
     .replace("'./fxRenames'", `'${dataUrl(fxRenames)}'`)
     .replace("'./condToCha'", `'${dataUrl(compile('condToCha.ts'))}'`)
@@ -59,6 +59,7 @@ export function inlineProjectModules(controllerSource) {
     .replace("'./m8CommandMigration'", `'${dataUrl(withGrid(compile('m8CommandMigration.ts')))}'`)
     .replace("'./savedMeter'", `'${dataUrl(compile('savedMeter.ts'))}'`)
     .replace("'./phraseMigration'", `'${dataUrl(phraseMigration)}'`)
+    .replace("'./ticModes'", `'${dataUrl(compile('ticModes.ts'))}'`)
     .replace("'./tableFlow'", `'${dataUrl(tableFlow)}'`)
     .replace("'./instruments'", `'${dataUrl(instruments)}'`);
 }

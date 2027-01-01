@@ -247,13 +247,14 @@ export function buildInstrumentTableModulation(
   tickSeconds: number,
   windowSeconds: number,
   random?: () => number,
+  hit?: TableHit,
+  onPicked?: (after: Playheads) => void,
 ): VoiceModulation[] | undefined {
   const table = instrument.table;
   if (!table || table.steps.length === 0) return undefined;
   if (!(tickSeconds > 0) || !(windowSeconds > 0)) return undefined;
   const length = instrumentTableLength(table);
-  const tic = Math.max(1, Math.floor(instrument.tableTic));
-  const trig = buildTrigTableChanges(table.steps, length, tic, tickSeconds, windowSeconds, undefined, random);
+  const trig = buildTrigTableChanges(table.steps, length, clampTic(instrument.tableTic), tickSeconds, windowSeconds, undefined, random, hit, onPicked);
   return trig.length > 0 ? trig : undefined;
 }
 
@@ -274,12 +275,13 @@ export function buildTrigTableTimeline(
   tic: number,
   tickSeconds: number,
   windowSeconds: number,
+  hit?: TableHit,
 ): TableVisit[] {
   const visits: TableVisit[] = [];
   if (length > 0 && tickSeconds > 0 && windowSeconds > 0) {
     buildTrigTableChanges(steps, length, tic, tickSeconds, windowSeconds, (visit) => {
       if (visits.length < MAX_TABLE_CHANGES_PER_NOTE * 4) visits.push(visit);
-    });
+    }, undefined, hit);
   }
   return visits;
 }
@@ -297,7 +299,43 @@ function columnPart(step: TableStep | undefined, column: ColumnKey): TableStep |
   }
 }
 
-const clampTic = (raw: number): number => Math.max(1, Math.min(254, Math.floor(raw)));
+const clampTic = (raw: number): number => Math.max(0, Math.min(255, Math.floor(raw)));
+
+/**
+ * The M8's TIC modes (owner 2026-12-31). 01-FB are ticks per row. In 00 and FC-FE a hit picks one row and stays on it:
+ * the next one (00), or the row its octave (FC), velocity (FD) or note (FE) points at. FF runs at 200 rows a second.
+ */
+export const TIC_MODES = { HIT: 0, OCTAVE: 0xfc, VELOCITY: 0xfd, NOTE: 0xfe, FAST: 0xff } as const;
+/** A TIC mode in words; empty for a speed in ticks. */
+export function ticMode(tic: number): string {
+  switch (tic) {
+    case TIC_MODES.HIT: return 'NEXT ROW ON EVERY HIT';
+    case TIC_MODES.OCTAVE: return 'THE OCTAVE PICKS THE ROW';
+    case TIC_MODES.VELOCITY: return 'THE VELOCITY PICKS THE ROW';
+    case TIC_MODES.NOTE: return 'THE NOTE PICKS THE ROW';
+    case TIC_MODES.FAST: return '200 ROWS A SECOND';
+    default: return '';
+  }
+}
+const FAST_ROW_SECONDS = 1 / 200;
+const isPicked = (tic: number): boolean => tic === TIC_MODES.HIT || (tic >= TIC_MODES.OCTAVE && tic <= TIC_MODES.NOTE);
+
+/** How many ticks a row lasts; in the modes where a hit picks the row, until the next hit. */
+const rowTicks = (tic: number, tickSeconds: number): number =>
+  (isPicked(tic) ? Infinity : tic === TIC_MODES.FAST ? FAST_ROW_SECONDS / tickSeconds : tic);
+
+/** What a hit tells the tables it plays, for TIC 00 and FC-FE and for a THO on its step. */
+export interface TableHit {
+  /** The note as a number: C-0 = 0, C-4 (the sound as sampled) = 48. */
+  readonly note: number;
+  /** 0-127. */
+  readonly velocity: number;
+  /** THO on the step: the row the table starts at. */
+  readonly row?: number;
+  /** TIC 00: where the hit before left the table. Missing = its first hit. */
+  readonly before?: Playheads;
+}
+const PLAIN_HIT: TableHit = { note: 48, velocity: 127 };
 
 const FX_KEYS = [['fx', 'fxValue'], ['fx2', 'fx2Value'], ['fx3', 'fx3Value']] as const;
 
@@ -325,15 +363,15 @@ function randomisedPitchVolume(step: TableStep, random: () => number): TableStep
   };
 }
 
-/** One column's playhead: the row it goes to at `tick`, the ticks a row lasts, and the row it is on. */
-interface Playhead {
+/** One column's playhead: the row it goes to at `tick`, its TIC (`rate`), and the row it is on. */
+export interface Playhead {
   row: number; tick: number; rate: number; on: number | null;
   /** REP: the row's ramp, moving a bit on every tick `from` its start until the next row; `done` ticks are played. */
   glide: { readonly ramp: LaneRamp; readonly from: number; readonly ticks: number; readonly done: number } | null;
 }
 
 /** Where a table's four playheads are: pitch and volume (it also reads FLOW), FX1, FX2 and FX3. */
-interface Playheads {
+export interface Playheads {
   readonly heads: Playhead[];
   /** RND (M8 alignment): each FX column remembers the last command it played. */
   readonly memories: LaneMemory[];
@@ -342,8 +380,19 @@ interface Playheads {
   readonly hopsLeft: Map<number, number>[];
 }
 
-const newPlayheads = (tic: number): Playheads => ({
-  heads: COLUMNS.map(() => ({ row: 0, tick: 0, rate: clampTic(tic), on: null, glide: null })),
+/** A TIC on the table's last row sets its column's speed from the start, as on the M8. */
+function firstTic(tic: number, steps: readonly TableStep[], length: number, column: number): number {
+  const last = steps[length - 1];
+  const own = column === 0 ? undefined : column === 1 ? last?.fx1Flow : column === 2 ? last?.fx2Flow : last?.fx3Flow;
+  const flow = own?.code === 'TIC' ? own : last?.flow?.code === 'TIC' ? last.flow : undefined;
+  return clampTic(flow ? flow.value : tic);
+}
+
+const newPlayheads = (tic: number, steps: readonly TableStep[], length: number, row = 0): Playheads => ({
+  heads: COLUMNS.map((_, column) => {
+    const rate = firstTic(tic, steps, length, column);
+    return { row: ((Math.floor(row) % length) + length) % length, tick: isPicked(rate) ? Infinity : 0, rate, on: null, glide: null };
+  }),
   memories: COLUMNS.map(() => []),
   repeats: COLUMNS.map(() => []),
   hopsLeft: COLUMNS.map(() => new Map()),
@@ -380,13 +429,15 @@ function playRow(
   rollsAt: RollsAt,
   found: (change: VoiceModulation, tick: number, leaves: number) => void,
   onVisit?: (visit: TableVisit) => void,
+  /** Only these columns, at this tick: the rows a hit picks. */
+  picked?: { readonly now: number; readonly columns: readonly number[] },
 ): void {
   const wrap = (row: number) => ((row % length) + length) % length;
-  const now = Math.min(...heads.map(dueTick));
+  const now = picked ? picked.now : Math.min(...heads.map(dueTick));
   let jumpAll: number | null = null;
   COLUMNS.forEach((column, index) => {
     const head = heads[index];
-    if (dueTick(head) !== now) return;
+    if (picked ? !picked.columns.includes(index) : dueTick(head) !== now) return;
     if (head.glide) {
       const { ramp, ticks } = head.glide;
       const done = head.glide.done + 1;
@@ -425,10 +476,11 @@ function playRow(
     }
     const change = tableRowToModulation(part, (now - from) * tickSeconds, tickSeconds);
     // Table RET re-hits within this row; DEL holds this column on the row for XX more ticks.
-    if (change?.retrigger) change.retrigger.within = head.rate * tickSeconds;
+    const lasts = rowTicks(head.rate, tickSeconds);
+    if (change?.retrigger) change.retrigger.within = Math.min(MAX_LFO_WINDOW_SECONDS, lasts * tickSeconds);
     const hold = [toNoteCommand(part?.fx, part?.fxValue), toNoteCommand(part?.fx2, part?.fx2Value), toNoteCommand(part?.fx3, part?.fx3Value)]
       .find((command) => command?.code === 'DEL')?.value ?? 0;
-    if (change) found(change, now, now + head.rate);
+    if (change) found(change, now, now + lasts);
     let next = head.row + 1;
     if (column === 'nv') {
       if (step?.flow?.code === 'TIC') {
@@ -451,20 +503,83 @@ function playRow(
       }
     }
     head.row = wrap(next);
-    head.tick = now + head.rate + hold;
-    if (ramp && rampValue(ramp, 0) !== undefined && head.rate + hold > 1) head.glide = { ramp, from: now, ticks: head.rate + hold, done: 0 };
+    const ticks = rowTicks(head.rate, tickSeconds) + hold;
+    head.tick = now + ticks;
+    if (ramp && rampValue(ramp, 0) !== undefined && ticks > 1 && Number.isFinite(ticks)) head.glide = { ramp, from: now, ticks, done: 0 };
   });
   if (jumpAll !== null) {
     const target = wrap(jumpAll);
     for (const head of heads) {
       head.row = target;
-      head.tick = now + head.rate;
+      head.tick = now + rowTicks(head.rate, tickSeconds);
       head.glide = null;
     }
   }
 }
 
-/** A table started at row 0 on a note: the changes it makes while the note lasts. */
+/**
+ * The row a picked column comes to when it is sent to `row`: HOP and THO take no time there, as on the M8, so a HOP 00
+ * on row 0C makes TIC FE a table of 12 notes. A HOP that leads nowhere is the row itself.
+ */
+function arrive(steps: readonly TableStep[], length: number, column: number, row: number, hops: Map<number, number>): number {
+  let at = ((row % length) + length) % length;
+  for (let guard = 0; guard < length; guard++) {
+    const step = steps[at];
+    const flow = column === 0 ? undefined : column === 1 ? step?.fx1Flow : column === 2 ? step?.fx2Flow : step?.fx3Flow;
+    const all = [step?.flow, step?.fx1Flow, step?.fx2Flow, step?.fx3Flow].find((item) => item?.code === 'THO');
+    let next: number | undefined;
+    if (all) next = Math.floor(all.value) - 1;
+    else if (flow?.code === 'HOP') {
+      const count = flow.count ?? 0;
+      const left = hops.get(at) ?? count;
+      next = count === 0 || left > 0 ? Math.floor(flow.value) - 1 : at + 1;
+      if (count > 0 && left > 0) hops.set(at, left - 1);
+    }
+    if (next === undefined) return at;
+    const target = ((next % length) + length) % length;
+    if (target === at) return at;
+    at = target;
+  }
+  return at;
+}
+
+/** The row an octave, a velocity or a note points at: counted down the table from its top, through its HOPs. */
+function mappedRow(tic: number, hit: TableHit, steps: readonly TableStep[], length: number, column: number): number {
+  const note = Math.max(0, Math.round(hit.note));
+  // 16 rows cover the whole velocity range, 8 steps a row.
+  const count = tic === TIC_MODES.OCTAVE ? Math.floor(note / 12) : tic === TIC_MODES.VELOCITY ? Math.max(0, Math.min(127, Math.round(hit.velocity))) >> 3 : note;
+  const hops = new Map<number, number>();
+  let row = arrive(steps, length, column, 0, hops);
+  for (let step = 0; step < count; step++) row = arrive(steps, length, column, row + 1, hops);
+  return row;
+}
+
+/** Plays the rows a hit picks (TIC 00, FC-FE) at `now`, and leaves those columns on them until the next hit. */
+function playPicked(
+  at: Playheads, steps: readonly TableStep[], length: number, tickSeconds: number, now: number, hit: TableHit,
+  rollsAt: RollsAt, found: (change: VoiceModulation) => void, onVisit?: (visit: TableVisit) => void,
+): void {
+  const columns = at.heads.flatMap(({ rate }, index) => (isPicked(rate) ? [index] : []));
+  if (columns.length === 0) return;
+  for (const index of columns) {
+    const head = at.heads[index];
+    const before = head.rate === TIC_MODES.HIT ? hit.before : undefined;
+    if (before) {
+      if (before.heads[index].rate === TIC_MODES.HIT) head.row = before.heads[index].row;
+      at.memories[index] = [...before.memories[index]] as LaneMemory;
+      at.repeats[index] = [...before.repeats[index]];
+      at.hopsLeft[index] = new Map(before.hopsLeft[index]);
+    }
+    const from = hit.row ?? (head.rate === TIC_MODES.HIT ? head.row : undefined);
+    head.row = from === undefined ? mappedRow(head.rate, hit, steps, length, index) : arrive(steps, length, index, from, at.hopsLeft[index]);
+  }
+  playRow(at, steps, length, tickSeconds, now, rollsAt, found, onVisit, { now, columns });
+}
+
+/**
+ * A table started on a note, at row 0 or at the THO of its step: the changes it makes while the note lasts. `onPicked`
+ * gets where a TIC 00 leaves it, for the next hit's `before`.
+ */
 export function buildTrigTableChanges(
   steps: readonly TableStep[],
   length: number,
@@ -473,9 +588,14 @@ export function buildTrigTableChanges(
   windowSeconds: number,
   onVisit?: (visit: TableVisit) => void,
   random?: () => number,
+  hit: TableHit = PLAIN_HIT,
+  onPicked?: (after: Playheads) => void,
 ): VoiceModulation[] {
-  const at = newPlayheads(tic);
+  const at = newPlayheads(tic, steps, length, hit.row);
   const changes: VoiceModulation[] = [];
+  const steps00 = at.heads.some(({ rate }) => rate === TIC_MODES.HIT);
+  playPicked(at, steps, length, tickSeconds, 0, hit, () => random, (change) => changes.push(change), onVisit);
+  if (steps00) onPicked?.(copyPlayheads(at));
   const maxTicks = windowSeconds / tickSeconds;
   for (let guard = 0; guard < MAX_TABLE_CHANGES_PER_NOTE * 16; guard++) {
     if (nextTick(at) >= maxTicks) break;
@@ -509,8 +629,10 @@ export interface RunningTable {
   readonly settings: TableSettings;
 }
 
-export function startTable(tic: number, seed: number): RunningTable {
-  return { tic: clampTic(tic), seed, at: newPlayheads(tic), settings: { change: { offset: 0 }, ringing: [] } };
+/** A TBX table from its top, or from the THO beside the TBX. */
+export function startTable(tic: number, seed: number, table: Pick<NonNullable<Instrument['table']>, 'steps' | 'length'> | undefined, row = 0): RunningTable {
+  const steps = table?.steps ?? [];
+  return { tic: clampTic(tic), seed, at: newPlayheads(tic, steps, Math.max(1, table ? instrumentTableLength(table) : 1), row), settings: { change: { offset: 0 }, ringing: [] } };
 }
 
 /** `now` over what was set before: each setting lasts until a later row changes it; what happens once is over. */
@@ -566,6 +688,7 @@ export function runningTableChanges(
   tickSeconds: number,
   windowSeconds: number,
   onVisit?: (visit: TableVisit) => void,
+  hit: TableHit = PLAIN_HIT,
 ): { changes: VoiceModulation[]; next: RunningTable } {
   const { steps } = table;
   const length = instrumentTableLength(table);
@@ -583,9 +706,16 @@ export function runningTableChanges(
     });
   }
   ringing = ringing.filter((item) => item.leaves > tick + SAME_TICK);
+  // The rows this hit picks are its own: the next hit starts without what they set.
+  const picked: VoiceModulation[] = [];
+  const visits: TableVisit[] = [];
+  playPicked(at, steps, length, tickSeconds, tick, hit, rollsAt, (played) => picked.push({ ...played, offset: Math.max(0, played.offset) }), (visit) => visits.push(visit));
   const next: RunningTable = { ...running, at: copyPlayheads(at), settings: { change, ringing } };
-  at.heads.forEach((head, column) => { if (head.on !== null && head.tick > tick + SAME_TICK) onVisit?.({ column, row: head.on, tick: 0 }); });
-  const changes: VoiceModulation[] = [];
+  const shown = new Set(visits.map(({ column }) => column));
+  at.heads.forEach((head, column) => { if (head.on !== null && !shown.has(column) && head.tick > tick + SAME_TICK) onVisit?.({ column, row: head.on, tick: 0 }); });
+  if (onVisit) visits.forEach(onVisit);
+  for (const played of picked) if (played.offset === 0) change = underRow(change, played);
+  const changes: VoiceModulation[] = [...picked];
   for (const { retrigger, tick: from, leaves } of ringing) {
     // One re-hit after so many ticks: what is left of the wait. Else re-hits until the row is over.
     if (retrigger.count === undefined) changes.push({ offset: 0, retrigger: { ...retrigger, within: (leaves - tick) * tickSeconds } });
@@ -608,10 +738,16 @@ export function movesDone(running: RunningTable): RunningTable {
   return { ...running, settings: { ...running.settings, change } };
 }
 
-/** TIC among a phrase step's or hit's cells: ticks per table row; the first lane wins. */
+/** TIC among a phrase step's or hit's cells; the first lane wins. */
 export function phraseTic(cells: readonly (readonly [unknown, unknown])[]): number | undefined {
   const value = cells.find(([code]) => code === 'TIC')?.[1];
   return typeof value === 'number' && Number.isFinite(value) ? clampTic(value) : undefined;
+}
+
+/** THO among them: the table row the hit starts at, from 0. */
+export function phraseTho(cells: readonly (readonly [unknown, unknown])[]): number | undefined {
+  const value = cells.find(([code]) => code === 'THO')?.[1];
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : undefined;
 }
 
 /** Joins two change lists; the engine orders them by time. */

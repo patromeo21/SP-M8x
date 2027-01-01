@@ -1,12 +1,21 @@
 import type { Pattern, ProjectSettings, ProjectState } from './projectController';
+import { DEFAULT_TABLE_TIC, type Instrument } from './instruments';
 
 /** Undoable slice of the project; samples, pads, and runtime audio state are excluded. */
 export interface UndoableProjectData {
   settings: { bpm: number; activePatternIndex: number } & Pick<ProjectSettings, 'halfTime' | 'grooves' | 'defaultGroove'>;
   tracker: { patterns: Pattern[] } & Pick<ProjectState['tracker'], 'tables' | 'chains' | 'song'>;
-  /** Which instrument each pad plays, so LINK / UNLINK can be undone (Stage 4.6a). */
-  sampler?: { padInstruments: Record<string, number> };
+  /** Which instrument each pad plays, so LINK / UNLINK can be undone (Stage 4.6a), and the sounds' own tables by instrument. */
+  sampler?: { padInstruments: Record<string, number>; soundTables: Record<string, SoundTable> };
 }
+
+/** A sound's own table and its TIC: the part of a sound UNDO covers (owner 2026-12-31). */
+type SoundTable = Pick<Instrument, 'table' | 'tableTic'>;
+
+const isFresh = ({ table, tableTic }: SoundTable): boolean => table === null && tableTic === DEFAULT_TABLE_TIC;
+
+/** What a snapshot says of one sound; a sound it does not name had no table. */
+export const soundTableOf = (saved: SoundTable | undefined): SoundTable => saved ?? { table: null, tableTic: DEFAULT_TABLE_TIC };
 
 function serialize(state: ProjectState): string {
   const data: UndoableProjectData = {
@@ -15,7 +24,10 @@ function serialize(state: ProjectState): string {
       halfTime: state.settings.halfTime, grooves: state.settings.grooves, defaultGroove: state.settings.defaultGroove,
     },
     tracker: { patterns: state.tracker.patterns, tables: state.tracker.tables, chains: state.tracker.chains, song: state.tracker.song },
-    sampler: { padInstruments: state.sampler.padInstruments },
+    sampler: {
+      padInstruments: state.sampler.padInstruments,
+      soundTables: Object.fromEntries(state.sampler.instruments.filter((sound) => !isFresh(sound)).map(({ id, table, tableTic }) => [id, { table, tableTic }])),
+    },
   };
   return JSON.stringify(data);
 }
@@ -45,6 +57,32 @@ export class UndoRedoStack {
     this.snapshots.push(snapshot);
     if (this.snapshots.length > this.maxStates) this.snapshots.shift();
     this.index = this.snapshots.length - 1;
+  }
+
+  /**
+   * A pad got another sound (COPY, UNLINK, DELETE), which UNDO does not take back: the steps before know that sound's
+   * table too, so UNDO never puts an old sound's table on the new one. Steps that are now alike become one.
+   */
+  public newSounds(sounds: readonly (SoundTable & { id: number })[]): void {
+    const kept: string[] = [];
+    let index = this.index;
+    this.snapshots.forEach((saved, place) => {
+      const data = JSON.parse(saved) as UndoableProjectData;
+      if (data.sampler) {
+        const tables = new Map(Object.entries(data.sampler.soundTables));
+        for (const { id, table, tableTic } of sounds) {
+          if (isFresh({ table, tableTic })) tables.delete(String(id));
+          else tables.set(String(id), { table, tableTic });
+        }
+        data.sampler.soundTables = Object.fromEntries(tables);
+      }
+      const next = JSON.stringify(data);
+      if (kept.length > 0 && kept[kept.length - 1] === next) {
+        if (place <= this.index) index -= 1;
+      } else kept.push(next);
+    });
+    this.snapshots = kept;
+    this.index = index;
   }
 
   /** The history pointer only moves if `apply` does not throw. */

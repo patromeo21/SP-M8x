@@ -143,10 +143,10 @@ test('instrument tables: defaults, validation and old saves (Stage 4.4a)', async
   assert.deepEqual([fresh.tableTic, fresh.table], [1, null], 'a new instrument has no table and 1 tick per row');
   const older = sanitizeInstrument({ id: 3, name: 'kick' }, 3);
   assert.deepEqual([older.tableTic, older.table], [1, null], 'instruments saved before 4.4a get the defaults');
-  assert.deepEqual([TABLE_TIC_RANGE.min, TABLE_TIC_RANGE.max, MAX_TABLE_ROWS], [1, 254, 512]);
-  validateTableTic(1);
-  validateTableTic(254);
-  for (const bad of [0, 255, 1.5, '2', Number.NaN]) assert.throws(() => validateTableTic(bad), /tick rate/);
+  assert.deepEqual([TABLE_TIC_RANGE.min, TABLE_TIC_RANGE.max, MAX_TABLE_ROWS], [0, 255, 512], 'TIC 00 and FC-FF are modes (owner 2026-12-31)');
+  validateTableTic(0);
+  validateTableTic(255);
+  for (const bad of [-1, 256, 1.5, '2', Number.NaN]) assert.throws(() => validateTableTic(bad), /tick rate/);
   validateTableStart('trig');
   assert.throws(() => validateTableStart('grid'), /TRIG/, 'GRID was removed 2026-12-08');
   assert.throws(() => validateTableStart('free'), /TRIG/);
@@ -157,7 +157,7 @@ test('instrument tables: defaults, validation and old saves (Stage 4.4a)', async
   assert.throws(() => validateInstrumentTable({ start: 'later', steps: [] }), /TRIG/);
   const stored = sanitizeInstrument({ ...fresh, tableTic: 4, table: { start: 'grid', steps: [{ pitch: 1, volume: 9 }] } }, 5);
   assert.deepEqual([stored.tableTic, stored.table.start, stored.table.steps.length], [4, 'trig', 1], 'a saved GRID table loads as TRIG');
-  assert.throws(() => sanitizeInstrument({ ...fresh, tableTic: 0 }, 5), /tick rate/);
+  assert.throws(() => sanitizeInstrument({ ...fresh, tableTic: -1 }, 5), /tick rate/);
 });
 
 test('instruments own tables; old GRID tables load as TRIG (Stage 4.4a, GRID removed 2026-12-08)', async () => {
@@ -182,7 +182,7 @@ test('instruments own tables; old GRID tables load as TRIG (Stage 4.4a, GRID rem
     assert.throws(() => projectController.updatePadTableStep('A1', 0, { pitch: 99 }), /pitch/);
     assert.throws(() => projectController.updatePadTableStep('A1', 0, { fx: 'ZZ' }), /opcode/);
     projectController.setPadTableTic('A1', 6);
-    assert.throws(() => projectController.setPadTableTic('A1', 0), /tick rate/);
+    assert.throws(() => projectController.setPadTableTic('A1', 256), /tick rate/);
 
     const { projectController: reloaded } = await import(asModuleUrl(`${source}\n// reload 4.4a`));
     assert.deepEqual(reloaded.getPadInstrumentTable('A1'), projectController.getPadInstrumentTable('A1'), 'tables survive a reload');

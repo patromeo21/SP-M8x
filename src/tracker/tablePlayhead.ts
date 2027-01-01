@@ -8,7 +8,7 @@
 
 import { instrumentTableLength } from '../project/instruments';
 import type { TableStep } from '../project/projectController';
-import { buildTrigTableTimeline, type TableVisit } from './tableModulation';
+import { buildTrigTableTimeline, type Playheads, type TableHit, type TableVisit } from './tableModulation';
 
 interface TableRun {
   start: number;
@@ -22,6 +22,9 @@ interface TableRun {
 /** Per table, oldest first: hits are planned ahead, so the one still heard stays until the next one starts. */
 const runs = new Map<string, TableRun[]>();
 const KEPT_RUNS = 64;
+
+/** TIC 00 on pads played by hand: where each sound's table is after its last hit; PLAY starts them again. */
+export const livePadHits = new Map<number, Playheads>();
 
 function keepRun(key: string, run: TableRun): void {
   const before = (runs.get(key) ?? []).filter((item) => item.start < run.start);
@@ -40,10 +43,11 @@ export function recordTableRun(
   tickSeconds: number,
   windowSeconds: number,
   via?: string,
+  hit?: TableHit,
 ): void {
   if (!table || table.steps.length === 0) return;
   if (!Number.isFinite(start) || !(tickSeconds > 0) || !(windowSeconds > 0)) return;
-  const visits = buildTrigTableTimeline(table.steps, instrumentTableLength(table), tic, tickSeconds, windowSeconds);
+  const visits = buildTrigTableTimeline(table.steps, instrumentTableLength(table), tic, tickSeconds, windowSeconds, hit);
   if (visits.length === 0) return;
   keepRun(key, { start, end: start + windowSeconds, tickSeconds, visits, ...(via ? { via } : {}) });
 }

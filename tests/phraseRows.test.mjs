@@ -402,7 +402,7 @@ test('older projects: a 64-step phrase becomes four, in order, with its groove, 
     assert.deepEqual(patterns[index].tracks[2].steps.map(({ velocity }) => velocity), Array.from({ length: 16 }, (_, row) => page * 16 + row + 1));
     assert.deepEqual(patterns[index].tracks[2].pocket, { swing: 58 });
   });
-  assert.equal(pc.getState().settings.commandSet, 'm8-v6');
+  assert.equal(pc.getState().settings.commandSet, 'm8-v7');
   const once = structuredClone(pc.getState());
   pc.importProjectJson(structuredClone(once));
   assert.deepEqual(pc.getState().tracker, once.tracker, 'converted once');

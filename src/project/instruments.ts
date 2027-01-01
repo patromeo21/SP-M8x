@@ -48,7 +48,9 @@ export const freeTableNumber = (tableId: number): number => FREE_TABLE_BASE - 1 
 /** Its name on every screen: the number in hex, as on the M8 (80-FF, owner 2026-12-31). */
 export const freeTableLabel = (tableId: number): string => freeTableNumber(tableId).toString(16).toUpperCase();
 /** Table speed in ticks per row, as on the M8 (TIC 01-FE). 1 = a row every tick. */
-export const TABLE_TIC_RANGE = { min: 1, max: 254 } as const;
+export const TABLE_TIC_RANGE = { min: 0, max: 255 } as const;
+/** A new sound's table moves a row every tick. */
+export const DEFAULT_TABLE_TIC = 1;
 
 /**
  * When a table's first row plays: TRIG, row 0 on every note (M8 style). GRID (locked to the
@@ -269,7 +271,7 @@ export function createInstrument(id: number, from: Partial<Omit<Instrument, 'id'
     highpassHz: from.highpassHz ?? HIGHPASS_RANGE_HZ.min,
     resonance: from.resonance ?? 0,
     modSlots: from.modSlots ? from.modSlots.map(validateModSlot) : Array.from({ length: MOD_SLOT_COUNT }, createModSlot),
-    tableTic: from.tableTic ?? TABLE_TIC_RANGE.min,
+    tableTic: from.tableTic ?? DEFAULT_TABLE_TIC,
     table: from.table ? validateInstrumentTable(from.table) : null,
     delaySend: from.delaySend ?? 0,
   };
@@ -370,7 +372,7 @@ export function sanitizeInstrument(raw: unknown, id: number): Instrument {
   const rawSlots = value.modSlots ?? Array.from({ length: MOD_SLOT_COUNT }, createModSlot);
   if (!Array.isArray(rawSlots) || rawSlots.length !== MOD_SLOT_COUNT) throw new Error(`Invalid modulation slots for instrument ${id}.`);
   // Instruments saved before 4.4a have no table and the default tick rate.
-  const tableTic = value.tableTic ?? TABLE_TIC_RANGE.min;
+  const tableTic = value.tableTic ?? DEFAULT_TABLE_TIC;
   validateTableTic(tableTic);
   const table = value.table == null ? null : validateInstrumentTable(value.table);
   // Instruments saved before T3 have no DEL send: 00, so old projects sound the same.

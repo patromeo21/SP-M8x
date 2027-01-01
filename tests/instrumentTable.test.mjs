@@ -253,7 +253,8 @@ test('table flow commands are validated (Stage 4.4d)', () => {
   projectController.updatePadTableStep('D2', 0, { flow: { code: 'TIC', value: 254 } });
   projectController.updatePadTableStep('D2', 1, { flow: { code: 'THO', value: 512 } });
   assert.deepEqual(projectController.getPadInstrumentTable('D2').steps[1].flow, { code: 'THO', value: 512 });
-  for (const bad of [{ code: 'TIC', value: 0 }, { code: 'TIC', value: 255 }, { code: 'THO', value: 513 }, { code: 'HOP', value: 1 }, { code: 'THO', value: 1.5 }]) {
+  // TIC 00 and FF are the M8's modes since 2026-12-31 (owner).
+  for (const bad of [{ code: 'TIC', value: -1 }, { code: 'TIC', value: 256 }, { code: 'THO', value: 0 }, { code: 'THO', value: 513 }, { code: 'HOP', value: 1 }, { code: 'THO', value: 1.5 }]) {
     assert.throws(() => projectController.updatePadTableStep('D2', 0, { flow: bad }), /Table/);
   }
   assert.deepEqual(projectController.getPadInstrumentTable('D2').steps[0].flow, { code: 'TIC', value: 254 }, 'a refused flow changes nothing');
@@ -342,7 +343,7 @@ test('each FX column has its own playhead: HOP and TIC move one column only (Sta
 test('column flow commands are validated (Stage 4.4d-3)', () => {
   projectController.updatePadTableStep('D3', 0, { fx2Flow: { code: 'HOP', value: 512, count: 15 } });
   assert.deepEqual(projectController.getPadInstrumentTable('D3').steps[0].fx2Flow, { code: 'HOP', value: 512, count: 15 });
-  for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 255 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 513 }, { code: 'THO', value: 1, count: 1 }]) {
+  for (const bad of [{ code: 'HOP', value: 0 }, { code: 'HOP', value: 1, count: 16 }, { code: 'TIC', value: 256 }, { code: 'TIC', value: 2, count: 1 }, { code: 'THO', value: 513 }, { code: 'THO', value: 1, count: 1 }]) {
     assert.throws(() => projectController.updatePadTableStep('D3', 0, { fx1Flow: bad }), /Table/);
   }
 });

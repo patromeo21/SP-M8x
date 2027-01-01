@@ -5,6 +5,7 @@
  * (Stage 4.4e-5): they hold at SU while the note is held and fall over RE on let-go or OFF.
  */
 
+import { ticMode } from '../tracker/tableModulation';
 import { NeutralRange } from '../components/NeutralRange';
 import React from 'react';
 import { stepsUnit } from '../components/units';
@@ -16,6 +17,7 @@ import {
   MAX_MOD_TICKS,
   MAX_TABLE_ROWS,
   MIN_LFO_PERIOD_TICKS,
+  DEFAULT_TABLE_TIC,
   TABLE_TIC_RANGE,
   createModSlot,
   instrumentTableLength,
@@ -87,12 +89,12 @@ export const ModSlotsDrawer: React.FC<ModSlotsDrawerProps> = ({ padId, instrumen
   const tableSettings = (
     <div className="grid grid-cols-5 gap-2 items-end" aria-label={`Table settings for ${instrumentName}`}>
       <label className="flex flex-col gap-1">
-        <span className="flex items-center justify-between gap-1">TIC {stepsUnit(instrument.tableTic)}/row · {rowMilliseconds}ms
+        <span className="flex items-center justify-between gap-1">TIC {ticMode(instrument.tableTic) || `${stepsUnit(instrument.tableTic)}/row · ${rowMilliseconds}ms`}
           <NudgeValue label="Table tick rate" value={instrument.tableTic} min={TABLE_TIC_RANGE.min} max={TABLE_TIC_RANGE.max}
-            defaultValue={TABLE_TIC_RANGE.min} onChange={(value) => projectController.setPadTableTic(padId, value)} /></span>
+            defaultValue={DEFAULT_TABLE_TIC} onChange={(value) => projectController.setPadTableTic(padId, value)} /></span>
         <NeutralRange
           aria-label="Table tick rate"
-          onNeutral={() => projectController.setPadTableTic(padId, TABLE_TIC_RANGE.min)}
+          onNeutral={() => projectController.setPadTableTic(padId, DEFAULT_TABLE_TIC)}
           min={TABLE_TIC_RANGE.min}
           max={TABLE_TIC_RANGE.max}
           step="1"
