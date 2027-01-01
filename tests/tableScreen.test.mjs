@@ -41,7 +41,7 @@ test('FILL writes the values between two rows, in every column, as one undo step
 });
 
 test('THO in an FX column sends every column to its row', () => {
-  const steps = [row({ pitch: 1 }), row({ pitch: 2, fx2Flow: { code: 'THO', value: 1 } }), row({ pitch: 3 })];
+  const steps = [row({ pitch: 1 }), row({ pitch: 2 }), row({ fx2Flow: { code: 'THO', value: 1 } }), row({ pitch: 3 })];
   assert.deepEqual(play(steps).slice(0, 5).map(({ semitoneOffset }) => semitoneOffset), [1, 2, 1, 2, 1]);
 });
 

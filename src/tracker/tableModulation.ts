@@ -415,9 +415,70 @@ const EMPTY_PART: TableStep = { pitch: null, volume: null };
 type RollsAt = (tick: number, column: number) => (() => number) | undefined;
 
 /**
+ * The row a column comes to when it is sent to `row`. HOP and THO take no time and their row plays nothing, as on the M8
+ * (owner 2026-12-31): HOP 00 on row 03 is an even loop of three rows. One that points at its own row stays there, which
+ * holds the column. `tho` = also a THO in any lane of the row; off when the columns run in time, where `jump` sends them all.
+ */
+function arrive(steps: readonly TableStep[], length: number, column: number, row: number, hops: Map<number, number>, tho = true): number {
+  let at = ((row % length) + length) % length;
+  for (let guard = 0; guard < length; guard++) {
+    const step = steps[at];
+    const flow = column === 0 ? undefined : column === 1 ? step?.fx1Flow : column === 2 ? step?.fx2Flow : step?.fx3Flow;
+    const all = tho && [step?.flow, step?.fx1Flow, step?.fx2Flow, step?.fx3Flow].find((item) => item?.code === 'THO');
+    let next: number | undefined;
+    if (all) next = Math.floor(all.value) - 1;
+    else if (flow?.code === 'HOP') {
+      const count = flow.count ?? 0;
+      const left = hops.get(at) ?? count;
+      next = count === 0 || left > 0 ? Math.floor(flow.value) - 1 : at + 1;
+      // Staying on its own row counts when that row is played.
+      if (count > 0 && left > 0 && (((next % length) + length) % length) !== at) hops.set(at, left - 1);
+    }
+    if (next === undefined) return at;
+    const target = ((next % length) + length) % length;
+    if (target === at) return at;
+    at = target;
+  }
+  return at;
+}
+
+/** The THO on a row that a column arriving there takes: N and V read the old FLOW cell, an FX column its own. */
+function thoOn(step: TableStep | undefined, column: number): number | undefined {
+  const flow = column === 0 ? step?.flow : column === 1 ? step?.fx1Flow : column === 2 ? step?.fx2Flow : step?.fx3Flow;
+  return flow?.code === 'THO' ? Math.floor(flow.value) - 1 : undefined;
+}
+
+/**
+ * Before the columns arriving at `now` play: each goes through its HOPs, and a THO sends every column to its row, all
+ * within this moment. Columns a hit moves (TIC 00, FC-FE) get the row and wait for their hit.
+ */
+function jump({ heads, hopsLeft }: Playheads, steps: readonly TableStep[], length: number, now: number): void {
+  const arriving = (head: Playhead) => !head.glide && head.tick === now;
+  // Two THOs that point at each other end somewhere on the way round.
+  for (let guard = 0; guard <= length; guard++) {
+    heads.forEach((head, column) => {
+      if (arriving(head)) head.row = arrive(steps, length, column, head.row, hopsLeft[column], false);
+    });
+    const from = heads.findIndex((head, column) => arriving(head) && thoOn(steps[head.row], column) !== undefined);
+    if (from < 0) return;
+    const at = heads[from].row;
+    const target = (((thoOn(steps[at], from) ?? at) % length) + length) % length;
+    const stays = target === at;
+    for (const head of heads) {
+      // A THO to its own row holds: a column already on that row stays as it is.
+      if (stays && !arriving(head) && head.on === target) continue;
+      head.row = target;
+      head.glide = null;
+      if (!isPicked(head.rate)) head.tick = now;
+    }
+    if (stays) return;
+  }
+}
+
+/**
  * Plays every column that arrives on a row now (Stage 4.4d-3). The FLOW column's TIC sets every column's rate and
  * its THO sends every column to a row. An FX column's own TIC sets only its rate, and its HOP sends only it to a
- * row, `count` times (0 = always). THO beats HOP on the same row. Rows wrap at the table length. `found` gets each
+ * row, `count` times (0 = always); both take no time (`jump`). Rows wrap at the table length. `found` gets each
  * change, its offset counted from tick `from`, and the tick its column leaves the row.
  */
 function playRow(
@@ -434,7 +495,9 @@ function playRow(
 ): void {
   const wrap = (row: number) => ((row % length) + length) % length;
   const now = picked ? picked.now : Math.min(...heads.map(dueTick));
-  let jumpAll: number | null = null;
+  if (!picked) jump({ heads, memories, repeats, hopsLeft }, steps, length, now);
+  // A THO to its own row: every column stays on it.
+  let held: number | null = null;
   COLUMNS.forEach((column, index) => {
     const head = heads[index];
     if (picked ? !picked.columns.includes(index) : dueTick(head) !== now) return;
@@ -487,12 +550,12 @@ function playRow(
         const rate = clampTic(step.flow.value);
         for (const other of heads) other.rate = rate;
       } else if (step?.flow?.code === 'THO') {
-        jumpAll = Math.floor(step.flow.value) - 1;
+        held = Math.floor(step.flow.value) - 1;
       }
     } else {
       const flow = column === 'fx1' ? step?.fx1Flow : column === 'fx2' ? step?.fx2Flow : step?.fx3Flow;
       if (flow?.code === 'TIC') head.rate = clampTic(flow.value);
-      else if (flow?.code === 'THO') jumpAll = Math.floor(flow.value) - 1;
+      else if (flow?.code === 'THO') held = Math.floor(flow.value) - 1;
       else if (flow?.code === 'HOP') {
         const count = flow.count ?? 0;
         const left = hopsLeft[index].get(head.row) ?? count;
@@ -507,40 +570,7 @@ function playRow(
     head.tick = now + ticks;
     if (ramp && rampValue(ramp, 0) !== undefined && ticks > 1 && Number.isFinite(ticks)) head.glide = { ramp, from: now, ticks, done: 0 };
   });
-  if (jumpAll !== null) {
-    const target = wrap(jumpAll);
-    for (const head of heads) {
-      head.row = target;
-      head.tick = now + rowTicks(head.rate, tickSeconds);
-      head.glide = null;
-    }
-  }
-}
-
-/**
- * The row a picked column comes to when it is sent to `row`: HOP and THO take no time there, as on the M8, so a HOP 00
- * on row 0C makes TIC FE a table of 12 notes. A HOP that leads nowhere is the row itself.
- */
-function arrive(steps: readonly TableStep[], length: number, column: number, row: number, hops: Map<number, number>): number {
-  let at = ((row % length) + length) % length;
-  for (let guard = 0; guard < length; guard++) {
-    const step = steps[at];
-    const flow = column === 0 ? undefined : column === 1 ? step?.fx1Flow : column === 2 ? step?.fx2Flow : step?.fx3Flow;
-    const all = [step?.flow, step?.fx1Flow, step?.fx2Flow, step?.fx3Flow].find((item) => item?.code === 'THO');
-    let next: number | undefined;
-    if (all) next = Math.floor(all.value) - 1;
-    else if (flow?.code === 'HOP') {
-      const count = flow.count ?? 0;
-      const left = hops.get(at) ?? count;
-      next = count === 0 || left > 0 ? Math.floor(flow.value) - 1 : at + 1;
-      if (count > 0 && left > 0) hops.set(at, left - 1);
-    }
-    if (next === undefined) return at;
-    const target = ((next % length) + length) % length;
-    if (target === at) return at;
-    at = target;
-  }
-  return at;
+  if (held !== null) for (const head of heads) head.row = wrap(held);
 }
 
 /** The row an octave, a velocity or a note points at: counted down the table from its top, through its HOPs. */

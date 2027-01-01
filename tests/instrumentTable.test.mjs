@@ -238,11 +238,12 @@ test('TIC changes the row rate and THO jumps the playhead in TRIG tables (Stage 
   assert.deepEqual(at(buildInstrumentTableModulation(withTic, 0.01, 0.12)),
     [[0, 1], [10, 2], [40, 3], [70, 1], [100, 2]],
     'TIC 3 on row 2 makes every row from there last 3 ticks, and the new rate stays after the wrap');
+  // A jump takes no time and its row plays nothing (owner 2026-12-31, as on the M8).
   const hold = { tableTic: 2, table: { start: 'trig', steps: [row(7), row(null, null, { flow: { code: 'THO', value: 1 } })] } };
-  assert.deepEqual(at(buildInstrumentTableModulation(hold, 0.01, 0.09)), [[0, 7], [40, 7], [80, 7]],
+  assert.deepEqual(at(buildInstrumentTableModulation(hold, 0.01, 0.09)), [[0, 7], [20, 7], [40, 7], [60, 7], [80, 7]],
     'THO 1 on row 2 sends the playhead back to row 1 to hold the pitch');
   const skip = { tableTic: 1, table: { start: 'trig', length: 4, steps: [row(1, null, { flow: { code: 'THO', value: 3 } }), row(2), row(3), row(4)] } };
-  assert.deepEqual(at(buildInstrumentTableModulation(skip, 0.01, 0.045)), [[0, 1], [10, 3], [20, 4], [30, 1], [40, 3]], 'THO 3 skips row 2');
+  assert.deepEqual(at(buildInstrumentTableModulation(skip, 0.01, 0.045)), [[0, 3], [10, 4], [20, 3], [30, 4], [40, 3]], 'THO 3 on row 1 goes straight to row 3');
   const wrap = { tableTic: 1, table: { start: 'trig', length: 2, steps: [row(1, null, { flow: { code: 'THO', value: 99 } }), row(2)] } };
   assert.deepEqual(at(buildInstrumentTableModulation(wrap, 0.01, 0.03)), [[0, 1], [10, 1], [20, 1]], 'a jump past the end wraps inside LEN (row 99 of a 2-row table is row 1)');
   const loop = { tableTic: 1, table: { start: 'trig', steps: [row(1, null, { flow: { code: 'THO', value: 1 } })] } };
@@ -323,11 +324,11 @@ test('each FX column has its own playhead: HOP and TIC move one column only (Sta
   const steps = [row(1, null, fl(10)), row(2, null, { fx1Flow: { code: 'HOP', value: 1 } }), row(3), row(4)];
   const hop = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps } }, 0.01, 0.055);
   assert.deepEqual(at(hop, 'semitoneOffset'), [[0, 1], [10, 2], [20, 3], [30, 4], [40, 1], [50, 2]], 'pitch ignores the FX1 HOP');
-  assert.deepEqual(at(hop, 'fx'), [[0, 10], [20, 10], [40, 10]], 'FX1 loops every 2 rows');
+  assert.deepEqual(at(hop, 'fx'), [[0, 10], [10, 10], [20, 10], [30, 10], [40, 10], [50, 10]], 'HOP 1 on row 2 is a loop of one row (owner 2026-12-31: a jump takes no time)');
   // HOP with a count jumps that many times, then runs on.
   const counted = [row(null, null, fl(1)), row(null, null, { fx1Flow: { code: 'HOP', value: 1, count: 1 } }), row(null, null, fl(3)), row()];
   const once = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 4, steps: counted } }, 0.01, 0.055);
-  assert.deepEqual(at(once, 'fx'), [[0, 1], [20, 1], [40, 3]], 'HOP 1 x1 loops once, then the column reaches row 3');
+  assert.deepEqual(at(once, 'fx'), [[0, 1], [10, 1], [20, 3], [40, 1], [50, 3]], 'HOP 1 x1 loops once, then goes straight on to row 3');
   // A column TIC slows only that column.
   const slow = [row(5, null, { fx1Flow: { code: 'TIC', value: 3 }, fx2: 'ECH', fx2Value: 4 }), row(6, null, fl(20))];
   const mixed = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 2, steps: slow } }, 0.01, 0.04);
@@ -336,8 +337,8 @@ test('each FX column has its own playhead: HOP and TIC move one column only (Sta
   // THO in the FLOW column moves every column, and wins over a HOP on the same row.
   const both = [row(1, null, fl(1)), row(2, null, { flow: { code: 'THO', value: 1 }, fx1Flow: { code: 'HOP', value: 3 } }), row(9, null, fl(9))];
   const tho = buildInstrumentTableModulation({ tableTic: 1, table: { start: 'trig', length: 3, steps: both } }, 0.01, 0.035);
-  assert.deepEqual(at(tho, 'semitoneOffset'), [[0, 1], [10, 2], [20, 1], [30, 2]]);
-  assert.deepEqual(at(tho, 'fx'), [[0, 1], [20, 1]], 'FX1 follows THO back to row 1 and never reaches row 3');
+  assert.deepEqual(at(tho, 'semitoneOffset'), [[0, 1], [10, 1], [20, 1], [30, 1]]);
+  assert.deepEqual(at(tho, 'fx'), [[0, 1], [10, 1], [20, 1], [30, 1]], 'FX1 follows THO back to row 1 and never reaches row 3');
 });
 
 test('column flow commands are validated (Stage 4.4d-3)', () => {
@@ -353,12 +354,12 @@ test('the table window can read where each column is playing (Stage 4.4d-3b)', (
   playhead.recordTableRun('pad:T1', table, 1, 10, 0.01, 0.06);
   assert.deepEqual(playhead.tableRowsAt('pad:T1', 9.99).rows, [null, null, null, null], 'nothing before the note');
   assert.deepEqual(playhead.tableRowsAt('pad:T1', 10).rows, [0, 0, 0, 0], 'every column starts on row 1');
-  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.015).rows, [1, 1, 1, 1]);
-  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.025).rows, [2, 0, 2, 2], 'FX1 hops back while the others run on');
-  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.035).rows, [3, 1, 3, 3]);
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.015).rows, [1, 0, 1, 1], 'FX1 hops back while the others run on, without stopping on the HOP');
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.025).rows, [2, 0, 2, 2]);
+  assert.deepEqual(playhead.tableRowsAt('pad:T1', 10.035).rows, [3, 0, 3, 3]);
   const after = playhead.tableRowsAt('pad:T1', 11);
   assert.equal(after.playing, false, 'stopped after the note');
-  assert.deepEqual(after.rows, [1, 1, 1, 1], 'a stopped view stays where the playheads ended');
+  assert.deepEqual(after.rows, [1, 0, 1, 1], 'a stopped view stays where the playheads ended');
   playhead.recordTableRun('pad:T2', { start: 'trig', steps: [] }, 1, 0, 0.01, 1);
   assert.equal(playhead.tableRowsAt('pad:T2', 0.5), null, 'an empty table shows no playhead');
 });
